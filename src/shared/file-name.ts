@@ -1,0 +1,43 @@
+import { SCREENPLAY_FILE_EXTENSION } from './constants';
+
+/** 文件名（含 `.screenplay` 扩展名）允许的最大长度。 */
+export const MAX_SCRIPT_FILE_NAME_LENGTH = 120;
+
+/** 非法路径字符：Windows / macOS / Linux 的并集，另加控制字符。 */
+// eslint-disable-next-line no-control-regex -- 需要匹配控制字符
+const ILLEGAL_FILE_NAME_CHARS = /[\\/:*?"<>|\u0000-\u001f]/;
+
+/**
+ * 校验剧本文件名（含扩展名）：必须是单层文件名、以 `.screenplay` 结尾、不含路径分隔符。
+ * 供主进程 Zod 校验与 application 用例共用，保证两端规则同源。
+ */
+export function isSafeScriptFileName(fileName: string): boolean {
+  if (fileName.length === 0 || fileName.length > MAX_SCRIPT_FILE_NAME_LENGTH) return false;
+  if (!fileName.endsWith(SCREENPLAY_FILE_EXTENSION)) return false;
+  if (fileName.startsWith('.') || fileName.includes('..')) return false;
+  if (ILLEGAL_FILE_NAME_CHARS.test(fileName)) return false;
+  const base = fileName.slice(0, -SCREENPLAY_FILE_EXTENSION.length).trim();
+  return base.length > 0;
+}
+
+/** 把用户输入的标题/名称转成合法的文件名主体（不含扩展名）。空结果回退为 `untitled`。 */
+export function slugifyScriptBaseName(input: string): string {
+  const cleaned = input
+    .trim()
+    .replace(ILLEGAL_FILE_NAME_CHARS, '')
+    .replace(/\.+/g, '.')
+    .replace(/\s+/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '')
+    .slice(0, MAX_SCRIPT_FILE_NAME_LENGTH - SCREENPLAY_FILE_EXTENSION.length);
+  return cleaned.length > 0 ? cleaned : 'untitled';
+}
+
+/** 校验备份文件名：只允许时间戳加 `.screenplay`，杜绝路径穿越。 */
+export function isSafeBackupFileName(fileName: string): boolean {
+  return /^[0-9A-Za-z._-]+\.screenplay$/.test(fileName) && !fileName.includes('..') && !fileName.startsWith('.');
+}
+
+/** 校验不透明 ID（projectId / scriptId）：小写字母、数字、下划线，长度受限。 */
+export function isSafeOpaqueId(id: string): boolean {
+  return /^[A-Za-z0-9_-]{1,80}$/.test(id);
+}

@@ -1,0 +1,27 @@
+/*
+ * 应用入口样式：仅聚合全局 token 与基础样式；页面/特性布局由各自就近的 CSS 接管。
+ * main.tsx 仍 import 本文件，因此这里不再重复定义任何旧蓝色变量或页面级布局。
+ */
+@import '../ui/tokens.css';
+@import '../ui/base.css';
+
+/* 启动 / 致命错误兜底屏（App.tsx 仍在使用）。 */
+.boot-screen,
+.fatal-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-space-4);
+  height: 100vh;
+  padding: var(--ui-space-6);
+}
+
+.error-boundary {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-space-3);
+  height: 100vh;
+  padding: var(--ui-space-6);
+}

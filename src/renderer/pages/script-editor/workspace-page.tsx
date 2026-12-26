@@ -1,0 +1,1035 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createAppError } from '@application/errors';
+import { createAutosaveController, type AutosaveController } from '@application/use-cases/script/autosave-script';
+import { createEmptyScreenplay, type Screenplay } from '@core/model/screenplay';
+import { serializeScreenplay } from '@core/screenplay-format';
+import { deriveScenes } from '@core/model/derive-scenes';
+import { paginate, US_FEATURE_PRESET, type LayoutDocument } from '@core/layout';
+import { isCommandId, COMMAND_CATALOG, type CommandId } from '@shared/command-catalog';
+import { matchesShortcut } from '@shared/shortcut';
+import { isSafeScriptFileName } from '@shared/file-name';
+import { err, type BackupInfo, type FileStamp, type ManagedProjectSummary, type ScriptSummary } from '@shared/types';
+import type { AppError } from '@shared/errors';
+import { useAppStore, type ActiveDocument } from '@renderer/stores/app-store';
+import { useServices } from '@renderer/services/services-context';
+import { Button } from '@renderer/ui/button';
+import { IconButton } from '@renderer/ui/icon-button';
+import { Menu, type MenuEntry } from '@renderer/ui/menu';
+import {
+  ChevronDownIcon,
+  MoreHorizontalIcon,
+  PanelLeftIcon,
+  PlusIcon,
+} from '@renderer/ui/icons';
+import { StatusBar } from '@renderer/ui/status-bar';
+import { EditorStatusBar } from '@renderer/pages/script-editor/editor-status-bar';
+import { ToastQueue, type ToastItem } from '@renderer/ui/toast';
+import { RepairView } from '@renderer/pages/script-editor/repair-view';
+import { EditorErrorBoundary } from '@renderer/pages/script-editor/editor-error-boundary';
+import { NewScriptDialog } from '@renderer/features/project/new-script-dialog';
+import { RenameScriptDialog } from '@renderer/features/project/rename-script-dialog';
+import { DeleteConfirmDialog } from '@renderer/features/project/delete-confirm-dialog';
+import { ConflictDialog } from '@renderer/features/project/conflict-dialog';
+import { BackupsDialog } from '@renderer/features/project/backups-dialog';
+import { ShortcutsDialog } from '@renderer/features/project/shortcuts-dialog';
+import { DiagnosticsDialog, type DiagnosticsSettingKey } from '@renderer/features/project/diagnostics-dialog';
+import { PaginatedPreview } from '@renderer/features/export/paginated-preview/PaginatedPreview';
+import { renderPrintHtml } from '@renderer/features/export/print-view';
+import { stripScriptExtension } from '@renderer/features/project/file-name-utils';
+import {
+  ScriptEditor,
+  type ScriptEditorHandle,
+  type EditorSelectionInfo,
+} from '@renderer/features/script-editor';
+import './workspace.css';
+
+export interface WorkspacePageProps {
+  readonly onExit: () => void;
+  readonly onOpenOtherProject: () => void;
+}
+
+/** 侧栏折叠偏好的 localStorage 键；窗口窄于该宽度时默认折叠并以浮层抽屉展开。 */
+const SIDEBAR_COLLAPSED_KEY = 'screenplay.sidebarCollapsed';
+const NARROW_WIDTH_PX = 1180;
+
+type OpenMenu = 'more' | 'project' | 'script' | null;
+
+interface MenuAnchor {
+  readonly x: number;
+  readonly y: number;
+}
+
+function readInitialCollapsed(): boolean {
+  try {
+    const stored = window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
+    if (stored !== null) return stored === 'true';
+  } catch {
+    /* 存储不可用时回退到窗口宽度判断。 */
+  }
+  return typeof window !== 'undefined' && window.innerWidth < NARROW_WIDTH_PX;
+}
+
+function persistCollapsed(collapsed: boolean): void {
+  try {
+    window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? 'true' : 'false');
+  } catch {
+    /* 存储不可用时不阻塞交互。 */
+  }
+}
+
+/** 工作区：剧本列表、编辑器、自动保存、冲突 / 备份 / 导出 / 诊断 / 快捷键等全部壳层流程。 */
+export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps) {
+  const services = useServices();
+  const { state, dispatch } = useAppStore();
+  const project = state.project;
+
+  const dir = project?.dir ?? '';
+  const projectId = project?.project.id ?? '';
+
+  const [selection, setSelection] = useState<EditorSelectionInfo | null>(null);
+  const [backups, setBackups] = useState<readonly BackupInfo[]>([]);
+  const [backupError, setBackupError] = useState<AppError | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [screenplay, setScreenplay] = useState<Screenplay | null>(null);
+
+  const [projectSummaries, setProjectSummaries] = useState<readonly ManagedProjectSummary[]>([]);
+  const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
+  const [menuAnchor, setMenuAnchor] = useState<MenuAnchor>({ x: 0, y: 0 });
+  const [collapsed, setCollapsed] = useState(readInitialCollapsed);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const autosaveRef = useRef<AutosaveController | null>(null);
+  const latestScreenplayRef = useRef<Screenplay | null>(null);
+  const stampRef = useRef<FileStamp | null>(null);
+  const activeRef = useRef<ActiveDocument | null>(null);
+  const nonceRef = useRef(0);
+  const editorRef = useRef<ScriptEditorHandle | null>(null);
+
+  const active = state.active;
+
+  const pushToast = useCallback((message: string, kind: ToastItem['kind'] = 'info') => {
+    const id = services.ids.nextTraceId();
+    dispatch({ type: 'PUSH_TOAST', toast: { id, kind, message } });
+    const delay = kind === 'error' ? 8000 : 4000;
+    setTimeout(() => dispatch({ type: 'DISMISS_TOAST', id }), delay);
+  }, [dispatch, services.ids]);
+
+  const refreshScripts = useCallback(async () => {
+    const result = await services.useCases.listScripts(dir);
+    if (result.ok) dispatch({ type: 'SET_SCRIPTS', scripts: result.value });
+  }, [services, dir, dispatch]);
+
+  const disposeAutosave = useCallback(() => {
+    autosaveRef.current?.dispose();
+    autosaveRef.current = null;
+  }, []);
+
+  const runSave = useCallback(async (screenplay: Screenplay) => {
+    const traceId = services.ids.nextTraceId();
+    const current = activeRef.current;
+    if (autosaveRef.current === null || current === null) {
+      return err(createAppError({ code: 'SYSTEM_UNEXPECTED', traceId }));
+    }
+    if (stampRef.current === null) {
+      return err(createAppError({ code: 'SYSTEM_UNEXPECTED', traceId }));
+    }
+    const expectedStamp = stampRef.current;
+    const result = await services.useCases.saveScript({
+      dir,
+      fileName: current.fileName,
+      scriptId: current.scriptId,
+      screenplay,
+      expectedStamp,
+      allowOverwrite: false,
+      projectId,
+    });
+    if (result.ok) {
+      stampRef.current = result.value.stamp;
+      void refreshScripts();
+    }
+    return result;
+  }, [services, dir, projectId, refreshScripts]);
+
+  const openScript = useCallback(async (fileName: string) => {
+    disposeAutosave();
+    dispatch({ type: 'SET_LOADING', loading: true });
+    const result = await services.useCases.loadScript({ dir, fileName, projectId });
+    dispatch({ type: 'SET_LOADING', loading: false });
+    if (!result.ok) {
+      pushToast(result.error.message, 'error');
+      return;
+    }
+    const outcome = result.value;
+
+    if (outcome.status === 'parse-error') {
+      const repairDoc: ActiveDocument = {
+        fileName,
+        scriptId: '',
+        title: stripScriptExtension(fileName),
+        stamp: outcome.stamp,
+        documentKey: `${fileName}#${++nonceRef.current}`,
+        initialScreenplay: createEmptyScreenplay({ id: '', title: '' }),
+        repair: {
+          rawText: outcome.rawText,
+          diagnostics: outcome.diagnostics,
+          unsupportedVersion: outcome.unsupportedVersion,
+        },
+      };
+      latestScreenplayRef.current = null;
+      setScreenplay(null);
+      stampRef.current = outcome.stamp;
+      dispatch({ type: 'SET_ACTIVE', active: repairDoc });
+      dispatch({ type: 'SET_SAVE_STATUS', status: 'saved', error: null });
+      return;
+    }
+
+    const doc: ActiveDocument = {
+      fileName,
+      scriptId: outcome.screenplay.id,
+      title: outcome.screenplay.meta.title || stripScriptExtension(fileName),
+      stamp: outcome.stamp,
+      documentKey: `${fileName}#${++nonceRef.current}`,
+      initialScreenplay: outcome.screenplay,
+      repair: null,
+    };
+    latestScreenplayRef.current = outcome.screenplay;
+    setScreenplay(outcome.screenplay);
+    stampRef.current = outcome.stamp;
+    dispatch({ type: 'SET_ACTIVE', active: doc });
+    dispatch({ type: 'SET_SAVE_STATUS', status: 'saved', error: null });
+
+    const controller = createAutosaveController({
+      delayMs: project?.project.autosaveMs ?? 1200,
+      save: (screenplay) => runSave(screenplay),
+      onStatusChange: (status, error) => {
+        dispatch({ type: 'SET_SAVE_STATUS', status, error: error ?? null });
+        if (status === 'conflict') dispatch({ type: 'SET_DIALOG', dialog: 'conflict' });
+      },
+    });
+    autosaveRef.current = controller;
+    if (outcome.idAssigned) controller.markDirty(outcome.screenplay);
+  }, [disposeAutosave, dispatch, services, dir, projectId, project, pushToast, runSave]);
+
+  const handleEditorChange = useCallback((next: Screenplay) => {
+    latestScreenplayRef.current = next;
+    setScreenplay(next);
+    autosaveRef.current?.markDirty(next);
+  }, []);
+
+  const flushNow = useCallback(() => {
+    void autosaveRef.current?.flushNow();
+  }, []);
+
+  const retrySave = useCallback(() => {
+    void autosaveRef.current?.retry();
+  }, []);
+
+  /**
+   * 离开当前剧本（切换 / 重命名 / 退出项目）前先落盘：
+   * conflict 打开冲突对话框并阻止；error 或仍有待保存内容则提示并阻止；否则放行。
+   */
+  const prepareToLeaveCurrent = useCallback(async (): Promise<'ok' | 'blocked'> => {
+    if (activeRef.current === null) return 'ok';
+    const autosave = autosaveRef.current;
+    await autosave?.flushNow();
+    if (autosave === null) return 'ok';
+    const status = autosave.getStatus();
+    if (status === 'conflict') {
+      dispatch({ type: 'SET_DIALOG', dialog: 'conflict' });
+      pushToast('存在未解决的文件冲突，请先处理', 'error');
+      return 'blocked';
+    }
+    if (status === 'error' || autosave.hasPendingChanges()) {
+      const last = autosave.getLastError();
+      pushToast(last?.message ?? '当前剧本尚未保存，请稍后再切换', 'error');
+      return 'blocked';
+    }
+    return 'ok';
+  }, [dispatch, pushToast]);
+
+  const handleSwitchScript = useCallback(
+    async (target: string) => {
+      if (activeRef.current?.fileName === target) return;
+      const ready = await prepareToLeaveCurrent();
+      if (ready === 'blocked') return;
+      if (window.innerWidth < NARROW_WIDTH_PX) setDrawerOpen(false);
+      await openScript(target);
+    },
+    [prepareToLeaveCurrent, openScript],
+  );
+
+  const handleOpenOtherProject = useCallback(async () => {
+    const ready = await prepareToLeaveCurrent();
+    if (ready === 'blocked') return;
+    onOpenOtherProject();
+  }, [prepareToLeaveCurrent, onOpenOtherProject]);
+
+  const handleExitProject = useCallback(async () => {
+    const ready = await prepareToLeaveCurrent();
+    if (ready === 'blocked') return;
+    onExit();
+  }, [prepareToLeaveCurrent, onExit]);
+
+  // ---- 新建 / 重命名 / 删除 ----
+
+  const handleCreateScript = useCallback(async (title: string, fileName: string) => {
+    setBusy(true);
+    const result = await services.useCases.createScript({ dir, title, fileName });
+    setBusy(false);
+    if (result.ok) {
+      dispatch({ type: 'SET_DIALOG', dialog: 'none' });
+      await refreshScripts();
+      await openScript(fileName);
+      pushToast('剧本已创建', 'info');
+    } else {
+      pushToast(result.error.message, 'error');
+    }
+  }, [services, dir, dispatch, refreshScripts, openScript, pushToast]);
+
+  const handleRenameScript = useCallback(async (newTitle: string, newFileName: string) => {
+    const current = activeRef.current;
+    if (current === null) return;
+    const ready = await prepareToLeaveCurrent();
+    if (ready === 'blocked') return;
+    setBusy(true);
+    const expectedStamp = stampRef.current ?? current.stamp;
+    const result = await services.useCases.renameScript({
+      dir,
+      fileName: current.fileName,
+      newFileName,
+      newTitle,
+      expectedStamp,
+    });
+    setBusy(false);
+    if (result.ok) {
+      stampRef.current = result.value.stamp;
+      dispatch({ type: 'SET_DIALOG', dialog: 'none' });
+      const renamed: ActiveDocument = {
+        ...current,
+        fileName: result.value.summary.fileName,
+        title: newTitle,
+        stamp: result.value.stamp,
+      };
+      activeRef.current = renamed;
+      dispatch({ type: 'SET_ACTIVE', active: renamed });
+      await refreshScripts();
+      pushToast('已重命名', 'info');
+    } else {
+      pushToast(result.error.message, 'error');
+    }
+  }, [services, dir, dispatch, prepareToLeaveCurrent, refreshScripts, pushToast]);
+
+  const handleDeleteScript = useCallback(async () => {
+    const current = activeRef.current;
+    if (current === null) return;
+    setBusy(true);
+    const result = await services.useCases.deleteScript({ dir, fileName: current.fileName });
+    setBusy(false);
+    if (result.ok) {
+      dispatch({ type: 'SET_DIALOG', dialog: 'none' });
+      disposeAutosave();
+      dispatch({ type: 'CLEAR_ACTIVE' });
+      latestScreenplayRef.current = null;
+      setScreenplay(null);
+      await refreshScripts();
+      pushToast('已移入回收站', 'info');
+    } else {
+      pushToast(result.error.message, 'error');
+    }
+  }, [services, dir, dispatch, disposeAutosave, refreshScripts, pushToast]);
+
+  // ---- 备份 ----
+
+  const openBackups = useCallback(async () => {
+    const current = activeRef.current;
+    if (current === null || current.scriptId === '') return;
+    setBackupError(null);
+    const result = await services.projects.listBackups({ dir, scriptId: current.scriptId, traceId: services.ids.nextTraceId() });
+    if (result.ok) setBackups(result.value);
+    else {
+      setBackups([]);
+      setBackupError(result.error);
+    }
+    dispatch({ type: 'SET_DIALOG', dialog: 'backups' });
+  }, [services, dir, dispatch]);
+
+  const handleRestoreBackup = useCallback(async (backupFileName: string) => {
+    const current = activeRef.current;
+    if (current === null) return;
+    const result = await services.useCases.recoverBackup({
+      dir,
+      scriptId: current.scriptId,
+      backupFileName,
+    });
+    if (result.ok) {
+      const restored: ActiveDocument = {
+        ...current,
+        documentKey: `${current.fileName}#${++nonceRef.current}`,
+        initialScreenplay: result.value.screenplay,
+      };
+      latestScreenplayRef.current = result.value.screenplay;
+      setScreenplay(result.value.screenplay);
+      dispatch({ type: 'SET_ACTIVE', active: restored });
+      autosaveRef.current?.reset();
+      autosaveRef.current?.markDirty(result.value.screenplay);
+      dispatch({ type: 'SET_DIALOG', dialog: 'none' });
+      pushToast('已恢复备份，将自动保存', 'info');
+    } else {
+      setBackupError(result.error);
+    }
+  }, [services, dir, dispatch, pushToast]);
+
+  // ---- 冲突 ----
+
+  const handleConflictReload = useCallback(() => {
+    const current = activeRef.current;
+    dispatch({ type: 'SET_DIALOG', dialog: 'none' });
+    if (current !== null) void openScript(current.fileName);
+  }, [dispatch, openScript]);
+
+  const handleConflictOverwrite = useCallback(async () => {
+    const current = activeRef.current;
+    const screenplay = latestScreenplayRef.current ?? current?.initialScreenplay;
+    if (current === null || screenplay === undefined) return;
+    const expectedStamp = stampRef.current ?? current.stamp;
+    const result = await services.useCases.saveScript({
+      dir,
+      fileName: current.fileName,
+      scriptId: current.scriptId,
+      screenplay,
+      expectedStamp,
+      allowOverwrite: true,
+      projectId,
+    });
+    if (result.ok) {
+      stampRef.current = result.value.stamp;
+      autosaveRef.current?.reset();
+      dispatch({ type: 'SET_SAVE_STATUS', status: 'saved', error: null });
+      dispatch({ type: 'SET_DIALOG', dialog: 'none' });
+      pushToast('已用当前版本覆盖', 'info');
+    } else {
+      pushToast(result.error.message, 'error');
+    }
+  }, [services, dir, projectId, dispatch, pushToast]);
+
+  const handleConflictSaveCopy = useCallback(async (newFileName: string) => {
+    const current = activeRef.current;
+    const screenplay = latestScreenplayRef.current ?? current?.initialScreenplay;
+    if (current === null || screenplay === undefined) return;
+    if (!isSafeScriptFileName(newFileName)) {
+      pushToast('副本文件名不合法', 'error');
+      return;
+    }
+    const text = serializeScreenplay(screenplay);
+    const result = await services.projects.createScript({
+      dir,
+      fileName: newFileName,
+      text,
+      traceId: services.ids.nextTraceId(),
+    });
+    if (result.ok) {
+      dispatch({ type: 'SET_DIALOG', dialog: 'none' });
+      await refreshScripts();
+      await openScript(newFileName);
+      pushToast('已另存副本', 'info');
+    } else {
+      pushToast(result.error.message, 'error');
+    }
+  }, [services, dir, dispatch, refreshScripts, openScript, pushToast]);
+
+  // ---- 导出 ----
+
+  const handleExportPdf = useCallback(async () => {
+    const screenplay = latestScreenplayRef.current ?? active?.initialScreenplay;
+    if (!screenplay || active?.repair !== null) return;
+    const layoutDoc: LayoutDocument = paginate(screenplay, US_FEATURE_PRESET, services.measurer);
+    const html = renderPrintHtml(layoutDoc, US_FEATURE_PRESET);
+    const suggestedFileName = `${stripScriptExtension(active.fileName)}.pdf`;
+    setExporting(true);
+    const result = await services.useCases.exportPdf({ html, suggestedFileName });
+    setExporting(false);
+    if (result.ok) {
+      pushToast(result.value.filePath === null ? '已取消导出' : `已导出 PDF：${result.value.filePath}`, 'info');
+    } else {
+      pushToast(result.error.message, 'error');
+    }
+  }, [services, active, pushToast]);
+
+  const handleExportDiagnostics = useCallback(async () => {
+    setExporting(true);
+    const result = await services.useCases.exportDiagnostics();
+    setExporting(false);
+    if (result.ok) {
+      pushToast(result.value.filePath === null ? '已取消导出' : `诊断包：${result.value.filePath}`, 'info');
+    } else {
+      pushToast(result.error.message, 'error');
+    }
+  }, [services, pushToast]);
+
+  const handleToggleSetting = useCallback((key: DiagnosticsSettingKey, value: boolean) => {
+    dispatch({ type: 'SET_SETTINGS', patch: { [key]: value } });
+    void services.bridge?.app.updateSettings({ [key]: value });
+  }, [dispatch, services.bridge]);
+
+  // ---- 项目切换 / 在文件夹中显示 ----
+
+  const refreshProjectSummaries = useCallback(async () => {
+    const result = await services.useCases.listProjects();
+    if (result.ok) setProjectSummaries(result.value);
+    else pushToast(result.error.message, 'error');
+  }, [services, pushToast]);
+
+  const handleSwitchProject = useCallback(
+    async (summary: ManagedProjectSummary) => {
+      const ready = await prepareToLeaveCurrent();
+      if (ready === 'blocked') return;
+      const opened = await services.useCases.openProject({ dir: summary.dir });
+      if (opened.ok) dispatch({ type: 'ENTER_PROJECT', project: opened.value });
+      else pushToast(opened.error.message, 'error');
+    },
+    [prepareToLeaveCurrent, services, dispatch, pushToast],
+  );
+
+  const handleRevealProject = useCallback(async () => {
+    if (project === null) return;
+    const result = await services.useCases.revealProject({ dir: project.dir });
+    if (!result.ok) pushToast(result.error.message, 'error');
+  }, [services, project, pushToast]);
+
+  // ---- 菜单开合 ----
+
+  const openMenuAt = useCallback((menu: Exclude<OpenMenu, null>, anchor: MenuAnchor) => {
+    setOpenMenu(menu);
+    setMenuAnchor(anchor);
+  }, []);
+
+  const closeMenu = useCallback(() => setOpenMenu(null), []);
+
+  const anchorFromEvent = (event: React.MouseEvent): MenuAnchor => ({ x: event.clientX, y: event.clientY });
+
+  const handleToggleSidebar = useCallback(() => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      persistCollapsed(next);
+      setDrawerOpen(!next && window.innerWidth < NARROW_WIDTH_PX);
+      return next;
+    });
+  }, []);
+
+  const closeDrawer = useCallback(() => {
+    setCollapsed(true);
+    setDrawerOpen(false);
+    persistCollapsed(true);
+  }, []);
+
+  // ---- 命令分发 ----
+
+  const dispatchCommand = useCallback((cmd: CommandId) => {
+    const meta = COMMAND_CATALOG.find((m) => m.id === cmd);
+    if (meta === undefined) return;
+    if (meta.scope === 'editor') {
+      editorRef.current?.executeCommand(cmd);
+      return;
+    }
+    switch (cmd) {
+      case 'script.save':
+        flushNow();
+        break;
+      case 'script.new':
+        dispatch({ type: 'SET_DIALOG', dialog: 'new-script' });
+        break;
+      case 'project.open':
+        void handleOpenOtherProject();
+        break;
+      case 'file.exportPdf':
+        void handleExportPdf();
+        break;
+      case 'help.shortcuts':
+        dispatch({ type: 'SET_DIALOG', dialog: 'shortcuts' });
+        break;
+      default:
+        break;
+    }
+  }, [dispatch, flushNow, handleOpenOtherProject, handleExportPdf]);
+
+  useEffect(() => {
+    const bridge = services.bridge;
+    if (bridge === null) return;
+    const unsub = bridge.events.onMenuCommand((cmd: string) => {
+      if (isCommandId(cmd)) dispatchCommand(cmd);
+    });
+    return unsub;
+  }, [services.bridge, dispatchCommand]);
+
+  // 浏览器开发模式兜底：无 bridge 时自己匹配 app 作用域快捷键。
+  useEffect(() => {
+    if (services.bridge !== null) return;
+    const onKey = (event: KeyboardEvent) => {
+      for (const meta of COMMAND_CATALOG) {
+        if (meta.scope !== 'app') continue;
+        if (meta.shortcuts.some((binding) => matchesShortcut(event, binding, 'win32'))) {
+          event.preventDefault();
+          dispatchCommand(meta.id);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [services.bridge, dispatchCommand]);
+
+  // 关闭保护：有待保存或 error / conflict 时阻止直接卸载。
+  useEffect(() => {
+    const handler = (event: BeforeUnloadEvent) => {
+      const pending = autosaveRef.current?.hasPendingChanges() ?? false;
+      if (activeRef.current !== null && (pending || state.saveStatus === 'error' || state.saveStatus === 'conflict')) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [state.saveStatus]);
+
+  useEffect(() => () => disposeAutosave(), [disposeAutosave]);
+
+  useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
+
+  // 待处理导航：进入项目后自动打开指定剧本 / 新建剧本对话框，消费后清空。
+  // 打开剧本会驱动编辑器挂载与 store 状态更新，属于进入项目后的一次性导航副作用，
+  // 不参与常规渲染态派生。
+  useEffect(() => {
+    if (state.pendingScriptFileName !== null) {
+      const match = state.scripts.find((script) => script.fileName === state.pendingScriptFileName);
+      if (match !== undefined) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        void openScript(match.fileName);
+      }
+      dispatch({ type: 'CLEAR_PENDING_NAVIGATION' });
+      return;
+    }
+    if (state.pendingDialog === 'new-script') {
+      dispatch({ type: 'SET_DIALOG', dialog: 'new-script' });
+      dispatch({ type: 'CLEAR_PENDING_NAVIGATION' });
+    }
+  }, [state.pendingScriptFileName, state.pendingDialog, state.scripts, dispatch, openScript]);
+
+  const layout: LayoutDocument | null = useMemo(() => {
+    if (!state.previewVisible) return null;
+    const latest = screenplay ?? active?.initialScreenplay ?? null;
+    if (latest === null) return null;
+    return paginate(latest, US_FEATURE_PRESET, services.measurer);
+  }, [state.previewVisible, active, screenplay, services.measurer]);
+
+  const latestElements = screenplay?.elements ?? active?.initialScreenplay.elements ?? [];
+  const elementCount = latestElements.length;
+  const sceneCount = deriveScenes(latestElements).length;
+  const existingNames = state.scripts.map((s: ScriptSummary) => s.fileName);
+
+  if (project === null) return null;
+
+  const repairView = active !== null && active.repair !== null;
+
+  const moreEntries: MenuEntry[] = [
+    { id: 'save-now-button', label: '立即保存', testId: 'save-now-button' },
+    {
+      id: 'rename-script-button',
+      label: '重命名剧本',
+      testId: 'rename-script-button',
+      disabled: active === null || active.repair !== null,
+    },
+    { id: 'reveal-project-button', label: '在文件夹中显示', testId: 'reveal-project-button' },
+    {
+      id: 'toggle-preview-button',
+      label: state.previewVisible ? '关闭预览' : '分页预览',
+      testId: 'toggle-preview-button',
+    },
+    {
+      id: 'backups-button',
+      label: '历史备份',
+      testId: 'backups-button',
+      disabled: active === null || active.scriptId === '',
+    },
+    { id: 'diagnostics-button', label: '诊断信息', testId: 'diagnostics-button' },
+    { id: 'more-shortcuts-button', label: '快捷键', testId: 'more-shortcuts-button' },
+    {
+      id: 'delete-script-button',
+      label: '删除剧本',
+      testId: 'delete-script-button',
+      danger: true,
+      disabled: active === null,
+      separatorBefore: true,
+    },
+  ];
+
+  const projectEntries: MenuEntry[] = [
+    ...projectSummaries.map((summary) => ({
+      id: `project-switch-${summary.dir}`,
+      label: summary.name,
+      testId: 'project-switch-item',
+      dataDir: summary.dir,
+      disabled: summary.status !== 'ok',
+      ...(summary.dir === project.dir ? { hint: '当前' } : {}),
+    })),
+    { id: 'project-switch-create', label: '新建项目…', testId: 'project-switch-create' },
+  ];
+
+  const scriptEntries: MenuEntry[] = [
+    {
+      id: 'rename-script-button',
+      label: '重命名剧本',
+      testId: 'rename-script-button',
+      disabled: active === null || active.repair !== null,
+    },
+    {
+      id: 'backups-button',
+      label: '历史备份',
+      testId: 'backups-button',
+      disabled: active === null || active.scriptId === '',
+    },
+    {
+      id: 'delete-script-button',
+      label: '删除剧本',
+      testId: 'delete-script-button',
+      danger: true,
+      disabled: active === null,
+    },
+  ];
+
+  const handleMoreSelect = (id: string) => {
+    closeMenu();
+    switch (id) {
+      case 'save-now-button':
+        flushNow();
+        break;
+      case 'rename-script-button':
+        dispatch({ type: 'SET_DIALOG', dialog: 'rename-script' });
+        break;
+      case 'reveal-project-button':
+        void handleRevealProject();
+        break;
+      case 'toggle-preview-button':
+        dispatch({ type: 'TOGGLE_PREVIEW' });
+        break;
+      case 'backups-button':
+        void openBackups();
+        break;
+      case 'diagnostics-button':
+        dispatch({ type: 'SET_DIALOG', dialog: 'diagnostics' });
+        break;
+      case 'more-shortcuts-button':
+        dispatch({ type: 'SET_DIALOG', dialog: 'shortcuts' });
+        break;
+      case 'delete-script-button':
+        dispatch({ type: 'SET_DIALOG', dialog: 'delete-confirm' });
+        break;
+      default:
+        break;
+    }
+  };
+
+  const handleProjectSelect = (id: string) => {
+    closeMenu();
+    if (id === 'project-switch-create') {
+      void handleExitProject();
+      return;
+    }
+    const summary = projectSummaries.find((item) => `project-switch-${item.dir}` === id);
+    if (summary !== undefined) void handleSwitchProject(summary);
+  };
+
+  const handleScriptMenuSelect = (id: string) => {
+    closeMenu();
+    switch (id) {
+      case 'rename-script-button':
+        dispatch({ type: 'SET_DIALOG', dialog: 'rename-script' });
+        break;
+      case 'backups-button':
+        void openBackups();
+        break;
+      case 'delete-script-button':
+        dispatch({ type: 'SET_DIALOG', dialog: 'delete-confirm' });
+        break;
+      default:
+        break;
+    }
+  };
+
+  const isNarrow = typeof window !== 'undefined' && window.innerWidth < NARROW_WIDTH_PX;
+  const showDrawerOverlay = !collapsed && isNarrow && drawerOpen;
+
+  return (
+    <div className="workspace" data-testid="project-workspace" data-sidebar={collapsed ? 'collapsed' : 'open'}>
+      <header className="ws-topbar" role="banner">
+        <div className="ws-topbar-left">
+          <IconButton
+            testId="sidebar-toggle-button"
+            label={collapsed ? '展开侧栏' : '收起侧栏'}
+            onClick={handleToggleSidebar}
+            ariaHasPopup="menu"
+            ariaExpanded={!collapsed}
+          >
+            <PanelLeftIcon />
+          </IconButton>
+          <nav className="ws-breadcrumb" aria-label="面包屑">
+            <span className="ws-breadcrumb-root">剧本管理</span>
+            <span className="ws-breadcrumb-sep" aria-hidden="true">/</span>
+            <span className="ws-breadcrumb-project" title={project.project.name}>
+              {project.project.name}
+            </span>
+            <span className="ws-breadcrumb-sep" aria-hidden="true">/</span>
+            <span className="ws-breadcrumb-current">{active?.title ?? '未选择剧本'}</span>
+          </nav>
+        </div>
+        <div className="ws-topbar-actions">
+          <StatusBar
+            status={state.saveStatus}
+            error={state.saveError}
+            fileName={active?.fileName}
+            title={active?.title}
+            elementCount={elementCount}
+            sceneCount={sceneCount}
+            selectionLabel={selection?.kind ?? undefined}
+            onRetry={retrySave}
+            onOpenConflict={() => dispatch({ type: 'SET_DIALOG', dialog: 'conflict' })}
+          />
+          <Button
+            testId="export-pdf-button"
+            size="sm"
+            className="ws-export-button"
+            disabled={active === null || active.repair !== null || exporting}
+            onClick={handleExportPdf}
+          >
+            导出 PDF
+          </Button>
+          <IconButton
+            testId="more-menu-button"
+            label="更多操作"
+            ariaHasPopup="menu"
+            ariaExpanded={openMenu === 'more'}
+            onClick={(event) => openMenuAt('more', anchorFromEvent(event))}
+          >
+            <MoreHorizontalIcon />
+          </IconButton>
+        </div>
+      </header>
+
+      <div className="ws-body">
+        {showDrawerOverlay ? <div className="ws-sidebar-overlay" onClick={closeDrawer} /> : null}
+        <aside className="ws-sidebar" role="navigation" aria-label="剧本列表">
+          <button
+            type="button"
+            className="ws-project-switch"
+            data-testid="project-switch-button"
+            aria-haspopup="menu"
+            onClick={(event) => {
+              void refreshProjectSummaries();
+              openMenuAt('project', anchorFromEvent(event));
+            }}
+          >
+            <span className="ws-project-switch-name" title={project.project.name}>
+              {project.project.name}
+            </span>
+            <ChevronDownIcon />
+          </button>
+
+          <div className="ws-script-group-title">剧本</div>
+          <div className="ws-script-list">
+            {state.scripts.length === 0 ? <p className="ws-script-empty">暂无剧本</p> : null}
+            {state.scripts.map((script) => {
+              const isActive = active?.fileName === script.fileName;
+              return (
+                <div key={script.fileName} className="ws-script-row" data-active={isActive ? 'true' : 'false'}>
+                  <button
+                    type="button"
+                    className="ws-script-item"
+                    data-testid="script-list-item"
+                    data-script-file={script.fileName}
+                    data-active={isActive ? 'true' : 'false'}
+                    aria-current={isActive ? 'true' : undefined}
+                    title={script.title}
+                    onClick={() => void handleSwitchScript(script.fileName)}
+                  >
+                    <span className="ws-script-title">{script.title}</span>
+                  </button>
+                  <IconButton
+                    className="ws-script-menu-button"
+                    testId="script-item-menu-button"
+                    label="更多剧本操作"
+                    ariaHasPopup="menu"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      openMenuAt('script', anchorFromEvent(event));
+                    }}
+                  >
+                    <MoreHorizontalIcon />
+                  </IconButton>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="ws-sidebar-footer">
+            <Button
+              testId="new-script-button"
+              size="sm"
+              onClick={() => dispatch({ type: 'SET_DIALOG', dialog: 'new-script' })}
+            >
+              <PlusIcon />
+              新建剧本
+            </Button>
+          </div>
+        </aside>
+
+        <main className="ws-main" role="main">
+          {active === null ? (
+            <div className="ws-empty-state">
+              <h2 className="ws-empty-title">开始你的第一个剧本</h2>
+              <p className="ws-empty-hint">从左侧剧本列表选择已有剧本，或新建一个剧本开始写作。</p>
+              <Button
+                testId="empty-new-script-button"
+                kind="primary"
+                onClick={() => dispatch({ type: 'SET_DIALOG', dialog: 'new-script' })}
+              >
+                新建剧本
+              </Button>
+            </div>
+          ) : repairView ? (
+            <RepairView
+              fileName={active.fileName}
+              rawText={active.repair.rawText}
+              diagnostics={active.repair.diagnostics}
+              unsupportedVersion={active.repair.unsupportedVersion}
+              onReload={() => void openScript(active.fileName)}
+              onBack={() => dispatch({ type: 'CLEAR_ACTIVE' })}
+            />
+          ) : (
+            <EditorErrorBoundary
+              getScreenplay={() => latestScreenplayRef.current ?? active?.initialScreenplay ?? null}
+              onReload={() => {
+                if (activeRef.current !== null) void openScript(activeRef.current.fileName);
+              }}
+            >
+              <div className="ws-editor-area">
+                <ScriptEditor
+                  ref={editorRef}
+                  screenplay={active.initialScreenplay}
+                  documentKey={active.documentKey}
+                  onChange={handleEditorChange}
+                  onSelectionChange={setSelection}
+                />
+              </div>
+            </EditorErrorBoundary>
+          )}
+
+          {state.previewVisible && layout !== null ? (
+            <div className="preview-area">
+              <PaginatedPreview layout={layout} preset={US_FEATURE_PRESET} />
+            </div>
+          ) : null}
+        </main>
+      </div>
+
+      <EditorStatusBar
+        active={active}
+        selection={selection}
+        screenplay={screenplay}
+        onOpenShortcuts={() => dispatch({ type: 'SET_DIALOG', dialog: 'shortcuts' })}
+      />
+
+      <ToastQueue toasts={state.toasts} onDismiss={(id) => dispatch({ type: 'DISMISS_TOAST', id })} />
+
+      {openMenu === 'more' ? (
+        <Menu
+          testId="more-menu"
+          ariaLabel="更多操作"
+          items={moreEntries}
+          position={menuAnchor}
+          onSelect={handleMoreSelect}
+          onClose={closeMenu}
+        />
+      ) : null}
+      {openMenu === 'project' ? (
+        <Menu
+          testId="project-switch-menu"
+          ariaLabel="项目切换"
+          items={projectEntries}
+          position={menuAnchor}
+          onSelect={handleProjectSelect}
+          onClose={closeMenu}
+        />
+      ) : null}
+      {openMenu === 'script' ? (
+        <Menu
+          testId="script-item-menu"
+          ariaLabel="剧本操作"
+          items={scriptEntries}
+          position={menuAnchor}
+          onSelect={handleScriptMenuSelect}
+          onClose={closeMenu}
+        />
+      ) : null}
+
+      {state.dialog === 'new-script' ? (
+        <NewScriptDialog
+          existingNames={existingNames}
+          busy={busy}
+          onCreate={handleCreateScript}
+          onCancel={() => dispatch({ type: 'SET_DIALOG', dialog: 'none' })}
+        />
+      ) : null}
+      {state.dialog === 'rename-script' && active !== null ? (
+        <RenameScriptDialog
+          currentTitle={active.title}
+          currentFileName={active.fileName}
+          existingNames={existingNames}
+          busy={busy}
+          onConfirm={handleRenameScript}
+          onCancel={() => dispatch({ type: 'SET_DIALOG', dialog: 'none' })}
+        />
+      ) : null}
+      {state.dialog === 'delete-confirm' && active !== null ? (
+        <DeleteConfirmDialog
+          fileName={active.fileName}
+          busy={busy}
+          onConfirm={handleDeleteScript}
+          onCancel={() => dispatch({ type: 'SET_DIALOG', dialog: 'none' })}
+        />
+      ) : null}
+      {state.dialog === 'backups' ? (
+        <BackupsDialog
+          backups={backups}
+          error={backupError}
+          restoring={busy}
+          onRestore={handleRestoreBackup}
+          onClose={() => dispatch({ type: 'SET_DIALOG', dialog: 'none' })}
+        />
+      ) : null}
+      {state.dialog === 'conflict' ? (
+        <ConflictDialog
+          error={state.saveError}
+          suggestedCopyName={active ? `${stripScriptExtension(active.fileName)}-副本.screenplay` : '副本.screenplay'}
+          onReload={handleConflictReload}
+          onOverwrite={handleConflictOverwrite}
+          onSaveCopy={handleConflictSaveCopy}
+          onClose={() => dispatch({ type: 'SET_DIALOG', dialog: 'none' })}
+        />
+      ) : null}
+      {state.dialog === 'diagnostics' ? (
+        <DiagnosticsDialog
+          appInfo={state.appInfo}
+          settings={state.settings}
+          onToggleSetting={handleToggleSetting}
+          onExport={handleExportDiagnostics}
+          onClose={() => dispatch({ type: 'SET_DIALOG', dialog: 'none' })}
+          exporting={exporting}
+        />
+      ) : null}
+      {state.dialog === 'shortcuts' ? (
+        <ShortcutsDialog onClose={() => dispatch({ type: 'SET_DIALOG', dialog: 'none' })} />
+      ) : null}
+    </div>
+  );
+}

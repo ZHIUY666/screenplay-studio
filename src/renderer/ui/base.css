@@ -1,0 +1,447 @@
+/*
+ * 全局基础样式：reset、排版、滚动条、焦点环、选区与公共原语（按钮、图标按钮、Kbd、
+ * 菜单、弹窗、Toast、错误横幅、表单行）。页面级布局样式由各页面/特性 CSS 接管。
+ * 依赖 tokens.css 的 `--ui-*` 变量，须在 tokens.css 之后加载。
+ */
+
+/* ---- Reset ---- */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  font-family: var(--ui-font-sans);
+  font-size: var(--ui-text-body-size);
+  line-height: var(--ui-text-body-line-height);
+  color: var(--ui-color-text);
+  background: var(--ui-color-desk);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+figure,
+blockquote {
+  margin: 0;
+}
+
+/* ---- 焦点环（规范 §5 全局焦点态）---- */
+:focus-visible {
+  outline: 2px solid var(--ui-color-focus);
+  outline-offset: 2px;
+}
+
+/* ---- 选区 ---- */
+::selection {
+  background: var(--ui-color-selection);
+}
+
+/* ---- 滚动条（规范 §5 Scrollbar）---- */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--ui-color-border-strong);
+  border-radius: var(--ui-radius-xs);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--ui-color-text-secondary);
+}
+
+/* ---- 表单 ---- */
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+}
+
+.form-label {
+  font-size: var(--ui-text-body-sm-size);
+  font-weight: 500;
+  color: var(--ui-color-text);
+}
+
+.form-row {
+  display: flex;
+  gap: var(--ui-space-2);
+  align-items: center;
+}
+
+.form-hint {
+  font-size: var(--ui-text-caption-size);
+  line-height: var(--ui-text-caption-line-height);
+  color: var(--ui-color-text-secondary);
+}
+
+.form-field input,
+.form-row input,
+.form-field select,
+.form-row select {
+  height: 32px;
+  width: 100%;
+  border: 1px solid var(--ui-color-border);
+  background: var(--ui-color-raised);
+  border-radius: var(--ui-radius-sm);
+  padding: 0 10px;
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text);
+}
+
+.form-field input::placeholder,
+.form-row input::placeholder {
+  color: var(--ui-color-text-disabled);
+}
+
+.form-field input:focus,
+.form-row input:focus,
+.form-field select:focus,
+.form-row select:focus {
+  border-color: var(--ui-color-accent);
+}
+
+/* ---- Button（规范 §5 Button）---- */
+.btn,
+.btn-default {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px; /* md */
+  padding: 0 12px;
+  border: 1px solid var(--ui-color-border);
+  background: var(--ui-color-raised);
+  color: var(--ui-color-text);
+  border-radius: var(--ui-radius-sm);
+  font-size: var(--ui-text-body-sm-size);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--ui-duration-fast) var(--ui-ease-out),
+    border-color var(--ui-duration-fast) var(--ui-ease-out),
+    color var(--ui-duration-fast) var(--ui-ease-out),
+    transform var(--ui-duration-exit) var(--ui-ease-in);
+}
+
+.btn:hover {
+  background: var(--ui-color-hover);
+  border-color: var(--ui-color-border-strong);
+}
+
+.btn:active {
+  transform: scale(0.98);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.btn-sm {
+  height: 28px;
+  padding: 0 10px;
+}
+
+.btn-lg {
+  height: 36px;
+  padding: 0 16px;
+}
+
+/* 次级（默认）：raised 底 + 描边；primary：accent 填充；danger：danger 填充。 */
+.btn-primary {
+  background: var(--ui-color-accent);
+  border-color: var(--ui-color-accent);
+  color: var(--ui-color-text-on-accent);
+}
+
+.btn-primary:hover {
+  background: var(--ui-color-accent-hover);
+  border-color: var(--ui-color-accent-hover);
+}
+
+.btn-primary:active {
+  background: var(--ui-color-accent-pressed);
+  border-color: var(--ui-color-accent-pressed);
+}
+
+.btn-danger {
+  background: var(--ui-color-danger);
+  border-color: var(--ui-color-danger);
+  color: var(--ui-color-text-on-accent);
+}
+
+.btn-danger:hover {
+  background: var(--ui-color-danger);
+  border-color: var(--ui-color-danger);
+  filter: brightness(0.94);
+}
+
+/* ---- IconButton（规范 §5 IconButton）---- */
+.ui-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ui-color-text-secondary);
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+  transition:
+    background-color var(--ui-duration-fast) var(--ui-ease-out),
+    color var(--ui-duration-fast) var(--ui-ease-out),
+    transform var(--ui-duration-exit) var(--ui-ease-in);
+}
+
+.ui-icon-button:hover {
+  background: var(--ui-color-hover);
+  color: var(--ui-color-text);
+}
+
+.ui-icon-button:active {
+  transform: scale(0.98);
+}
+
+.ui-icon-button[data-active="true"] {
+  background: var(--ui-color-selected);
+  color: var(--ui-color-text);
+}
+
+.ui-icon-button[data-size="32"] {
+  width: 32px;
+  height: 32px;
+}
+
+.ui-icon-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+/* ---- Kbd（规范 §5 Kbd）---- */
+.ui-kbd {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  min-width: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--ui-color-border);
+  background: var(--ui-color-panel);
+  border-radius: var(--ui-radius-xs);
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-kbd-size);
+  font-weight: var(--ui-text-kbd-weight);
+  line-height: var(--ui-text-kbd-line-height);
+  color: var(--ui-color-text-secondary);
+}
+
+/* ---- Menu / ContextMenu（规范 §5 Menu）---- */
+.ui-menu {
+  position: fixed;
+  z-index: var(--ui-z-dropdown);
+  min-width: 208px;
+  max-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--ui-space-1);
+  background: var(--ui-color-raised);
+  border: 1px solid var(--ui-color-border);
+  border-radius: var(--ui-radius-md);
+  box-shadow: var(--ui-shadow-popover);
+}
+
+.ui-menu-group-label {
+  padding: var(--ui-space-1) var(--ui-space-2);
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.ui-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  width: 100%;
+  height: 32px;
+  padding: 0 var(--ui-space-2);
+  border: none;
+  background: transparent;
+  border-radius: var(--ui-radius-xs);
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ui-menu-item:hover,
+.ui-menu-item[data-selected="true"] {
+  background: var(--ui-color-selected);
+}
+
+.ui-menu-item-danger {
+  color: var(--ui-color-danger);
+}
+
+.ui-menu-item[aria-disabled="true"] {
+  color: var(--ui-color-text-disabled);
+  cursor: not-allowed;
+}
+
+.ui-menu-hint {
+  margin-left: auto;
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-kbd-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.ui-menu-separator {
+  height: 1px;
+  margin: var(--ui-space-1) 0;
+  background: var(--ui-color-border);
+}
+
+/* ---- Dialog（规范 §5 Dialog）---- */
+.dialog-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--ui-space-4);
+  background: var(--ui-color-overlay);
+  z-index: var(--ui-z-dialog-backdrop);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+  width: var(--ui-size-dialog-confirm-width);
+  max-width: 100%;
+  padding: var(--ui-space-6);
+  background: var(--ui-color-raised);
+  border: 1px solid var(--ui-color-border);
+  border-radius: var(--ui-radius-lg);
+  box-shadow: var(--ui-shadow-dialog);
+  z-index: var(--ui-z-dialog);
+}
+
+.dialog[data-size="form"] {
+  width: var(--ui-size-dialog-form-width);
+}
+
+.dialog-title {
+  margin: 0;
+  font-size: var(--ui-text-heading-size);
+  font-weight: var(--ui-text-heading-weight);
+  color: var(--ui-color-text);
+}
+
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+}
+
+.dialog-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ui-space-2);
+}
+
+.dialog-hint {
+  margin: 0;
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text-secondary);
+}
+
+/* ---- Toast（规范 §5 Toast）---- */
+.toast-stack {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  z-index: var(--ui-z-toast);
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  max-width: 360px;
+  padding: var(--ui-space-3) var(--ui-space-4);
+  background: var(--ui-color-raised);
+  border: 1px solid var(--ui-color-border);
+  border-radius: var(--ui-radius-md);
+  box-shadow: var(--ui-shadow-popover);
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text);
+}
+
+.toast-error {
+  border-color: var(--ui-color-danger);
+}
+
+.toast-close {
+  border: none;
+  background: none;
+  color: var(--ui-color-text-secondary);
+  cursor: pointer;
+}
+
+/* ---- ErrorBanner（规范 §5 Banner）---- */
+.error-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-3);
+  background: var(--ui-color-danger-bg);
+  border: 1px solid var(--ui-color-danger);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-color-danger);
+}
+
+.error-banner-title {
+  font-weight: 600;
+  color: var(--ui-color-danger);
+}
+
+.error-banner-hint {
+  color: var(--ui-color-text);
+}
+
+.error-banner-meta {
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+}

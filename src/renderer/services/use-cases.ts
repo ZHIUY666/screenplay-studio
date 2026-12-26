@@ -1,0 +1,176 @@
+import { createProject as createProjectUseCase } from '@application/use-cases/project/create-project';
+import { openProject as openProjectUseCase } from '@application/use-cases/project/open-project';
+import { listProjects as listProjectsUseCase } from '@application/use-cases/project/list-projects';
+import { renameProject as renameProjectUseCase } from '@application/use-cases/project/rename-project';
+import { trashProject as trashProjectUseCase } from '@application/use-cases/project/trash-project';
+import { revealProject as revealProjectUseCase } from '@application/use-cases/project/reveal-project';
+import { listScripts as listScriptsUseCase } from '@application/use-cases/project/list-scripts';
+import { createScript as createScriptUseCase } from '@application/use-cases/project/create-script';
+import { deleteScript as deleteScriptUseCase } from '@application/use-cases/project/delete-script';
+import { renameScript as renameScriptUseCase } from '@application/use-cases/project/rename-script';
+import { loadScript as loadScriptUseCase } from '@application/use-cases/script/load-script';
+import { saveScript as saveScriptUseCase } from '@application/use-cases/script/save-script';
+import { recoverBackup as recoverBackupUseCase } from '@application/use-cases/script/recover-backup';
+import { exportPdf as exportPdfUseCase } from '@application/use-cases/export/export-pdf';
+import { exportDiagnostics as exportDiagnosticsUseCase } from '@application/use-cases/export/export-diagnostics';
+import type { CreateScriptOutcome } from '@application/use-cases/project/create-script';
+import type { RenameScriptOutcome } from '@application/use-cases/project/rename-script';
+import type { LoadScriptOutcome } from '@application/use-cases/script/load-script';
+import type { RecoverBackupOutcome } from '@application/use-cases/script/recover-backup';
+import type {
+  Clock,
+  DiagnosticsExporter,
+  IdGenerator,
+  Logger,
+  PdfExporter,
+  ProjectCatalog,
+  ProjectRepository,
+} from '@application/ports';
+import type { Screenplay } from '@core/model/screenplay';
+import type {
+  DiagnosticsExportPayload,
+  FileStamp,
+  ManagedProjectSummary,
+  OpenedProject,
+  PdfExportPayload,
+  Result,
+  SaveScriptPayload,
+  ScriptSummary,
+  TrashProjectPayload,
+} from '@shared/types';
+
+/**
+ * 壳层可用例集合：每个调用自行生成 traceId（贯穿用例 / IPC / 日志 / 错误提示），
+ * 依赖由组合根注入。用例桩未落地前，测试以假 services 替换本集合。
+ */
+export interface UseCases {
+  createProject(input: { parentDir: string; name: string }): Promise<Result<OpenedProject>>;
+  openProject(input: { dir: string }): Promise<Result<OpenedProject>>;
+  listProjects(): Promise<Result<readonly ManagedProjectSummary[]>>;
+  renameProject(input: { dir: string; name: string }): Promise<Result<ManagedProjectSummary>>;
+  trashProject(input: { dir: string }): Promise<Result<TrashProjectPayload>>;
+  revealProject(input: { dir: string }): Promise<Result<null>>;
+  listScripts(dir: string): Promise<Result<readonly ScriptSummary[]>>;
+  createScript(input: { dir: string; title: string; fileName: string }): Promise<Result<CreateScriptOutcome>>;
+  deleteScript(input: { dir: string; fileName: string }): Promise<Result<null>>;
+  renameScript(input: {
+    dir: string;
+    fileName: string;
+    newFileName: string;
+    newTitle: string;
+    expectedStamp: FileStamp;
+  }): Promise<Result<RenameScriptOutcome>>;
+  loadScript(input: { dir: string; fileName: string; projectId?: string }): Promise<Result<LoadScriptOutcome>>;
+  saveScript(input: {
+    dir: string;
+    fileName: string;
+    scriptId: string;
+    screenplay: Screenplay;
+    expectedStamp: FileStamp;
+    allowOverwrite?: boolean;
+    projectId?: string;
+  }): Promise<Result<SaveScriptPayload>>;
+  recoverBackup(input: {
+    dir: string;
+    scriptId: string;
+    backupFileName: string;
+  }): Promise<Result<RecoverBackupOutcome>>;
+  exportPdf(input: { html: string; suggestedFileName: string }): Promise<Result<PdfExportPayload>>;
+  exportDiagnostics(): Promise<Result<DiagnosticsExportPayload>>;
+}
+
+export interface UseCaseDeps {
+  readonly projects: ProjectRepository;
+  readonly logger: Logger;
+  readonly ids: IdGenerator;
+  readonly clock: Clock;
+  readonly pdfExporter: PdfExporter;
+  readonly diagnosticsExporter: DiagnosticsExporter;
+  readonly catalog?: ProjectCatalog;
+}
+
+/** 绑定应用层用例到渲染进程依赖；traceId 由这里统一生成。 */
+export function bindUseCases(deps: UseCaseDeps): UseCases {
+  const { projects, logger, ids, clock, pdfExporter, diagnosticsExporter, catalog } = deps;
+  const projectDeps = { projects, logger, ...(catalog !== undefined ? { catalog } : {}) };
+  return {
+    async createProject({ parentDir, name }) {
+      const traceId = ids.nextTraceId();
+      return createProjectUseCase({ parentDir, name, traceId }, projectDeps);
+    },
+    async openProject({ dir }) {
+      const traceId = ids.nextTraceId();
+      return openProjectUseCase({ dir, traceId }, projectDeps);
+    },
+    async listProjects() {
+      const traceId = ids.nextTraceId();
+      return listProjectsUseCase({ traceId }, projectDeps);
+    },
+    async renameProject({ dir, name }) {
+      const traceId = ids.nextTraceId();
+      return renameProjectUseCase({ dir, name, traceId }, projectDeps);
+    },
+    async trashProject({ dir }) {
+      const traceId = ids.nextTraceId();
+      return trashProjectUseCase({ dir, traceId }, projectDeps);
+    },
+    async revealProject({ dir }) {
+      const traceId = ids.nextTraceId();
+      return revealProjectUseCase({ dir, traceId }, projectDeps);
+    },
+    async listScripts(dir) {
+      const traceId = ids.nextTraceId();
+      return listScriptsUseCase({ dir, traceId }, { projects, logger });
+    },
+    async createScript({ dir, title, fileName }) {
+      const traceId = ids.nextTraceId();
+      return createScriptUseCase({ dir, title, fileName, traceId }, { projects, logger, ids, clock });
+    },
+    async deleteScript({ dir, fileName }) {
+      const traceId = ids.nextTraceId();
+      return deleteScriptUseCase({ dir, fileName, traceId }, { projects, logger });
+    },
+    async renameScript({ dir, fileName, newFileName, newTitle, expectedStamp }) {
+      const traceId = ids.nextTraceId();
+      return renameScriptUseCase(
+        { dir, fileName, newFileName, newTitle, expectedStamp, traceId },
+        { projects, logger, ids, clock },
+      );
+    },
+    async loadScript({ dir, fileName, projectId }) {
+      const traceId = ids.nextTraceId();
+      return loadScriptUseCase(
+        { dir, fileName, ...(projectId !== undefined ? { projectId } : {}), traceId },
+        { projects, logger, ids, clock },
+      );
+    },
+    async saveScript({ dir, fileName, scriptId, screenplay, expectedStamp, allowOverwrite, projectId }) {
+      const traceId = ids.nextTraceId();
+      return saveScriptUseCase(
+        {
+          dir,
+          fileName,
+          scriptId,
+          screenplay,
+          expectedStamp,
+          ...(allowOverwrite !== undefined ? { allowOverwrite } : {}),
+          ...(projectId !== undefined ? { projectId } : {}),
+          traceId,
+        },
+        { projects, logger, ids, clock },
+      );
+    },
+    async recoverBackup({ dir, scriptId, backupFileName }) {
+      const traceId = ids.nextTraceId();
+      return recoverBackupUseCase({ dir, scriptId, backupFileName, traceId }, { projects, logger, ids, clock });
+    },
+    async exportPdf({ html, suggestedFileName }) {
+      const traceId = ids.nextTraceId();
+      return exportPdfUseCase({ html, suggestedFileName, traceId }, { pdfExporter, logger });
+    },
+    async exportDiagnostics() {
+      const traceId = ids.nextTraceId();
+      return exportDiagnosticsUseCase({ traceId }, { diagnosticsExporter, logger });
+    },
+  };
+}

@@ -1,0 +1,565 @@
+/*
+ * 编辑页壳层布局：顶栏 / 侧栏 / 主体 / 底部状态栏。依赖 tokens.css 的 `--ui-*` 变量，
+ * 稿纸内部排版在 features/script-editor/editor.css。类名前缀 workspace-* / ws-* / editor-*。
+ */
+
+.workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--ui-color-desk);
+  color: var(--ui-color-text);
+}
+
+/* ---- 顶栏（44px）---- */
+
+.ws-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  height: var(--ui-size-topbar-height);
+  padding: 0 var(--ui-space-4);
+  background: var(--ui-color-topbar);
+  border-bottom: 1px solid var(--ui-color-border);
+}
+
+.ws-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+.ws-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-width: 0;
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text-secondary);
+  white-space: nowrap;
+}
+
+.ws-breadcrumb-root,
+.ws-breadcrumb-sep {
+  color: var(--ui-color-text-disabled);
+}
+
+.ws-breadcrumb-project {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-color-text);
+  font-weight: 600;
+}
+
+.ws-breadcrumb-current {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-color-text);
+}
+
+.ws-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+/* 顶栏内保存状态：圆点 + 文本，不再占整条状态栏。 */
+.ws-topbar-actions .status-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  padding: 0;
+  background: transparent;
+  border: none;
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--ui-radius-full);
+  background: var(--ui-color-border-strong);
+}
+
+.status-dot-saved { background: var(--ui-color-success); }
+.status-dot-dirty { background: var(--ui-color-accent); }
+.status-dot-saving { background: var(--ui-color-accent); }
+.status-dot-error { background: var(--ui-color-danger); }
+.status-dot-conflict { background: var(--ui-color-warning); }
+
+.status-text {
+  color: var(--ui-color-text);
+}
+
+.status-error-meta {
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-danger);
+}
+
+.status-meta {
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.ws-export-button {
+  white-space: nowrap;
+}
+
+/* ---- 主体：侧栏 + 编辑区 ---- */
+
+.ws-body {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
+
+.ws-sidebar {
+  width: var(--ui-size-sidebar-width);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-3);
+  background: var(--ui-color-panel);
+  border-right: 1px solid var(--ui-color-border);
+  overflow: hidden;
+  transition: width var(--ui-duration-slow) var(--ui-ease-in-out);
+}
+
+.workspace[data-sidebar='collapsed'] .ws-sidebar {
+  width: 0;
+  padding-left: 0;
+  padding-right: 0;
+  border-right: none;
+}
+
+.ws-sidebar-overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--ui-color-overlay);
+  z-index: calc(var(--ui-z-dropdown) - 1);
+}
+
+.ws-project-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  width: 100%;
+  height: 40px;
+  padding: 0 var(--ui-space-3);
+  border: 1px solid var(--ui-color-border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-color-raised);
+  color: var(--ui-color-text);
+  cursor: pointer;
+}
+
+.ws-project-switch:hover {
+  background: var(--ui-color-hover);
+}
+
+.ws-project-switch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ws-script-group-title {
+  padding: var(--ui-space-2) var(--ui-space-2) 0;
+  font-size: var(--ui-text-caption-size);
+  font-weight: 500;
+  color: var(--ui-color-text-secondary);
+}
+
+.ws-script-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  overflow-y: auto;
+  padding: var(--ui-space-1) 0;
+}
+
+.ws-script-empty {
+  padding: var(--ui-space-3) var(--ui-space-2);
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text-disabled);
+}
+
+.ws-script-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+}
+
+.ws-script-item {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  flex: 1;
+  height: 36px;
+  padding: 0 var(--ui-space-2);
+  border: none;
+  border-left: 2px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-color-text);
+  font-size: var(--ui-text-body-sm-size);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.ws-script-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-script-item[data-active='true'] {
+  background: var(--ui-color-selected);
+  border-left-color: var(--ui-color-accent);
+  font-weight: 600;
+}
+
+.ws-script-row:hover .ws-script-item:not([data-active='true']) {
+  background: var(--ui-color-hover);
+}
+
+.ws-script-menu-button {
+  flex: none;
+  opacity: 0;
+}
+
+.ws-script-row:hover .ws-script-menu-button,
+.ws-script-menu-button:focus-visible {
+  opacity: 1;
+}
+
+.ws-sidebar-footer {
+  padding-top: var(--ui-space-2);
+  border-top: 1px solid var(--ui-color-border);
+}
+
+.ws-sidebar-footer .btn {
+  width: 100%;
+}
+
+/* ---- 编辑区 ---- */
+
+.ws-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+  overflow: auto;
+  background: var(--ui-color-desk);
+  padding: var(--ui-space-8) var(--ui-space-6) var(--ui-space-12);
+}
+
+.ws-editor-area {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-space-4);
+  overflow: auto;
+}
+
+/* 分页预览侧栏（保留既有类名，样式 token 化）。 */
+.preview-area {
+  flex: none;
+  width: 420px;
+  max-height: 100%;
+  overflow: auto;
+  border-left: 1px solid var(--ui-color-border);
+  padding: var(--ui-space-3);
+  background: var(--ui-color-panel);
+}
+
+/* ---- 空态 ---- */
+
+.ws-empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-10);
+  text-align: center;
+}
+
+.ws-empty-title {
+  margin: 0;
+  font-size: var(--ui-text-heading-lg-size);
+  font-weight: var(--ui-text-heading-lg-weight);
+  color: var(--ui-color-text);
+}
+
+.ws-empty-hint {
+  margin: 0;
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text-secondary);
+}
+
+/* ---- 底部状态栏（28px）---- */
+
+.editor-status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  height: var(--ui-size-statusbar-height);
+  padding: 0 var(--ui-space-4);
+  background: var(--ui-color-panel);
+  border-top: 1px solid var(--ui-color-border);
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.editor-status-bar-left {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-status-bar-right {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+}
+
+.editor-status-bar-spec {
+  white-space: nowrap;
+}
+
+.editor-status-bar-shortcuts {
+  height: 28px;
+}
+
+/* 窄屏：侧栏变为浮层抽屉，遮罩点击 / 选剧本后收起。 */
+@media (max-width: 1179px) {
+  .ws-sidebar {
+    position: fixed;
+    top: var(--ui-size-topbar-height);
+    bottom: var(--ui-size-statusbar-height);
+    left: 0;
+    z-index: var(--ui-z-dropdown);
+    box-shadow: var(--ui-shadow-popover);
+  }
+
+  .workspace[data-sidebar='collapsed'] .ws-sidebar {
+    transform: translateX(-100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-sidebar {
+    transition: none;
+  }
+}
+
+/* ---- 修复视图 ---- */
+
+.repair-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: var(--ui-space-4);
+}
+
+.repair-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+}
+
+.repair-file-name {
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.repair-diagnostics {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-danger);
+}
+
+.repair-raw {
+  margin: 0;
+  padding: var(--ui-space-3);
+  background: var(--ui-color-panel);
+  border: 1px solid var(--ui-color-border);
+  border-radius: var(--ui-radius-sm);
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-caption-size);
+  white-space: pre-wrap;
+  overflow: auto;
+}
+
+.repair-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-3);
+}
+
+/* ---- 备份对话框 ---- */
+
+.backup-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.backup-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  background: var(--ui-color-panel);
+  border: 1px solid var(--ui-color-border);
+  border-radius: var(--ui-radius-sm);
+}
+
+.backup-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  overflow: hidden;
+}
+
+.backup-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text);
+}
+
+.backup-detail {
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+}
+
+/* ---- 冲突对话框 ---- */
+
+.conflict-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+/* ---- 快捷键对话框 ---- */
+
+.shortcut-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  max-height: 360px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: auto;
+}
+
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  height: 32px;
+  padding: 0 var(--ui-space-2);
+  border-radius: var(--ui-radius-xs);
+}
+
+.shortcut-row:hover {
+  background: var(--ui-color-hover);
+}
+
+.shortcut-title {
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text);
+}
+
+.shortcut-keys {
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-kbd-size);
+  color: var(--ui-color-text-secondary);
+}
+
+/* ---- 诊断对话框 ---- */
+
+.diagnostics-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-space-2);
+  margin: 0;
+}
+
+.diagnostics-meta dt {
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.diagnostics-meta dd {
+  margin: 0;
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text);
+}
+
+.diagnostics-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  margin: 0;
+  padding: var(--ui-space-2) 0;
+  border: none;
+}
+
+.diagnostics-errors {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+.diagnostics-errors ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.diagnostics-errors li {
+  display: flex;
+  gap: var(--ui-space-3);
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+}

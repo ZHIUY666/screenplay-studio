@@ -1,0 +1,199 @@
+import {
+  ERROR_CODES,
+  isErrorCode,
+  type AppError,
+  type ErrorCode,
+} from '@shared/errors';
+
+export { ERROR_CODES, isErrorCode };
+export type { ErrorCode };
+
+/**
+ * 面向用户的错误文案（可行动：告诉用户下一步能做什么）。
+ * 测试保证 ERROR_CODES 中每个错误码都有条目且 hint 非空。
+ */
+export interface UserMessageSpec {
+  readonly title: string;
+  readonly hint: string;
+  readonly retryable: boolean;
+}
+
+export const USER_MESSAGES: Readonly<Record<ErrorCode, UserMessageSpec>> = {
+  FORMAT_MISSING_VERSION: {
+    title: '.screenplay 文件缺少版本头',
+    hint: '文件第一行必须以 %screenplay 1 开头。请在修复视图中修正后重新加载。',
+    retryable: false,
+  },
+  FORMAT_UNSUPPORTED_VERSION: {
+    title: '剧本格式版本不受支持',
+    hint: '该文件可能由更高版本的应用创建。请升级应用后再打开；当前不会写回原文件。',
+    retryable: false,
+  },
+  FORMAT_UNKNOWN_DIRECTIVE: {
+    title: '存在未知的头部指令',
+    hint: '检查文件头部 % 开头的指令名，只允许 %screenplay、%id、%title、%author。',
+    retryable: false,
+  },
+  FORMAT_INVALID_DIRECTIVE: {
+    title: '头部指令格式不正确',
+    hint: '检查 % 指令写法（如 %screenplay 1、%id sp_xxx、%title 标题），修正后重新加载。',
+    retryable: false,
+  },
+  FORMAT_UNKNOWN_TAG: {
+    title: '存在未知的元素标签',
+    hint: '只允许 @scene、@action、@character、@parenthetical、@dialogue、@transition 六种标签。',
+    retryable: false,
+  },
+  FORMAT_INVALID_ATTRIBUTE: {
+    title: '元素属性格式不正确',
+    hint: '属性需写成 {id=xxx} 或 {id=xxx, number="1"}，不允许重复属性，修正后重新加载。',
+    retryable: false,
+  },
+  FORMAT_UNKNOWN_ATTRIBUTE: {
+    title: '存在未声明的属性',
+    hint: '除 id 外，仅场景标题允许 number 属性。请删除多余属性后重新加载。',
+    retryable: false,
+  },
+  FORMAT_DUPLICATE_ID: {
+    title: '元素 id 重复',
+    hint: '同一剧本内每个元素的 id 必须唯一，请修改重复的 id 后重新加载。',
+    retryable: false,
+  },
+  FORMAT_MIGRATION_FAILED: {
+    title: '剧本格式迁移失败',
+    hint: '原文件未被修改。请先备份文件，再检查格式或联系支持。',
+    retryable: false,
+  },
+  FORMAT_INVALID_SCREENPLAY: {
+    title: '剧本文档未通过校验',
+    hint: '文档结构或属性不符合要求，请检查元素类型与 id 是否合法。',
+    retryable: false,
+  },
+  FS_NOT_FOUND: {
+    title: '文件或目录不存在',
+    hint: '确认文件未被移动或删除，然后重试。',
+    retryable: true,
+  },
+  FS_PERMISSION_DENIED: {
+    title: '没有权限访问文件',
+    hint: '请检查文件或文件夹的读写权限，或换一个位置保存。',
+    retryable: true,
+  },
+  FS_DISK_FULL: {
+    title: '磁盘空间不足',
+    hint: '请清理磁盘空间后重试；当前编辑内容仍保留在编辑器中。',
+    retryable: true,
+  },
+  FS_ALREADY_EXISTS: {
+    title: '目标文件已存在',
+    hint: '请换一个文件名，或先删除、重命名已有文件。',
+    retryable: false,
+  },
+  FS_INVALID_PATH: {
+    title: '路径无效',
+    hint: '请选择本机存在的文件夹，且文件名不能包含非法字符或以点开头。',
+    retryable: false,
+  },
+  FS_READ_FAILED: {
+    title: '读取文件失败',
+    hint: '请确认文件可读且未被占用后重试。',
+    retryable: true,
+  },
+  FS_WRITE_FAILED: {
+    title: '写入文件失败',
+    hint: '请检查磁盘、权限或文件占用情况后重试；未保存内容仍保留在编辑器中。',
+    retryable: true,
+  },
+  FS_SCAN_FAILED: {
+    title: '扫描剧本目录失败',
+    hint: '请确认项目目录结构完整（包含 scripts 文件夹）后重试。',
+    retryable: true,
+  },
+  SAVE_CONFLICT: {
+    title: '文件已被外部修改',
+    hint: '请选择：重新加载磁盘版本、用当前版本覆盖（会先写备份），或另存副本。',
+    retryable: false,
+  },
+  SAVE_FAILED: {
+    title: '保存失败',
+    hint: '当前内容仍标记为未保存。请检查磁盘与权限后重试。',
+    retryable: true,
+  },
+  SAVE_BACKUP_FAILED: {
+    title: '写入备份失败',
+    hint: '为避免丢失旧版本，本次没有覆盖原文件。请检查 .backup 目录权限后重试。',
+    retryable: true,
+  },
+  EXPORT_PDF_FAILED: {
+    title: '导出 PDF 失败',
+    hint: '请确认目标位置可写后重试；可先用分页预览核对版式。',
+    retryable: true,
+  },
+  EXPORT_DIAGNOSTICS_FAILED: {
+    title: '导出诊断包失败',
+    hint: '请确认目标位置可写后重试。',
+    retryable: true,
+  },
+  IPC_INVALID_PAYLOAD: {
+    title: '请求参数不合法',
+    hint: '这是程序内部错误，请重试；若持续出现请导出诊断包反馈。',
+    retryable: false,
+  },
+  IPC_HANDLER_FAILED: {
+    title: '后台操作失败',
+    hint: '请重试；若持续出现请导出诊断包反馈。',
+    retryable: true,
+  },
+  IPC_UNAVAILABLE: {
+    title: '无法连接桌面后台服务',
+    hint: '请从桌面应用中打开本页面，或重启应用。',
+    retryable: true,
+  },
+  SYSTEM_INVALID_INPUT: {
+    title: '输入内容不合法',
+    hint: '请检查名称、标题或文件名后重试。',
+    retryable: false,
+  },
+  SYSTEM_PROJECT_INVALID: {
+    title: '项目配置损坏或不受支持',
+    hint: 'project.json 缺失、格式错误或版本过高。请从备份恢复，或新建项目。',
+    retryable: false,
+  },
+  SYSTEM_UNEXPECTED: {
+    title: '发生意外错误',
+    hint: '请重试；若持续出现请导出诊断包反馈。',
+    retryable: true,
+  },
+};
+
+export function getUserMessage(code: ErrorCode): UserMessageSpec {
+  return USER_MESSAGES[code];
+}
+
+/** 取 traceId 后 6 位作为面向用户的短编号。 */
+export function formatShortTraceId(traceId: string): string {
+  const trimmed = traceId.trim();
+  return trimmed.length <= 6 ? trimmed : trimmed.slice(-6);
+}
+
+export interface UserFacingError {
+  readonly code: ErrorCode;
+  readonly traceId: string;
+  readonly shortTraceId: string;
+  readonly title: string;
+  readonly hint: string;
+  readonly retryable: boolean;
+}
+
+/** 把 AppError 映射为可行动文案；绝不包含原始堆栈。 */
+export function describeAppError(error: AppError): UserFacingError {
+  const spec = USER_MESSAGES[error.code];
+  return {
+    code: error.code,
+    traceId: error.traceId,
+    shortTraceId: formatShortTraceId(error.traceId),
+    title: spec.title,
+    hint: spec.hint,
+    retryable: error.retryable,
+  };
+}

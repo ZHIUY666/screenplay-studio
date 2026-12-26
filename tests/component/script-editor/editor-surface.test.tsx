@@ -1,0 +1,289 @@
+// @vitest-environment jsdom
+import { createRef } from 'react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// jsdom 不实现 elementFromPoint；PM 的 mousedown 定位需要它，补一个空实现兜底。
+beforeEach(() => {
+  if (typeof document.elementFromPoint !== 'function') {
+    document.elementFromPoint = () => null;
+  }
+});
+import { ELEMENT_KINDS, ELEMENT_KIND_LABELS, type ElementKind, type ScriptElement } from '@core/model/element';
+import { validateScreenplayInvariants } from '@core/model/invariants';
+import type { Screenplay } from '@core/model/screenplay';
+import { ScriptEditor, type ScriptEditorHandle } from '@renderer/features/script-editor';
+
+afterEach(cleanup);
+
+function gapItem(kind: ElementKind): HTMLElement {
+  return document.querySelector(
+    `[data-testid="insert-gap-item"][data-kind="${kind}"]`,
+  ) as HTMLElement;
+}
+
+const el = (id: string, kind: ElementKind, text: string): ScriptElement => ({ id, kind, text });
+const sp = (elements: ScriptElement[]): Screenplay => ({
+  schemaVersion: 1,
+  id: 'doc-1',
+  meta: { title: '测试剧本' },
+  elements,
+});
+
+function gaps(container: HTMLElement): NodeListOf<Element> {
+  return container.querySelectorAll('[data-testid="insert-gap"]');
+}
+
+describe('ScriptEditor 表面', () => {
+  it('空文档显示占位提示，存在一个间隙挂件', () => {
+    render(<ScriptEditor screenplay={sp([])} documentKey="k1" />);
+    expect(screen.getByTestId('editor-empty-hint')).toBeTruthy();
+    expect(screen.getByTestId('editor-surface')).toBeTruthy();
+  });
+
+  it('点击空文档后插入 action 并通过 onChange 回传模型，meta 保留', () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <ScriptEditor screenplay={sp([])} documentKey="k1" onChange={onChange} />,
+    );
+    const editorDom = container.querySelector('.sp-editor') as HTMLElement;
+    fireEvent.mouseDown(editorDom);
+    expect(onChange).toHaveBeenCalled();
+    const latest = onChange.mock.calls.at(-1)?.[0] as Screenplay;
+    expect(latest.elements).toHaveLength(1);
+    expect(latest.elements[0]?.kind).toBe('action');
+    expect(latest.meta.title).toBe('测试剧本');
+    expect(latest.id).toBe('doc-1');
+  });
+
+  it('点击空文档白色页边（非可编辑区本身）也插入带有效 id 的 action', () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <ScriptEditor screenplay={sp([])} documentKey="k1" onChange={onChange} />,
+    );
+    const inner = container.querySelector('.sp-editor-host-inner') as HTMLElement;
+    fireEvent.mouseDown(inner, { button: 0 });
+    const latest = onChange.mock.calls.at(-1)?.[0] as Screenplay;
+    expect(latest.elements).toHaveLength(1);
+    expect(latest.elements[0]?.kind).toBe('action');
+    expect(latest.elements[0]?.id).toMatch(/^action_/);
+    expect(validateScreenplayInvariants(latest)).toEqual([]);
+  });
+
+  it('右键空文档间隙不会误插 action，仍由菜单按选择插入', () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <ScriptEditor screenplay={sp([])} documentKey="k1" onChange={onChange} />,
+    );
+    const inner = container.querySelector('.sp-editor-host-inner') as HTMLElement;
+    fireEvent.mouseDown(inner, { button: 2 });
+    expect(onChange).not.toHaveBeenCalled();
+    const gap = gaps(container)[0] as HTMLElement;
+    fireEvent.contextMenu(gap);
+    fireEvent.click(gapItem('character'));
+    const latest = onChange.mock.calls.at(-1)?.[0] as Screenplay;
+    expect(latest.elements.map((e) => e.kind)).toEqual(['character']);
+  });
+
+  it('空文档获得焦点 / beforeinput / 文本按键时先建带 id 的 action 块', () => {
+    for (const fire of [
+      (editorDom: HTMLElement) => fireEvent.focus(editorDom),
+      (editorDom: HTMLElement) =>
+        fireEvent(editorDom, new Event('beforeinput', { bubbles: true, cancelable: true })),
+      (editorDom: HTMLElement) => fireEvent.keyDown(editorDom, { key: '甲' }),
+    ]) {
+      const onChange = vi.fn();
+      const { container, unmount } = render(
+        <ScriptEditor screenplay={sp([])} documentKey={`k-${Math.random()}`} onChange={onChange} />,
+      );
+      const editorDom = container.querySelector('.sp-editor') as HTMLElement;
+      fire(editorDom);
+      const latest = onChange.mock.calls.at(-1)?.[0] as Screenplay;
+      expect(latest.elements).toHaveLength(1);
+      expect(latest.elements[0]?.kind).toBe('action');
+      expect(latest.elements[0]?.id).toMatch(/^action_/);
+      expect(validateScreenplayInvariants(latest)).toEqual([]);
+      unmount();
+    }
+  });
+
+  it('空文档按 Enter 插入首个 action', () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <ScriptEditor screenplay={sp([])} documentKey="k1" onChange={onChange} />,
+    );
+    const editorDom = container.querySelector('.sp-editor') as HTMLElement;
+    fireEvent.keyDown(editorDom, { key: 'Enter' });
+    const latest = onChange.mock.calls.at(-1)?.[0] as Screenplay;
+    expect(latest.elements).toHaveLength(1);
+    expect(latest.elements[0]?.kind).toBe('action');
+  });
+
+  it('空文档右键间隙打开菜单：六项顺序固定，选择 character 插入并关闭菜单', () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <ScriptEditor screenplay={sp([])} documentKey="k1" onChange={onChange} />,
+    );
+    const gap = gaps(container)[0] as HTMLElement;
+    fireEvent.contextMenu(gap);
+
+    const menu = screen.getByTestId('insert-gap-menu');
+    const items = screen.getAllByTestId('insert-gap-item');
+    expect(items).toHaveLength(ELEMENT_KINDS.length);
+    items.forEach((item, index) => {
+      expect(item.getAttribute('data-kind')).toBe(ELEMENT_KINDS[index]);
+      expect(item.textContent).toBe(ELEMENT_KIND_LABELS[ELEMENT_KINDS[index]!]);
+    });
+
+    fireEvent.click(menu.querySelector('[data-kind="character"]') as HTMLElement);
+    expect(screen.queryByTestId('insert-gap-menu')).toBeNull();
+    const latest = onChange.mock.calls.at(-1)?.[0] as Screenplay;
+    expect(latest.elements).toHaveLength(1);
+    expect(latest.elements[0]?.kind).toBe('character');
+  });
+
+  it('首块前 / 中间 / 末块后间隙均可插入', () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <ScriptEditor
+        screenplay={sp([el('e1', 'action', 'one'), el('e2', 'dialogue', 'two')])}
+        documentKey="k1"
+        onChange={onChange}
+      />,
+    );
+    const allGaps = gaps(container);
+    expect(allGaps).toHaveLength(3);
+    // 首块前插入 sceneHeading
+    fireEvent.contextMenu(allGaps[0] as HTMLElement);
+    fireEvent.click(gapItem('sceneHeading'));
+    let latest = onChange.mock.calls.at(-1)?.[0] as Screenplay;
+    expect(latest.elements.map((e) => e.kind)).toEqual(['sceneHeading', 'action', 'dialogue']);
+
+    // 中间插入 transition
+    fireEvent.contextMenu(gaps(container)[1] as HTMLElement);
+    fireEvent.click(gapItem('transition'));
+    latest = onChange.mock.calls.at(-1)?.[0] as Screenplay;
+    expect(latest.elements.map((e) => e.kind)).toEqual([
+      'sceneHeading',
+      'transition',
+      'action',
+      'dialogue',
+    ]);
+
+    // 末块后插入 parenthetical
+    fireEvent.contextMenu(gaps(container)[gaps(container).length - 1] as HTMLElement);
+    fireEvent.click(gapItem('parenthetical'));
+    latest = onChange.mock.calls.at(-1)?.[0] as Screenplay;
+    expect(latest.elements.map((e) => e.kind)).toEqual([
+      'sceneHeading',
+      'transition',
+      'action',
+      'dialogue',
+      'parenthetical',
+    ]);
+  });
+
+  it('文字/块上右键打开转换菜单且不打开间隙菜单', () => {
+    const { container } = render(
+      <ScriptEditor screenplay={sp([el('e1', 'action', 'hello world')])} documentKey="k1" />,
+    );
+    const block = container.querySelector('.sp-block') as HTMLElement;
+    fireEvent.contextMenu(block);
+    expect(screen.queryByTestId('insert-gap-menu')).toBeNull();
+    expect(screen.getByTestId('convert-menu')).toBeTruthy();
+  });
+
+  it('间隙挂件按紧随块类型带 data-next-kind，末尾与空文档间隙无该属性', () => {
+    const { container } = render(
+      <ScriptEditor
+        screenplay={sp([
+          el('e1', 'sceneHeading', 'A'),
+          el('e2', 'action', 'B'),
+          el('e3', 'character', 'C'),
+          el('e4', 'parenthetical', 'D'),
+          el('e5', 'dialogue', 'E'),
+          el('e6', 'transition', 'F'),
+        ])}
+        documentKey="k1"
+      />,
+    );
+    const allGaps = [...gaps(container)];
+    expect(allGaps).toHaveLength(7);
+    expect(allGaps.map((g) => g.getAttribute('data-next-kind'))).toEqual([
+      'sceneHeading',
+      'action',
+      'character',
+      'parenthetical',
+      'dialogue',
+      'transition',
+      null,
+    ]);
+
+    const empty = render(<ScriptEditor screenplay={sp([])} documentKey="k2" />);
+    const emptyGaps = gaps(empty.container);
+    expect(emptyGaps).toHaveLength(1);
+    expect(emptyGaps[0]?.getAttribute('data-next-kind')).toBeNull();
+    cleanup();
+  });
+
+  it('窗口失焦菜单保持，重新聚焦后仍按原间隙插入；Esc 关闭菜单', () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <ScriptEditor
+        screenplay={sp([el('e1', 'action', 'one')])}
+        documentKey="k1"
+        onChange={onChange}
+      />,
+    );
+    // 末块后间隙（index 1）打开菜单
+    fireEvent.contextMenu(gaps(container)[1] as HTMLElement);
+    fireEvent(window, new Event('blur'));
+    expect(screen.getByTestId('insert-gap-menu')).toBeTruthy();
+    fireEvent(window, new Event('focus'));
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    fireEvent.keyDown(window, { key: 'Enter' });
+    const latest = onChange.mock.calls.at(-1)?.[0] as Screenplay;
+    // ArrowDown 选中第二项（action），插在末块后
+    expect(latest.elements.map((e) => e.kind)).toEqual(['action', 'action']);
+    expect(screen.queryByTestId('insert-gap-menu')).toBeNull();
+
+    // Esc 关闭
+    fireEvent.contextMenu(gaps(container)[0] as HTMLElement);
+    expect(screen.getByTestId('insert-gap-menu')).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('insert-gap-menu')).toBeNull();
+  });
+
+  it('readOnly 下命令与间隙插入被拒绝', () => {
+    const ref = createRef<ScriptEditorHandle>();
+    render(
+      <ScriptEditor
+        ref={ref}
+        readOnly
+        screenplay={sp([el('e1', 'action', 'one')])}
+        documentKey="k1"
+      />,
+    );
+    expect(ref.current?.executeCommand('edit.undo')).toBe(false);
+    expect(ref.current?.insertElementAt(0, 'character')).toBe(false);
+  });
+
+  it('documentKey 变化时按新 screenplay 重建文档', () => {
+    const { rerender } = render(
+      <ScriptEditor screenplay={sp([el('e1', 'action', 'one')])} documentKey="k1" />,
+    );
+    rerender(<ScriptEditor screenplay={sp([el('e2', 'dialogue', 'two')])} documentKey="k2" />);
+    expect(screen.getByText('two')).toBeTruthy();
+    expect(screen.queryByText('one')).toBeNull();
+  });
+
+  it('ref 命令式接口：getScreenplay 返回当前模型', () => {
+    const ref = createRef<ScriptEditorHandle>();
+    render(
+      <ScriptEditor ref={ref} screenplay={sp([el('e1', 'action', 'one')])} documentKey="k1" />,
+    );
+    const model = ref.current?.getScreenplay();
+    expect(model?.elements).toHaveLength(1);
+    expect(model?.elements[0]?.text).toBe('one');
+  });
+});

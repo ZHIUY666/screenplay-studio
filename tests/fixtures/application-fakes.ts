@@ -1,0 +1,350 @@
+import type { Clock } from '@application/ports/clock';
+import type { DiagnosticsExporter } from '@application/ports/diagnostics-exporter';
+import type { IdGenerator } from '@application/ports/id-generator';
+import type { Logger } from '@application/ports/logger';
+import type { PdfExporter } from '@application/ports/pdf-exporter';
+import type { ProjectCatalog } from '@application/ports/project-catalog';
+import type {
+  CreateProjectRepoInput,
+  CreateScriptRepoInput,
+  DeleteScriptRepoInput,
+  ListBackupsRepoInput,
+  ListScriptsRepoInput,
+  OpenProjectRepoInput,
+  ProjectRepository,
+  ReadBackupRepoInput,
+  ReadScriptRepoInput,
+  RenameScriptRepoInput,
+  SaveScriptRepoInput,
+} from '@application/ports/project-repository';
+import { createAppError } from '@application/errors/app-error';
+import type { AppError, ErrorCode } from '@shared/errors';
+import type {
+  DiagnosticsExportPayload,
+  FileStamp,
+  LogEventInput,
+  ManagedProjectSummary,
+  OpenedProject,
+  PdfExportPayload,
+  Result,
+  ScriptSummary,
+  TrashProjectPayload,
+} from '@shared/types';
+import { err, ok } from '@shared/types';
+import type { Screenplay } from '@core/model/screenplay';
+
+/** 记录型 Logger：保存全部事件供断言事件名、级别、errorCode、traceId、durationMs。 */
+export class RecordingLogger implements Logger {
+  readonly records: LogEventInput[] = [];
+
+  log(event: LogEventInput): void {
+    this.records.push(event);
+  }
+
+  /** 序列化后的全部记录，用于断言不包含标题 / 正文 / 路径等隐私片段。 */
+  get serialized(): string {
+    return JSON.stringify(this.records);
+  }
+}
+
+/** 可手动推进的固定时钟；不读取真实系统时间。 */
+export class FixedClock implements Clock {
+  private now: number;
+
+  constructor(startMs = 1_000_000) {
+    this.now = startMs;
+  }
+
+  advance(deltaMs: number): void {
+    this.now += deltaMs;
+  }
+
+  nowMs(): number {
+    return this.now;
+  }
+
+  nowIso(): string {
+    return new Date(this.now).toISOString();
+  }
+}
+
+/** 顺序 ID 生成器：返回可预测、不透明的测试 ID。 */
+export class SequentialIdGenerator implements IdGenerator {
+  private projectCount = 0;
+  private scriptCount = 0;
+  private elementCount = 0;
+  private traceCount = 0;
+
+  nextProjectId(): string {
+    this.projectCount += 1;
+    return `prj_${this.projectCount}`;
+  }
+
+  nextScriptId(): string {
+    this.scriptCount += 1;
+    return `sp_${this.scriptCount}`;
+  }
+
+  nextElementId(kind: string): string {
+    this.elementCount += 1;
+    return `${kind}_${this.elementCount}`;
+  }
+
+  nextTraceId(): string {
+    this.traceCount += 1;
+    return `tr_${this.traceCount}`;
+  }
+}
+
+export interface FakeRepoCall {
+  readonly method: string;
+  readonly input: unknown;
+}
+
+/** 内存版仓库：记录每次调用入参，单方法可注入定制结果。 */
+export class FakeProjectRepository implements ProjectRepository {
+  readonly calls: FakeRepoCall[] = [];
+  scriptText = '';
+  backupText = '';
+  stamp: FileStamp = { mtimeMs: 100, size: 42 };
+
+  readonly handlers: {
+    createProject?: (input: CreateProjectRepoInput) => Promise<Result<OpenedProject>>;
+    openProject?: (input: OpenProjectRepoInput) => Promise<Result<OpenedProject>>;
+    listScripts?: (input: ListScriptsRepoInput) => Promise<Result<readonly ScriptSummary[]>>;
+    createScript?: (input: CreateScriptRepoInput) => Promise<Result<ScriptSummary>>;
+    deleteScript?: (input: DeleteScriptRepoInput) => Promise<Result<null>>;
+    renameScript?: (input: RenameScriptRepoInput) => Promise<Result<RenameScriptRepoResult>>;
+    readScript?: (input: ReadScriptRepoInput) => Promise<Result<ScriptFileLike>>;
+    saveScript?: (input: SaveScriptRepoInput) => Promise<Result<SaveScriptPayloadLike>>;
+    listBackups?: (input: ListBackupsRepoInput) => Promise<Result<readonly BackupInfoLike[]>>;
+    readBackup?: (input: ReadBackupRepoInput) => Promise<Result<ScriptFileLike>>;
+  } = {};
+
+  private async dispatch<T>(method: string, input: unknown, fallback: () => T): Promise<T> {
+    this.calls.push({ method, input });
+    const handlers = this.handlers as Record<string, (handlerInput: unknown) => Promise<unknown>>;
+    const handler = handlers[method];
+    return handler === undefined ? fallback() : (handler(input) as Promise<T>);
+  }
+
+  createProject(input: CreateProjectRepoInput): Promise<Result<OpenedProject>> {
+    return this.dispatch('createProject', input, () => ok(cannedOpenedProject(input.parentDir)));
+  }
+
+  openProject(input: OpenProjectRepoInput): Promise<Result<OpenedProject>> {
+    return this.dispatch('openProject', input, () => ok(cannedOpenedProject(input.dir)));
+  }
+
+  listScripts(input: ListScriptsRepoInput): Promise<Result<readonly ScriptSummary[]>> {
+    return this.dispatch('listScripts', input, () => ok([]));
+  }
+
+  createScript(input: CreateScriptRepoInput): Promise<Result<ScriptSummary>> {
+    return this.dispatch('createScript', input, () => ok(cannedSummary(input.fileName)));
+  }
+
+  deleteScript(input: DeleteScriptRepoInput): Promise<Result<null>> {
+    return this.dispatch('deleteScript', input, () => ok(null));
+  }
+
+  renameScript(input: RenameScriptRepoInput): Promise<Result<RenameScriptRepoResult>> {
+    return this.dispatch('renameScript', input, () =>
+      ok({ summary: cannedSummary(input.newFileName), text: input.text, stamp: this.stamp }),
+    );
+  }
+
+  readScript(input: ReadScriptRepoInput): Promise<Result<ScriptFileLike>> {
+    return this.dispatch('readScript', input, () =>
+      ok({ fileName: input.fileName, text: this.scriptText, stamp: this.stamp }),
+    );
+  }
+
+  saveScript(input: SaveScriptRepoInput): Promise<Result<SaveScriptPayloadLike>> {
+    return this.dispatch('saveScript', input, () =>
+      ok({ fileName: input.fileName, stamp: this.stamp, backupFileName: null, savedAtMs: 0 }),
+    );
+  }
+
+  listBackups(input: ListBackupsRepoInput): Promise<Result<readonly BackupInfoLike[]>> {
+    return this.dispatch('listBackups', input, () => ok([]));
+  }
+
+  readBackup(input: ReadBackupRepoInput): Promise<Result<ScriptFileLike>> {
+    return this.dispatch('readBackup', input, () =>
+      ok({ fileName: input.backupFileName, text: this.backupText, stamp: this.stamp }),
+    );
+  }
+
+  /** 取某方法最近一次调用入参（测试断言用）。 */
+  lastInput<T = unknown>(method: string): T {
+    const last = [...this.calls].reverse().find((c) => c.method === method);
+    if (last === undefined) throw new Error(`仓库未被调用：${method}`);
+    return last.input as T;
+  }
+
+  callCount(method: string): number {
+    return this.calls.filter((c) => c.method === method).length;
+  }
+}
+
+type ScriptFileLike = { readonly fileName: string; readonly text: string; readonly stamp: FileStamp };
+type SaveScriptPayloadLike = {
+  readonly fileName: string;
+  readonly stamp: FileStamp;
+  readonly backupFileName: string | null;
+  readonly savedAtMs: number;
+};
+type RenameScriptRepoResult = {
+  readonly summary: ScriptSummary;
+  readonly text: string;
+  readonly stamp: FileStamp;
+};
+type BackupInfoLike = { readonly fileName: string; readonly savedAtMs: number; readonly sizeBytes: number };
+
+function cannedOpenedProject(dir: string): OpenedProject {
+  return {
+    project: {
+      schemaVersion: 1,
+      id: 'prj_fake',
+      name: 'fake',
+      preset: 'us-feature',
+      autosaveMs: 1200,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    },
+    dir,
+    scripts: [],
+  };
+}
+
+function cannedSummary(fileName: string): ScriptSummary {
+  return {
+    fileName,
+    scriptId: 'sp_fake',
+    title: 'fake',
+    sizeBytes: 1,
+    modifiedAtMs: 0,
+    createdAtMs: 0,
+    parseOk: true,
+  };
+}
+
+/** 假 PDF 导出器：记录入参，可定制成功 / 取消 / 失败结果。 */
+export class FakePdfExporter implements PdfExporter {
+  readonly calls: Array<{ html: string; suggestedFileName: string; traceId: string }> = [];
+  result: Result<PdfExportPayload> = ok({ filePath: null });
+
+  async exportPdf(input: {
+    readonly html: string;
+    readonly suggestedFileName: string;
+    readonly traceId: string;
+  }): Promise<Result<PdfExportPayload>> {
+    this.calls.push({ ...input });
+    return this.result;
+  }
+}
+
+/** 假诊断包导出器：记录入参，可定制成功 / 取消 / 失败结果。 */
+export class FakeDiagnosticsExporter implements DiagnosticsExporter {
+  readonly calls: Array<{ traceId: string }> = [];
+  result: Result<DiagnosticsExportPayload> = ok({ filePath: null });
+
+  async exportDiagnostics(input: {
+    readonly traceId: string;
+  }): Promise<Result<DiagnosticsExportPayload>> {
+    this.calls.push({ ...input });
+    return this.result;
+  }
+}
+
+/** 构造一个合法的测试剧本（供保存 / 自动保存用例）。 */
+export function makeValidScreenplay(title = '测试剧本', id = 'sp_test_01'): Screenplay {
+  return {
+    schemaVersion: 1,
+    id,
+    meta: { title },
+    elements: [
+      { kind: 'action', id: 'a01', text: '开场动作。' },
+      { kind: 'character', id: 'c01', text: '店员' },
+      { kind: 'dialogue', id: 'd01', text: '欢迎光临。' },
+    ],
+  };
+}
+
+/** 构造一个仓库侧 AppError。 */
+export function makeRepoError(code: ErrorCode, message = '失败'): AppError {
+  return createAppError({ code, traceId: 'tr_fake', message });
+}
+
+/** 便于测试返回失败 Result。 */
+export function failedResult(error: AppError): Result<never, AppError> {
+  return err(error);
+}
+
+export function makeStamp(mtimeMs = 100, size = 42): FileStamp {
+  return { mtimeMs, size };
+}
+
+function cannedManagedSummary(name = 'fake', projectId = 'prj_fake'): ManagedProjectSummary {
+  return {
+    dir: '/tmp/projects/fake',
+    projectId,
+    name,
+    status: 'ok',
+    scriptCount: 0,
+    modifiedAtMs: 0,
+    createdAtMs: 0,
+    lastOpenedAtMs: 0,
+    scripts: [],
+  };
+}
+
+/** 记录型项目目录注册表：可逐方法注入成功 / 失败结果。 */
+export class FakeProjectCatalog implements ProjectCatalog {
+  readonly calls: Array<{ readonly method: string; readonly input: unknown }> = [];
+  listProjectsResult: Result<readonly ManagedProjectSummary[]> = ok([]);
+  registerProjectResult: Result<ManagedProjectSummary> = ok(cannedManagedSummary());
+  renameProjectResult: Result<ManagedProjectSummary> = ok(cannedManagedSummary('renamed'));
+  trashProjectResult: Result<TrashProjectPayload> = ok({ trashed: true });
+  revealProjectResult: Result<null> = ok(null);
+
+  private track(method: string, input: unknown): void {
+    this.calls.push({ method, input });
+  }
+
+  async listProjects(input: { readonly traceId: string }): Promise<Result<readonly ManagedProjectSummary[]>> {
+    this.track('listProjects', input);
+    return this.listProjectsResult;
+  }
+
+  async registerProject(input: {
+    readonly dir: string;
+    readonly traceId: string;
+  }): Promise<Result<ManagedProjectSummary>> {
+    this.track('registerProject', input);
+    return this.registerProjectResult;
+  }
+
+  async renameProject(input: {
+    readonly dir: string;
+    readonly name: string;
+    readonly traceId: string;
+  }): Promise<Result<ManagedProjectSummary>> {
+    this.track('renameProject', input);
+    return this.renameProjectResult;
+  }
+
+  async trashProject(input: {
+    readonly dir: string;
+    readonly traceId: string;
+  }): Promise<Result<TrashProjectPayload>> {
+    this.track('trashProject', input);
+    return this.trashProjectResult;
+  }
+
+  async revealProject(input: { readonly dir: string; readonly traceId: string }): Promise<Result<null>> {
+    this.track('revealProject', input);
+    return this.revealProjectResult;
+  }
+}

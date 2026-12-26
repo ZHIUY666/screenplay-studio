@@ -1,0 +1,9 @@
+%screenplay 1
+%id sp_59332295f2644888b7224895a9d6753e
+%title 1
+
+@action{id=action_5828516a0db7} ss
+
+@character{id=character_bca54ff4c26e} s
+
+@dialogue{id=dialogue_ecc838b0a036} sada

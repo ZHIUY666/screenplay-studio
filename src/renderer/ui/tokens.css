@@ -1,0 +1,159 @@
+/*
+ * Design tokens —— 纸墨编辑台 × 极简稿纸（light，一期唯一主题）。
+ * 与 docs/ui/ui-design-system.md §3 一一对应；组件禁止直接写 hex / rgb / 阴影 / 圆角字面量，
+ * 必须引用本文件的 `--ui-*` 变量。暗色主题为 [P2] 预留，暂不启用。
+ */
+
+:root {
+  color-scheme: light;
+
+  /* ---- 3.1 色彩 ---- */
+  --ui-color-desk: #ebe7df; /* 编辑区桌面背景 */
+  --ui-color-topbar: #f7f3ec; /* 顶栏背景 */
+  --ui-color-panel: #f4f0e8; /* 侧栏、状态栏 */
+  --ui-color-raised: #fbf8f2; /* 卡片、菜单、弹窗、提示条 */
+  --ui-color-paper: #fffefb; /* 稿纸纸面 */
+  --ui-color-hover: #eee9e0; /* 列表项、图标按钮、幽灵按钮悬停底色 */
+  --ui-color-selected: #f2e4dd; /* 选中项底色、强调浅底 */
+
+  --ui-color-text: #201e1a; /* 主文字、稿纸文字 */
+  --ui-color-text-secondary: #6f695f; /* 次要说明、元信息、未选中图标 */
+  --ui-color-text-disabled: #9a9387; /* 禁用文字、占位符 */
+  --ui-color-text-on-accent: #fffefb; /* 强调色/危险色填充上的文字与图标 */
+
+  --ui-color-accent: #a8442e; /* 主按钮、焦点环、插入线、当前块竖线 */
+  --ui-color-accent-hover: #933a27;
+  --ui-color-accent-pressed: #7d3121;
+
+  --ui-color-border: #ddd6ca; /* 细分隔线、卡片与控件描边 */
+  --ui-color-border-strong: #c9c0b1; /* 悬停描边、滚动条滑块 */
+  --ui-color-focus: #a8442e; /* 键盘焦点环 */
+  --ui-color-selection: rgba(168, 68, 46, 0.16); /* 稿纸文字选区底色 */
+  --ui-color-overlay: rgba(32, 30, 26, 0.32); /* 弹窗遮罩 */
+
+  /* 状态色：前景 / 浅底 */
+  --ui-color-success: #2f6b4f;
+  --ui-color-success-bg: #e7efe9;
+  --ui-color-warning: #8a5a12;
+  --ui-color-warning-bg: #f5ead6;
+  --ui-color-danger: #a6322a;
+  --ui-color-danger-bg: #f7e3e0;
+  --ui-color-info: #3f5f6b;
+  --ui-color-info-bg: #e6eef0;
+
+  /* ---- 3.2 字体栈 ---- */
+  --ui-font-sans: "Source Han Sans SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --ui-font-serif: "Source Han Serif SC", "Noto Serif SC", "Songti SC", serif;
+  --ui-font-mono: "Courier Prime", "Courier New", "Sarasa Mono SC", "Noto Sans Mono CJK SC", monospace;
+
+  /* ---- 3.2 字号阶梯（字号 / 行高 / 字重）---- */
+  --ui-text-display-size: 28px;
+  --ui-text-display-line-height: 36px;
+  --ui-text-display-weight: 600;
+
+  --ui-text-heading-lg-size: 20px;
+  --ui-text-heading-lg-line-height: 28px;
+  --ui-text-heading-lg-weight: 600;
+
+  --ui-text-heading-size: 16px;
+  --ui-text-heading-line-height: 24px;
+  --ui-text-heading-weight: 600;
+
+  --ui-text-body-size: 14px;
+  --ui-text-body-line-height: 22px;
+  --ui-text-body-weight: 400;
+
+  --ui-text-body-sm-size: 13px;
+  --ui-text-body-sm-line-height: 20px;
+  --ui-text-body-sm-weight: 500;
+
+  --ui-text-caption-size: 12px;
+  --ui-text-caption-line-height: 18px;
+  --ui-text-caption-weight: 400;
+
+  --ui-text-kbd-size: 11px;
+  --ui-text-kbd-line-height: 16px;
+  --ui-text-kbd-weight: 500;
+
+  /* ---- 3.3 间距阶梯（4 的倍数，单位 px）---- */
+  --ui-space-1: 4px;
+  --ui-space-2: 8px;
+  --ui-space-3: 12px;
+  --ui-space-4: 16px;
+  --ui-space-5: 20px;
+  --ui-space-6: 24px;
+  --ui-space-8: 32px;
+  --ui-space-10: 40px;
+  --ui-space-12: 48px;
+  --ui-space-16: 64px;
+
+  /* ---- 3.3 固定尺寸 ---- */
+  --ui-size-topbar-height: 44px;
+  --ui-size-sidebar-width: 248px;
+  --ui-size-statusbar-height: 28px;
+  --ui-size-home-content-max: 1120px;
+  --ui-size-card-min-height: 156px;
+  --ui-size-menu-width: 224px; /* 插入菜单；通用菜单区间 208–240px */
+  --ui-size-dialog-confirm-width: 420px;
+  --ui-size-dialog-form-width: 520px; /* 表单/冲突类 480–560px */
+
+  /* ---- 3.3 圆角 ---- */
+  --ui-radius-xs: 4px; /* 菜单项、Kbd、选项行内部小元素 */
+  --ui-radius-sm: 6px; /* 按钮、输入框、侧栏列表项、提示条 */
+  --ui-radius-md: 8px; /* 卡片、菜单、Popover */
+  --ui-radius-lg: 10px; /* 弹窗 */
+  --ui-radius-full: 999px; /* 状态圆点、圆形手柄、头像 */
+
+  /* ---- 3.3 阴影 ---- */
+  --ui-shadow-paper: 0 1px 2px rgba(32, 30, 26, 0.05), 0 12px 32px rgba(32, 30, 26, 0.06);
+  --ui-shadow-card: 0 1px 2px rgba(32, 30, 26, 0.04);
+  --ui-shadow-card-hover: 0 8px 24px rgba(32, 30, 26, 0.08);
+  --ui-shadow-popover: 0 2px 6px rgba(32, 30, 26, 0.08), 0 12px 28px rgba(32, 30, 26, 0.12);
+  --ui-shadow-dialog: 0 24px 64px rgba(32, 30, 26, 0.18);
+
+  /* ---- 3.3 层级（z-index）---- */
+  --ui-z-sticky: 10;
+  --ui-z-dropdown: 100;
+  --ui-z-popover: 200;
+  --ui-z-dialog-backdrop: 300;
+  --ui-z-dialog: 310;
+  --ui-z-toast: 400;
+  --ui-z-tooltip: 500;
+
+  /* ---- 3.4 动效：时长 ---- */
+  --ui-duration-exit: 80ms;
+  --ui-duration-fast: 120ms;
+  --ui-duration-base: 160ms;
+  --ui-duration-slow: 220ms;
+  --ui-duration-flash: 600ms;
+  --ui-duration-dot: 1200ms;
+  --ui-duration-pulse: 1500ms;
+  --ui-stagger-step: 16ms;
+
+  /* ---- 3.4 动效：缓动 ---- */
+  --ui-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ui-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ui-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* 系统开启“减少动态效果”时，所有过渡/动画瞬时切换（规范 §3.4、§7）。 */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ui-duration-exit: 0ms;
+    --ui-duration-fast: 0ms;
+    --ui-duration-base: 0ms;
+    --ui-duration-slow: 0ms;
+    --ui-duration-flash: 0ms;
+    --ui-duration-dot: 0ms;
+    --ui-duration-pulse: 0ms;
+    --ui-stagger-step: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

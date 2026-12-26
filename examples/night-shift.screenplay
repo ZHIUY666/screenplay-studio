@@ -1,0 +1,22 @@
+%screenplay 1
+%id sp_01J9Z3K2Q7
+%title 夜班
+%author 林默
+
+@scene{id=s01, number=1} INT. 便利店 - 夜
+
+@action{id=a01} 白炽灯嗡嗡作响。收银台后，店员倚着墙刷手机。
+
+@character{id=c01} 店员
+
+@parenthetical{id=p01} （头也不抬）
+
+@dialogue{id=d01} 欢迎光临。
+
+@action{id=a02} 门铃响。没有人进来。
+
+@character{id=c02} 店员
+
+@dialogue{id=d02} ……有人吗？
+
+@transition{id=t01} CUT TO:

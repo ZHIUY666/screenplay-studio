@@ -1,0 +1,118 @@
+# 剧本管理（screenplay-studio）
+
+本地优先的桌面剧本管理工具：用显式标签的纯文本 `.screenplay` 文件管理六类元素（场景标题、动作、角色名、表演提示、对白、转场），按美式电影剧本排版，支持自由增删改、基础快捷键、两元素之间右键插入、右键元素更改类型、自动保存与可观测性。
+
+- **技术形态**：Electron + React + TypeScript（strict）+ Vite；编辑内核 ProseMirror；测试 Vitest + Playwright。
+- **真相源**：项目目录里的 `.screenplay` 文件；正文是一条扁平元素流；场次、对白组、分页均为只读派生，不写回文件。
+- **一期范围**：单用户、本地、桌面优先。交付“建项目 → 写六类元素 → 快捷键与右键插入 → 保存重开 → 美式排版预览/PDF → 日志与错误兜底”的完整纵向切片。
+
+## 功能特性
+
+- 项目包含多个剧本；项目即文件夹 + `project.json`，不引入数据库。
+- **项目数据管理（Round 2）**：本地项目注册表 `<userData>/projects.json`（原子写、按规范化路径去重，目录扫描派生剧本数/字数/修改时间）；首页「我的项目」卡片网格与剧本文件区，支持新建/打开/重命名项目、在文件夹中显示、移入父目录 `.trash`（非破坏，可恢复）。
+- **UI 设计系统（Round 2）**：按 `docs/ui/ui-design-system.md` v1.1（纸墨编辑台 × 极简稿纸）落地暖纸墨 token 与公共原语；编辑页含顶栏（保存状态/面包屑/导出/更多菜单）、可折叠左侧栏（项目切换菜单、剧本菜单）、稿纸、右键间隙插入与元素转换菜单、底部状态栏（元素类型 · 场次 · 字数）。编辑页不提供顶部转换按钮，类型转换通过右键菜单、快捷键（`Ctrl+Alt+1–6`、`Tab` 循环）与应用菜单完成。
+- 六类元素的新增、修改、删除、类型转换、上下移动、撤销/重做。
+- 美式电影剧本排版：编辑区按预设缩进与字体显示；分页预览与 PDF 导出消费同一份排版结果。
+- 基础快捷键；任意两个元素块之间（含首块前、末块后）右键插入新元素；右键元素块可转换为任意其他类型（保留 id/文本、一步撤销）。
+- 自动保存、手动保存、原子写入、覆盖前备份；格式解析失败或版本不兼容时不覆盖原文件。
+- 本地 JSONL 日志、错误边界、诊断包导出；远程错误上报默认关闭，用户显式开启后才启用。
+
+## 5 分钟启动
+
+前置要求：Node.js ≥ 22，npm 可用。
+
+```bash
+# 1. 安装依赖（首次克隆后；本仓库已锁定 package-lock.json）
+npm install
+
+# 2. 开发模式（先构建主进程/preload，再启动 Vite 开发服务器）
+npm run dev
+
+# 3. 生产构建（renderer + main/preload）
+npm run build
+
+# 4. 启动桌面应用（依赖已构建产物）
+npm start
+
+# 5. 运行测试
+npm test            # Vitest 单元 / 集成 / 组件测试
+npm run test:e2e   # Playwright _electron 全链路（先自动执行 build）
+```
+
+## 便携版打包与启动（Windows）
+
+```bash
+npm run pack:win   # 先构建，再组装便携版到 release/剧本管理-win32-x64/
+```
+
+- 免安装：整体复制 `release/剧本管理-win32-x64/` 即可使用，双击其中的 `剧本管理.exe` 启动。
+- 仓库根目录已提供快捷方式 `启动剧本管理.lnk`，桌面快捷方式 `剧本管理.lnk` 指向同一可执行文件。
+- 项目数据保存在用户选择的项目文件夹（`project.json` + `scripts/*.screenplay`）；日志、设置与项目注册表 `projects.json` 在 `%APPDATA%/screenplay-studio`。
+
+## 常用脚本
+
+| 命令                       | 作用                                                                         |
+| -------------------------- | ---------------------------------------------------------------------------- |
+| `npm run dev`              | 构建主进程/preload 后启动 Vite 开发服务器                                    |
+| `npm run build`            | 构建 renderer 与 main/preload 到 `dist/`                                     |
+| `npm run build:renderer`   | 仅构建 renderer（Vite）                                                      |
+| `npm run build:main`       | 仅构建 main/preload（esbuild）                                               |
+| `npm start`                | 以 Electron 启动已构建应用                                                   |
+| `npm run pack:win`         | 构建并打包 Windows 免安装便携版（`release/剧本管理-win32-x64/剧本管理.exe`） |
+| `npm run typecheck`        | `tsc --noEmit` 全仓库类型检查                                                |
+| `npm run lint`             | ESLint 全仓库检查                                                            |
+| `npm test`                 | Vitest 运行 `tests/unit`、`tests/integration`、`tests/component`             |
+| `npm run test:unit`        | 仅运行单元测试                                                               |
+| `npm run test:integration` | 仅运行集成测试                                                               |
+| `npm run test:component`   | 仅运行组件测试                                                               |
+| `npm run test:e2e`         | 先 `build`，再用 Playwright 启动 Electron 跑 E2E（串行，`workers: 1`）       |
+| `npm run verify`           | 依次执行 `typecheck → lint → test`                                           |
+
+## 目录结构概览
+
+```text
+├─ docs/                         # 规范、架构、ADR、运维与开发文档
+├─ examples/
+│  └─ night-shift.screenplay     # 黄金样例，与测试共用
+├─ src/
+│  ├─ core/                      # 纯 TS：模型 / 格式 / 排版，不依赖 React / Electron / Node / IO
+│  ├─ application/               # 用例编排与端口接口、错误码与用户文案
+│  ├─ main/                     # Electron 主进程：特权 IO、原子写、备份、日志、菜单
+│  ├─ preload/                   # 最小 contextBridge 桥接
+│  ├─ renderer/                 # React 页面、特性组件、编辑器适配、组合根
+│  └─ shared/                   # IPC 线类型、Result 形状、纯常量
+├─ tests/
+│  ├─ fixtures/                  # 测试替身与固定夹具
+│  ├─ unit/ integration/ component/
+│  └─ e2e/                       # Playwright _electron 全链路
+└─ scripts/                      # 主进程/preload 构建脚本
+```
+
+## 当前状态（MVP 0.1.0）
+
+已完成：
+
+- 六类元素的领域模型、`.screenplay` 解析/序列化/迁移/不变量校验；
+- 美式 `us-feature` 预设、分页与 keep 规则、分页预览与 PDF 导出；
+- 项目/剧本的创建、打开、列表、新建、删除、重命名、保存、备份恢复；
+- 编辑器命令注册表、快捷键、右键间隙插入、右键元素转换、智能 Enter、撤销/重做；
+- 自动保存状态机、外部修改冲突处理、解析失败只读修复视图；
+- 结构化日志、错误边界、诊断包导出、远程上报开关；
+- Round 2 项目数据管理：`ProjectCatalog` 端口/用例/IPC（`project:list/register/rename/trash/reveal`）、项目注册表与 `.trash` 回收、剧本字数统计；
+- Round 2 UI：项目首页（我的项目 / 剧本文件区 / 空态 / 骨架 / 错误重试）、编辑页新壳层（顶栏、可折叠侧栏、项目切换菜单、稿纸、间隙插入菜单、底部状态栏）与统一 UI 原语。
+
+未纳入一期（非目标）：实时协作、云同步、账号体系、修订模式、批注、行内富文本、插件系统、`.fdx` / `.fountain` 直编、严格分页的可编辑富文本、SQLite 等数据库（项目数据管理采用 JSON 注册表，见 ADR-0005）。
+
+## 文档索引
+
+- 产品范围与验收：[`docs/product/scope-and-acceptance.md`](docs/product/scope-and-acceptance.md)
+- UI 设计规范（v1.1）：[`docs/ui/ui-design-system.md`](docs/ui/ui-design-system.md)
+- Round 2 实施单：[`docs/development/round2-ui-and-project-data.md`](docs/development/round2-ui-and-project-data.md)
+- 架构总览：[`docs/architecture/overview.md`](docs/architecture/overview.md)
+- 架构决策记录：[`docs/architecture/decisions/`](docs/architecture/decisions/)
+- 格式规范：[`docs/spec/screenplay-format.md`](docs/spec/screenplay-format.md)
+- 版式规范：[`docs/spec/us-feature-layout.md`](docs/spec/us-feature-layout.md)
+- 交互与快捷键规范：[`docs/spec/editor-and-shortcuts.md`](docs/spec/editor-and-shortcuts.md)
+- 可观测性：[`docs/ops/observability.md`](docs/ops/observability.md)
+- 开发指南：[`docs/development/contributing.md`](docs/development/contributing.md)
+- 变更记录：[`CHANGELOG.md`](CHANGELOG.md)

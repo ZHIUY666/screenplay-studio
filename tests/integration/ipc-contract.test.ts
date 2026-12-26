@@ -1,0 +1,354 @@
+import { afterEach, expect, it, describe } from 'vitest';
+import os from 'node:os';
+import path from 'node:path';
+import type { Logger } from '@application/ports/logger';
+import type { ProjectRepository } from '@application/ports/project-repository';
+import type { ProjectCatalog } from '@application/ports/project-catalog';
+import type { PdfExporter } from '@application/ports/pdf-exporter';
+import type { DiagnosticsExporter } from '@application/ports/diagnostics-exporter';
+import { createAppError } from '@application/errors/app-error';
+import { IPC_CHANNELS, type IpcInvokeChannel, type IpcRequestMap } from '@shared/ipc';
+import type { AppSettings, LogEventInput, LogRecord } from '@shared/types';
+import { err, ok } from '@shared/types';
+import { createIpcDispatcher, registerIpcListeners } from '../../src/main/ipc/handlers';
+import { IPC_REQUEST_SCHEMAS } from '../../src/main/ipc/contract';
+import type { FileLogger } from '../../src/main/logging/file-logger';
+
+const TRACE = 'tr-contract-1';
+
+const validRecord: LogRecord = {
+  ts: '2026-01-01T00:00:00.000Z',
+  level: 'info',
+  event: 'script.saved',
+  appVersion: '0.1.0',
+  traceId: TRACE,
+};
+
+const VALID_PAYLOADS: { [K in IpcInvokeChannel]: IpcRequestMap[K] } = {
+  'project:create': { parentDir: '/tmp/proj', name: '夜班', traceId: TRACE },
+  'project:open': { dir: '/tmp/proj', traceId: TRACE },
+  'project:list': { traceId: TRACE },
+  'project:register': { dir: '/tmp/proj', traceId: TRACE },
+  'project:rename': { dir: '/tmp/proj', name: '夜班', traceId: TRACE },
+  'project:trash': { dir: '/tmp/proj', traceId: TRACE },
+  'project:reveal': { dir: '/tmp/proj', traceId: TRACE },
+  'script:list': { dir: '/tmp/proj', traceId: TRACE },
+  'script:create': { dir: '/tmp/proj', fileName: 'a.screenplay', text: 'x', traceId: TRACE },
+  'script:delete': { dir: '/tmp/proj', fileName: 'a.screenplay', traceId: TRACE },
+  'script:rename': {
+    dir: '/tmp/proj',
+    fileName: 'a.screenplay',
+    newFileName: 'b.screenplay',
+    text: 'x',
+    expectedStamp: { mtimeMs: 1, size: 2 },
+    traceId: TRACE,
+  },
+  'script:read': { dir: '/tmp/proj', fileName: 'a.screenplay', traceId: TRACE },
+  'script:save': {
+    dir: '/tmp/proj',
+    fileName: 'a.screenplay',
+    scriptId: 'sp_x',
+    text: 'x',
+    expectedStamp: null,
+    allowOverwrite: false,
+    traceId: TRACE,
+  },
+  'script:backups': { dir: '/tmp/proj', scriptId: 'sp_x', traceId: TRACE },
+  'script:read-backup': {
+    dir: '/tmp/proj',
+    scriptId: 'sp_x',
+    backupFileName: '2026-01-01T00-00-00-000Z.screenplay',
+    traceId: TRACE,
+  },
+  'log:append': { records: [validRecord] },
+  'export:pdf': { html: '<p>x</p>', suggestedFileName: '剧本.pdf', traceId: TRACE },
+  'export:diagnostics': { traceId: TRACE },
+  'app:info': {},
+  'settings:get': {},
+  'settings:update': { patch: { debugLoggingEnabled: true }, traceId: TRACE },
+  'dialog:choose-directory': { title: '选择目录', traceId: TRACE },
+};
+
+interface FakeContext {
+  deps: Parameters<typeof createIpcDispatcher>[0];
+  repoCalls: Record<string, unknown[]>;
+  catalogCalls: Record<string, unknown[]>;
+  loggerRecords: LogEventInput[];
+  appended: LogRecord[][];
+}
+
+function makeContext(): FakeContext {
+  const repoCalls: Record<string, unknown[]> = {};
+  const handler = (name: string) => async (input: unknown) => {
+    repoCalls[name] = [input];
+    return ok({ marker: name });
+  };
+  const projects = {
+    createProject: handler('createProject'),
+    openProject: handler('openProject'),
+    listScripts: handler('listScripts'),
+    createScript: handler('createScript'),
+    deleteScript: handler('deleteScript'),
+    renameScript: handler('renameScript'),
+    readScript: handler('readScript'),
+    saveScript: handler('saveScript'),
+    listBackups: handler('listBackups'),
+    readBackup: handler('readBackup'),
+  } as unknown as ProjectRepository;
+
+  const catalogCalls: Record<string, unknown[]> = {};
+  const catalogHandler = (name: string) => async (input: unknown) => {
+    catalogCalls[name] = [input];
+    return ok({ marker: name });
+  };
+  const catalog = {
+    listProjects: catalogHandler('listProjects'),
+    registerProject: catalogHandler('registerProject'),
+    renameProject: catalogHandler('renameProject'),
+    trashProject: catalogHandler('trashProject'),
+    revealProject: catalogHandler('revealProject'),
+  } as unknown as ProjectCatalog;
+
+  const loggerRecords: LogEventInput[] = [];
+  const logger: Logger = { log: (event) => loggerRecords.push(event) };
+
+  const appended: LogRecord[][] = [];
+  const fileLogger = {
+    appendRecords: (records: LogRecord[]) => appended.push(records),
+    readRecentErrors: () => [],
+    readAllLogs: () => [],
+  } as unknown as FileLogger;
+
+  const settingsState: AppSettings = { remoteErrorReportingEnabled: false, debugLoggingEnabled: false };
+  const settings = {
+    get: () => settingsState,
+    update: (patch: Partial<AppSettings>) => Object.assign(settingsState, patch),
+    flush: async () => undefined,
+  };
+
+  const pdfExporter = {
+    exportPdf: async () => ok({ filePath: null }),
+  } as unknown as PdfExporter;
+  const diagnosticsExporter = {
+    exportDiagnostics: async () => ok({ filePath: null }),
+  } as unknown as DiagnosticsExporter;
+
+  const deps = {
+    projects,
+    catalog,
+    logger,
+    fileLogger,
+    settings,
+    pdfExporter,
+    diagnosticsExporter,
+    chooseDirectory: async () => ({ path: '/picked/dir' }),
+    appVersion: '0.1.0',
+    logsDir: '/tmp/logs',
+    userDataDir: '/tmp/userdata',
+  };
+  return { deps, repoCalls, catalogCalls, loggerRecords, appended };
+}
+
+describe('IPC contract / dispatcher', () => {
+  afterEach(() => {
+    delete process.env.SCREENPLAY_OPEN_PROJECT_DIR;
+  });
+
+  it('每个通道合法样例通过封套，且入参原样到达端口', async () => {
+    const ctx = makeContext();
+    const dispatcher = createIpcDispatcher(ctx.deps);
+    for (const channel of Object.keys(VALID_PAYLOADS) as IpcInvokeChannel[]) {
+      const response = await dispatcher.dispatch(channel, VALID_PAYLOADS[channel]);
+      expect(response.ok).toBe(true);
+      if (response.ok) {
+        expect(response.traceId).toBe(
+          channel === 'app:info' || channel === 'settings:get' || channel === 'log:append' ? 'ipc' : TRACE,
+        );
+      }
+    }
+    expect(ctx.repoCalls['createProject']?.[0]).toEqual(VALID_PAYLOADS['project:create']);
+    expect(ctx.catalogCalls['listProjects']?.[0]).toEqual(VALID_PAYLOADS['project:list']);
+    expect(ctx.catalogCalls['registerProject']?.[0]).toEqual(VALID_PAYLOADS['project:register']);
+    expect(ctx.catalogCalls['renameProject']?.[0]).toEqual(VALID_PAYLOADS['project:rename']);
+    expect(ctx.catalogCalls['trashProject']?.[0]).toEqual(VALID_PAYLOADS['project:trash']);
+    expect(ctx.catalogCalls['revealProject']?.[0]).toEqual(VALID_PAYLOADS['project:reveal']);
+    expect(ctx.appended[0]?.[0]).toEqual(validRecord);
+  });
+
+  it('非法样例被拒：IPC_INVALID_PAYLOAD，不泄漏堆栈', async () => {
+    const ctx = makeContext();
+    const dispatcher = createIpcDispatcher(ctx.deps);
+    const badRecord = { ...validRecord, errorCode: 'NOT_A_CODE' } as unknown as LogRecord;
+    const invalidCases: Array<[IpcInvokeChannel, unknown, string]> = [
+      ['project:create', { parentDir: '/p', name: 'x' }, '缺 traceId'],
+      ['project:create', { parentDir: '/p', name: 'x', traceId: 't', extra: 1 }, '未知字段'],
+      ['project:create', { parentDir: '/p', name: '', traceId: 't' }, '空名称'],
+      ['project:open', { dir: '', traceId: 't' }, '空目录'],
+      ['project:rename', { dir: '/p', name: '', traceId: 't' }, '空项目名'],
+      ['project:register', { dir: '', traceId: 't' }, '空目录'],
+      ['project:trash', { traceId: 't' }, '缺 dir'],
+      ['project:reveal', { dir: '/p', name: 'x', traceId: 't' }, '未知字段'],
+      ['script:create', { dir: '/p', fileName: '../x.screenplay', text: 'x', traceId: 't' }, '非法文件名'],
+      [
+        'script:save',
+        { dir: '/p', fileName: 'a.screenplay', scriptId: 'bad id!', text: 'x', expectedStamp: null, allowOverwrite: false, traceId: 't' },
+        '非法 scriptId',
+      ],
+      [
+        'script:read-backup',
+        { dir: '/p', scriptId: 'sp_x', backupFileName: '../x.screenplay', traceId: 't' },
+        '非法备份名',
+      ],
+      [
+        'script:rename',
+        { dir: '/p', fileName: 'a.screenplay', newFileName: 'b.screenplay', text: 'x', expectedStamp: { mtimeMs: -1, size: 2 }, traceId: 't' },
+        '戳 mtime 为负',
+      ],
+      ['log:append', { records: [badRecord] }, '错误码非法'],
+      ['log:append', { records: Array.from({ length: 101 }, () => validRecord) }, '超过 100 条'],
+      ['export:pdf', { html: 123, suggestedFileName: 'x.pdf', traceId: 't' }, 'html 非字符串'],
+      ['settings:update', { patch: { debugLoggingEnabled: 'yes' }, traceId: 't' }, 'patch 非布尔'],
+      ['dialog:choose-directory', { title: '', traceId: 't' }, '空标题'],
+    ];
+    for (const [channel, payload, label] of invalidCases) {
+      const response = await dispatcher.dispatch(channel, payload);
+      expect(response.ok, label).toBe(false);
+      if (!response.ok) {
+        expect(response.error.code, label).toBe('IPC_INVALID_PAYLOAD');
+        expect(JSON.stringify(response)).not.toContain('stack');
+      }
+    }
+    expect(ctx.loggerRecords.some((e) => e.event === 'ipc.invalid_payload')).toBe(true);
+  });
+
+  it('端口返回错误时封套透传 code / traceId / retryable', async () => {
+    const ctx = makeContext();
+    const repo = ctx.deps.projects;
+    repo.createProject = async () =>
+      err(createAppError({ code: 'FS_NOT_FOUND', traceId: 'tr-err', message: '目录缺失', retryable: true }));
+    const dispatcher = createIpcDispatcher(ctx.deps);
+    const response = await dispatcher.dispatch('project:create', VALID_PAYLOADS['project:create']);
+    expect(response.ok).toBe(false);
+    if (!response.ok) {
+      expect(response.error.code).toBe('FS_NOT_FOUND');
+      expect(response.error.traceId).toBe('tr-err');
+      expect(response.error.retryable).toBe(true);
+      expect(response.error.message).not.toContain('ENOENT');
+    }
+  });
+
+  it('处理器抛异常 → IPC_HANDLER_FAILED，封套不含异常消息与绝对路径', async () => {
+    const ctx = makeContext();
+    ctx.deps.projects.listScripts = async () => {
+      throw new Error('boom at C:\\secret\\path\\file');
+    };
+    const dispatcher = createIpcDispatcher(ctx.deps);
+    const response = await dispatcher.dispatch('script:list', VALID_PAYLOADS['script:list']);
+    expect(response.ok).toBe(false);
+    if (!response.ok) {
+      expect(response.error.code).toBe('IPC_HANDLER_FAILED');
+      const serialized = JSON.stringify(response);
+      expect(serialized).not.toContain('boom');
+      expect(serialized).not.toContain('C:\\');
+      expect(serialized).not.toContain('stack');
+    }
+    expect(ctx.loggerRecords.some((e) => e.event === 'ipc.handler_failed')).toBe(true);
+  });
+
+  it('app:info 的 initialProjectDir 受环境变量控制', async () => {
+    const ctx = makeContext();
+    const dispatcher = createIpcDispatcher(ctx.deps);
+    const withoutEnv = await dispatcher.dispatch('app:info', {});
+    expect(withoutEnv.ok).toBe(true);
+    if (withoutEnv.ok) expect(withoutEnv.value.initialProjectDir).toBeNull();
+
+    const target = path.join(os.tmpdir(), 'proj-env');
+    process.env.SCREENPLAY_OPEN_PROJECT_DIR = target;
+    const withEnv = await dispatcher.dispatch('app:info', {});
+    expect(withEnv.ok).toBe(true);
+    if (withEnv.ok) expect(withEnv.value.initialProjectDir).toBe(path.resolve(target));
+  });
+
+  it('非法 payload 的 traceId 回填：取请求 traceId，缺失时为 unknown', async () => {
+    const ctx = makeContext();
+    const dispatcher = createIpcDispatcher(ctx.deps);
+    const withTrace = await dispatcher.dispatch('project:open', { dir: '/p', traceId: 'tr-bad', extra: 1 });
+    expect(withTrace.ok).toBe(false);
+    if (!withTrace.ok) expect(withTrace.traceId).toBe('tr-bad');
+
+    const unknown = await dispatcher.dispatch('project:open', null);
+    expect(unknown.ok).toBe(false);
+    if (!unknown.ok) expect(unknown.traceId).toBe('unknown');
+  });
+
+  it('registerIpcListeners：每个 invoke 通道注册 listener，listener 直接返回 dispatch 的 Promise 封套', async () => {
+    const ctx = makeContext();
+    const dispatcher = createIpcDispatcher(ctx.deps);
+    const captured = new Map<string, (event: unknown, payload: unknown) => Promise<unknown>>();
+    const fakeIpcMain = {
+      handle: (channel: string, listener: (event: unknown, payload: unknown) => Promise<unknown>) => {
+        captured.set(channel, listener);
+      },
+    };
+
+    registerIpcListeners(fakeIpcMain, dispatcher);
+
+    const invokeChannels = Object.values(IPC_CHANNELS).filter((c) => c !== IPC_CHANNELS.menuCommand);
+    expect(captured.size).toBe(invokeChannels.length);
+    for (const channel of invokeChannels) {
+      expect(captured.has(channel)).toBe(true);
+    }
+    // menu:command 是主→渲染单向通道，不应注册 invoke listener。
+    expect(captured.has(IPC_CHANNELS.menuCommand)).toBe(false);
+
+    for (const channel of invokeChannels as IpcInvokeChannel[]) {
+      const listener = captured.get(channel);
+      expect(listener).toBeTypeOf('function');
+      if (!listener) continue;
+      // 回归点：listener 必须直接返回 dispatch 的 Promise；若被 `void` 掉，这里会拿到 undefined。
+      const result = listener(undefined, VALID_PAYLOADS[channel]);
+      expect(result).toBeInstanceOf(Promise);
+      const envelope = await result;
+      expect(envelope).toBeTypeOf('object');
+      if ((envelope as { ok: boolean }).ok) {
+        expect((envelope as { ok: true; traceId: string }).traceId).toBeTypeOf('string');
+      } else {
+        expect((envelope as { ok: false; error: { code: string } }).error.code).toBeTypeOf('string');
+      }
+    }
+
+    // 非法 payload 经注册的 listener 仍返回失败封套。
+    const badListener = captured.get('project:create');
+    expect(badListener).toBeTypeOf('function');
+    const badResult = badListener!(undefined, { parentDir: '/p' });
+    expect(badResult).toBeInstanceOf(Promise);
+    const badEnvelope = await badResult;
+    expect(badEnvelope).toEqual(
+      expect.objectContaining({
+        ok: false,
+        error: expect.objectContaining({ code: 'IPC_INVALID_PAYLOAD' }),
+      }),
+    );
+  });
+
+  it('stamp：非整数 mtimeMs 被接受；负数 / NaN 被拒绝', () => {
+    const saveSchema = IPC_REQUEST_SCHEMAS['script:save'];
+    const base = {
+      dir: '/p',
+      fileName: 'a.screenplay',
+      scriptId: 'sp_x',
+      text: 'x',
+      allowOverwrite: false,
+      traceId: 't',
+    };
+
+    const float = saveSchema.safeParse({ ...base, expectedStamp: { mtimeMs: 1234.56, size: 2 } });
+    expect(float.success).toBe(true);
+
+    const negative = saveSchema.safeParse({ ...base, expectedStamp: { mtimeMs: -1, size: 2 } });
+    expect(negative.success).toBe(false);
+
+    const nan = saveSchema.safeParse({ ...base, expectedStamp: { mtimeMs: Number.NaN, size: 2 } });
+    expect(nan.success).toBe(false);
+  });
+});
