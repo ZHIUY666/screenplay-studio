@@ -3,6 +3,7 @@ import type { IpcInvokeChannel, IpcRequestMap } from '@shared/ipc';
 import { ERROR_CODES } from '@shared/errors';
 import { LOG_BATCH_MAX } from '@shared/constants';
 import {
+  isManualVersionFileName,
   isSafeBackupFileName,
   isSafeOpaqueId,
   isSafeScriptFileName,
@@ -19,6 +20,7 @@ const nameString = z.string().min(1).max(200);
 const scriptFileName = z.string().refine(isSafeScriptFileName, { message: '文件名不合法' });
 const opaqueId = z.string().refine(isSafeOpaqueId, { message: 'ID 不合法' });
 const backupFileName = z.string().refine(isSafeBackupFileName, { message: '备份文件名不合法' });
+const versionFileName = z.string().refine(isManualVersionFileName, { message: '版本文件名不合法' });
 
 const stamp = z.strictObject({
   // 非负有限数即可（仓库层已归一化为整数毫秒）；仍拒绝负数 / NaN / Infinity。
@@ -84,6 +86,19 @@ const rawSchemas: Record<IpcInvokeChannel, z.ZodType<unknown>> = {
     dir: dirString,
     scriptId: opaqueId,
     backupFileName,
+    traceId,
+  }),
+  'script:version-create': z.strictObject({
+    dir: dirString,
+    scriptId: opaqueId,
+    fileName: scriptFileName,
+    label: z.string().nullable(),
+    traceId,
+  }),
+  'script:version-delete': z.strictObject({
+    dir: dirString,
+    scriptId: opaqueId,
+    versionFileName,
     traceId,
   }),
   'log:append': z.strictObject({ records: z.array(logRecord).max(LOG_BATCH_MAX) }),

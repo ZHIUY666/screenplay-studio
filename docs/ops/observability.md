@@ -70,6 +70,11 @@
 | `script.backup_recovered` | info | 备份恢复成功 |
 | `script.backup_failed` | error | 备份读取/恢复失败 |
 | `script.list_failed` | error | 扫描剧本目录失败 |
+| `script.version_created` | info | 创建手动版本成功（仅 `traceId` / `scriptId`） |
+| `script.version_rejected` | warn | 版本创建/删除被输入校验拒绝，`errorCode: SYSTEM_INVALID_INPUT`；不含标签文本、文件名与目录 |
+| `script.version_create_failed` | warn | 手动版本创建失败，`errorCode` 透传 |
+| `script.version_deleted` | info | 删除手动版本成功（仅 `traceId` / `scriptId`） |
+| `script.version_delete_failed` | warn | 手动版本删除失败，`errorCode` 透传 |
 | `script.import_rejected` | warn | 粗稿导入被输入校验拒绝（标题/元素/类型/长度不合法，`errorCode` 为 `SYSTEM_INVALID_INPUT`）；不产生文件 |
 | `script.import_failed` | error / 按仓库错误级别 | 粗稿导入构造、校验或落盘失败；带 `scriptId` 与 `errorCode`，不变量校验失败为 `error`，文件系统失败按 `levelForRepoError` 映射 |
 | `script.imported` | info | 粗稿导入成功（带 `scriptId`、`durationMs`） |
@@ -146,7 +151,7 @@
 
 日志、错误上报、诊断包与 UI 提示中：
 
-- 禁止记录剧本正文、标题、作者、角色名汇总等可识别内容；粗稿导入的来源文件名、目录路径、粗稿正文与新剧本标题同样禁止记录；
+- 禁止记录剧本正文、标题、作者、角色名汇总等可识别内容；粗稿导入的来源文件名、目录路径、粗稿正文与新剧本标题同样禁止记录；版本管理的标签文本、版本文件名与目录路径同样禁止记录；
 - 禁止记录绝对路径、密钥、令牌；
 - 原始堆栈只进本地日志，不跨 IPC 传输，不展示给用户；
 - 错误码与不透明 ID（`projectId`、`scriptId`）可以记录。

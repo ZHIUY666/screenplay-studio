@@ -8,7 +8,9 @@ import type { ProjectCatalog } from '@application/ports/project-catalog';
 import type {
   CreateProjectRepoInput,
   CreateScriptRepoInput,
+  CreateVersionRepoInput,
   DeleteScriptRepoInput,
+  DeleteVersionRepoInput,
   ListBackupsRepoInput,
   ListScriptsRepoInput,
   OpenProjectRepoInput,
@@ -21,6 +23,7 @@ import type {
 import { createAppError } from '@application/errors/app-error';
 import type { AppError, ErrorCode } from '@shared/errors';
 import type {
+  BackupInfo,
   DiagnosticsExportPayload,
   DraftFilePayload,
   FileStamp,
@@ -119,8 +122,10 @@ export class FakeProjectRepository implements ProjectRepository {
     renameScript?: (input: RenameScriptRepoInput) => Promise<Result<RenameScriptRepoResult>>;
     readScript?: (input: ReadScriptRepoInput) => Promise<Result<ScriptFileLike>>;
     saveScript?: (input: SaveScriptRepoInput) => Promise<Result<SaveScriptPayloadLike>>;
-    listBackups?: (input: ListBackupsRepoInput) => Promise<Result<readonly BackupInfoLike[]>>;
+    listBackups?: (input: ListBackupsRepoInput) => Promise<Result<readonly BackupInfo[]>>;
     readBackup?: (input: ReadBackupRepoInput) => Promise<Result<ScriptFileLike>>;
+    createVersion?: (input: CreateVersionRepoInput) => Promise<Result<BackupInfo>>;
+    deleteVersion?: (input: DeleteVersionRepoInput) => Promise<Result<null>>;
   } = {};
 
   private async dispatch<T>(method: string, input: unknown, fallback: () => T): Promise<T> {
@@ -178,6 +183,22 @@ export class FakeProjectRepository implements ProjectRepository {
     );
   }
 
+  createVersion(input: CreateVersionRepoInput): Promise<Result<BackupInfo>> {
+    return this.dispatch('createVersion', input, () =>
+      ok<BackupInfo>({
+        fileName: 'v-fake.screenplay',
+        savedAtMs: 0,
+        sizeBytes: 0,
+        kind: 'manual',
+        label: input.label,
+      }),
+    );
+  }
+
+  deleteVersion(input: DeleteVersionRepoInput): Promise<Result<null>> {
+    return this.dispatch('deleteVersion', input, () => ok(null));
+  }
+
   /** 取某方法最近一次调用入参（测试断言用）。 */
   lastInput<T = unknown>(method: string): T {
     const last = [...this.calls].reverse().find((c) => c.method === method);
@@ -202,7 +223,7 @@ type RenameScriptRepoResult = {
   readonly text: string;
   readonly stamp: FileStamp;
 };
-type BackupInfoLike = { readonly fileName: string; readonly savedAtMs: number; readonly sizeBytes: number };
+type BackupInfoLike = BackupInfo;
 
 function cannedOpenedProject(dir: string): OpenedProject {
   return {

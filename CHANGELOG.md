@@ -2,6 +2,34 @@
 
 本项目变更记录面向用户。格式参考 Keep a Changelog；版本号遵循语义化版本。
 
+## [Unreleased] - Round 5：版本管理与长剧本稿纸自动增高修复
+
+### Added
+
+- **版本管理后端竖切**：`.backup/<scriptId>/` 下除自动版本 `<timestamp>.screenplay` 外，新增手动里程碑版本 `v-<timestamp>.screenplay` 与 `.meta.json` sidecar（`{ schemaVersion: 1, label, createdAtMs }`，2 空格缩进）；共享常量 `MANUAL_VERSION_PREFIX`、`MANUAL_VERSION_META_SUFFIX`、`MAX_VERSION_LABEL_LENGTH`（60）。
+- **IPC 与端口**：新增 `script:version-create`（请求 `{ dir, scriptId, fileName, label, traceId }`，响应 `BackupInfo`）与 `script:version-delete`（请求 `{ dir, scriptId, versionFileName, traceId }`，响应 `null`）；Zod strictObject 校验，`versionFileName` 经手动版本文件名规则 refine；仓库端口新增 `createVersion` / `deleteVersion`，`listBackups` 返回自动/手动混合时间线。
+- **应用用例**：`createScriptVersion` / `deleteScriptVersion`，标签归一化（省略 / null / 空白 → null，超长拒绝 `SYSTEM_INVALID_INPUT`）；不新增错误码，快照/meta 写错误复用 `FS_*`，快照缺失 `FS_NOT_FOUND`。
+- **轮转隔离**：`rotateBackups` 只回收自动版本（跳过非 `.screenplay` 与 `v-` 前缀），手动版本及其 sidecar 永不被 20 份 / 7 天策略删除。
+- **版本管理对话框（P2 并行实施）**：`VersionsDialog` 宽弹窗，左栏版本列表（手动/自动徽标、时间、大小、选中高亮、空态）+ 右栏只读预览（场景标题粗体、字数与场数统计、加载/错误/空态）；保存当前版本、预览、内联确认恢复、内联确认删除手动版本；顶栏「版本管理」按钮与「更多」菜单「版本管理…」入口。
+- **新日志事件**：`script.version_created`（info）、`script.version_rejected`（warn，`SYSTEM_INVALID_INPUT`）、`script.version_create_failed`（warn）、`script.version_deleted`（info）、`script.version_delete_failed`（warn）；字段仅 `traceId` / `scriptId` / `errorCode`，不含标签文本、文件名、目录与正文。
+
+### Fixed
+
+- **长剧本稿纸溢出**：`.sp-editor-host` 增加 `flex: 0 0 auto;` 与 `height: auto;`，保留 `min-height: 11in` 与四周 1in 留白；稿纸高度随内容自动增高（`max(11in, 内容高度 + 上下 1in)`），纵向滚动由 `.ws-editor-area` 承担，60 场长剧本文字不再溢出稿纸外；短剧本仍至少一页 11in。不改宽度、缩进、行高、当前块竖线与高亮、打印与分页测量。
+- **版本管理无法切换版本（验收后修复 R6.1）**：预览区改为固定头部 + 固定操作栏（「切换到此版本」/「删除此版本」/内联确认栏）+ 仅内容块区内部滚动的结构（`.versions-preview-body` flex 列容器、`.versions-preview-blocks` 真正 `flex: 1; min-height: 0; overflow-y: auto`、预览面板不滚动），列表栏与预览区共用固定可用高度 `clamp(320px, 50vh, 440px)`；长剧本预览时切换按钮不再被推到内容末尾，始终在预览面板可视区内可见；切换选中版本时预览内容区滚动位置归零、不沿用上一版本确认栏。
+
+### Changed
+
+- `Dialog` 新增 `wide` 宽度档位（`--ui-size-dialog-wide-width: 760px`，`.dialog[data-size="wide"]`），用于双栏列表/预览类弹窗。
+- 旧「历史备份」入口与备份对话框升级为「版本管理」；应用状态内对话框类型由 `backups` 更名为 `versions`。
+- 版本管理操作文案明确为「切换」：主按钮「切换到此版本」、二次确认提示「切换后当前内容将被此版本覆盖（覆盖前会自动备份）。」、确认按钮「确认切换」、成功 toast「已切换到该版本，将自动保存」；左侧版本项改为原生 `<button type="button">` 整行可点、可 Tab 聚焦、Enter / 空格激活（保留 `data-testid="version-item"`、`data-version-file`、`data-version-kind`、`data-selected`、`aria-current`）。
+
+### Docs
+
+- 新增规范 `docs/spec/version-management.md`；同步版式规范、UI 设计规范、架构总览、可观测性、产品验收清单、格式规范、README 与实施记录。验收结果见 `docs/development/implementation-parts.md`。
+
+> 本轮组件/E2E 测试计数与最终全量验收由主控在集成阶段统一核对；未新增错误码与 npm 依赖。
+
 ## [Unreleased] - Round 4：编辑页观感、场号自动排列与粗稿导入
 
 ### Added

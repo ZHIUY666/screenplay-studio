@@ -14,6 +14,8 @@ export * from './project/import-draft';
 export * from './script/load-script';
 export * from './script/save-script';
 export * from './script/recover-backup';
+export * from './script/create-version';
+export * from './script/delete-version';
 export * from './script/migrate-script';
 export * from './script/autosave-script';
 export * from './export/export-pdf';

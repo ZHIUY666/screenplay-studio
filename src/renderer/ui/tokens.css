@@ -97,6 +97,7 @@
   --ui-size-menu-width: 224px; /* 插入菜单；通用菜单区间 208–240px */
   --ui-size-dialog-confirm-width: 420px;
   --ui-size-dialog-form-width: 520px; /* 表单/冲突类 480–560px */
+  --ui-size-dialog-wide-width: 760px; /* 双栏列表/预览类宽弹窗 */
 
   /* ---- 3.3 圆角 ---- */
   --ui-radius-xs: 4px; /* 菜单项、Kbd、选项行内部小元素 */

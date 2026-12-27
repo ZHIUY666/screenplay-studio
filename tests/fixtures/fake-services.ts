@@ -90,6 +90,14 @@ function defaultUseCases(bridge: ScreenplayBridge): UseCases {
     async recoverBackup() {
       return ok({ screenplay: TEST_SCREENPLAY, text: '', backupFileName: 'backup.screenplay', warnings: [] });
     },
+    async createScriptVersion({ dir, scriptId, fileName, label }) {
+      const resp = await bridge.script.versionCreate({ dir, scriptId, fileName, label: label ?? null, traceId: TRACE });
+      return unwrapIpcResponse(resp, TRACE);
+    },
+    async deleteScriptVersion({ dir, scriptId, versionFileName }) {
+      const resp = await bridge.script.versionDelete({ dir, scriptId, versionFileName, traceId: TRACE });
+      return unwrapIpcResponse(resp, TRACE);
+    },
     async pickDraft() {
       return ok(null);
     },

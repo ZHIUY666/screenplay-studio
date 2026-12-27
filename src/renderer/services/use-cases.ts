@@ -10,10 +10,15 @@ import { deleteScript as deleteScriptUseCase } from '@application/use-cases/proj
 import { renameScript as renameScriptUseCase } from '@application/use-cases/project/rename-script';
 import { pickDraft as pickDraftUseCase } from '@application/use-cases/project/pick-draft';
 import { importDraft as importDraftUseCase } from '@application/use-cases/project/import-draft';
-import type { ImportDraftElement, ImportDraftOutcome } from '@application/use-cases/project/import-draft';
+import type {
+  ImportDraftElement,
+  ImportDraftOutcome,
+} from '@application/use-cases/project/import-draft';
 import { loadScript as loadScriptUseCase } from '@application/use-cases/script/load-script';
 import { saveScript as saveScriptUseCase } from '@application/use-cases/script/save-script';
 import { recoverBackup as recoverBackupUseCase } from '@application/use-cases/script/recover-backup';
+import { createScriptVersion as createScriptVersionUseCase } from '@application/use-cases/script/create-version';
+import { deleteScriptVersion as deleteScriptVersionUseCase } from '@application/use-cases/script/delete-version';
 import { exportPdf as exportPdfUseCase } from '@application/use-cases/export/export-pdf';
 import { exportDiagnostics as exportDiagnosticsUseCase } from '@application/use-cases/export/export-diagnostics';
 import type { CreateScriptOutcome } from '@application/use-cases/project/create-script';
@@ -32,6 +37,7 @@ import type {
 } from '@application/ports';
 import type { Screenplay } from '@core/model/screenplay';
 import type {
+  BackupInfo,
   DiagnosticsExportPayload,
   DraftFilePayload,
   FileStamp,
@@ -56,7 +62,11 @@ export interface UseCases {
   trashProject(input: { dir: string }): Promise<Result<TrashProjectPayload>>;
   revealProject(input: { dir: string }): Promise<Result<null>>;
   listScripts(dir: string): Promise<Result<readonly ScriptSummary[]>>;
-  createScript(input: { dir: string; title: string; fileName: string }): Promise<Result<CreateScriptOutcome>>;
+  createScript(input: {
+    dir: string;
+    title: string;
+    fileName: string;
+  }): Promise<Result<CreateScriptOutcome>>;
   deleteScript(input: { dir: string; fileName: string }): Promise<Result<null>>;
   renameScript(input: {
     dir: string;
@@ -65,7 +75,11 @@ export interface UseCases {
     newTitle: string;
     expectedStamp: FileStamp;
   }): Promise<Result<RenameScriptOutcome>>;
-  loadScript(input: { dir: string; fileName: string; projectId?: string }): Promise<Result<LoadScriptOutcome>>;
+  loadScript(input: {
+    dir: string;
+    fileName: string;
+    projectId?: string;
+  }): Promise<Result<LoadScriptOutcome>>;
   saveScript(input: {
     dir: string;
     fileName: string;
@@ -80,6 +94,17 @@ export interface UseCases {
     scriptId: string;
     backupFileName: string;
   }): Promise<Result<RecoverBackupOutcome>>;
+  createScriptVersion(input: {
+    dir: string;
+    scriptId: string;
+    fileName: string;
+    label?: string | null;
+  }): Promise<Result<BackupInfo>>;
+  deleteScriptVersion(input: {
+    dir: string;
+    scriptId: string;
+    versionFileName: string;
+  }): Promise<Result<null>>;
   pickDraft(): Promise<Result<DraftFilePayload | null>>;
   importDraft(input: {
     dir: string;
@@ -103,7 +128,8 @@ export interface UseCaseDeps {
 
 /** 绑定应用层用例到渲染进程依赖；traceId 由这里统一生成。 */
 export function bindUseCases(deps: UseCaseDeps): UseCases {
-  const { projects, draftPicker, logger, ids, clock, pdfExporter, diagnosticsExporter, catalog } = deps;
+  const { projects, draftPicker, logger, ids, clock, pdfExporter, diagnosticsExporter, catalog } =
+    deps;
   const projectDeps = { projects, logger, ...(catalog !== undefined ? { catalog } : {}) };
   return {
     async createProject({ parentDir, name }) {
@@ -136,7 +162,10 @@ export function bindUseCases(deps: UseCaseDeps): UseCases {
     },
     async createScript({ dir, title, fileName }) {
       const traceId = ids.nextTraceId();
-      return createScriptUseCase({ dir, title, fileName, traceId }, { projects, logger, ids, clock });
+      return createScriptUseCase(
+        { dir, title, fileName, traceId },
+        { projects, logger, ids, clock },
+      );
     },
     async deleteScript({ dir, fileName }) {
       const traceId = ids.nextTraceId();
@@ -156,7 +185,15 @@ export function bindUseCases(deps: UseCaseDeps): UseCases {
         { projects, logger, ids, clock },
       );
     },
-    async saveScript({ dir, fileName, scriptId, screenplay, expectedStamp, allowOverwrite, projectId }) {
+    async saveScript({
+      dir,
+      fileName,
+      scriptId,
+      screenplay,
+      expectedStamp,
+      allowOverwrite,
+      projectId,
+    }) {
       const traceId = ids.nextTraceId();
       return saveScriptUseCase(
         {
@@ -174,7 +211,24 @@ export function bindUseCases(deps: UseCaseDeps): UseCases {
     },
     async recoverBackup({ dir, scriptId, backupFileName }) {
       const traceId = ids.nextTraceId();
-      return recoverBackupUseCase({ dir, scriptId, backupFileName, traceId }, { projects, logger, ids, clock });
+      return recoverBackupUseCase(
+        { dir, scriptId, backupFileName, traceId },
+        { projects, logger, ids, clock },
+      );
+    },
+    async createScriptVersion({ dir, scriptId, fileName, label }) {
+      const traceId = ids.nextTraceId();
+      return createScriptVersionUseCase(
+        { dir, scriptId, fileName, label: label ?? null, traceId },
+        { projects, logger, ids, clock },
+      );
+    },
+    async deleteScriptVersion({ dir, scriptId, versionFileName }) {
+      const traceId = ids.nextTraceId();
+      return deleteScriptVersionUseCase(
+        { dir, scriptId, versionFileName, traceId },
+        { projects, logger, ids, clock },
+      );
     },
     async pickDraft() {
       const traceId = ids.nextTraceId();
@@ -182,7 +236,10 @@ export function bindUseCases(deps: UseCaseDeps): UseCases {
     },
     async importDraft({ dir, title, elements }) {
       const traceId = ids.nextTraceId();
-      return importDraftUseCase({ dir, title, elements, traceId }, { projects, logger, ids, clock });
+      return importDraftUseCase(
+        { dir, title, elements, traceId },
+        { projects, logger, ids, clock },
+      );
     },
     async exportPdf({ html, suggestedFileName }) {
       const traceId = ids.nextTraceId();
@@ -195,4 +252,7 @@ export function bindUseCases(deps: UseCaseDeps): UseCases {
   };
 }
 
-export type { ImportDraftElement, ImportDraftOutcome } from '@application/use-cases/project/import-draft';
+export type {
+  ImportDraftElement,
+  ImportDraftOutcome,
+} from '@application/use-cases/project/import-draft';

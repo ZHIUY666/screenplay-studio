@@ -12,6 +12,7 @@ import { paginate, US_FEATURE_PRESET, type LayoutDocument } from '@core/layout';
 import { isCommandId, COMMAND_CATALOG, type CommandId } from '@shared/command-catalog';
 import { matchesShortcut } from '@shared/shortcut';
 import { isSafeScriptFileName } from '@shared/file-name';
+import { MANUAL_VERSION_PREFIX } from '@shared/constants';
 import {
   err,
   type BackupInfo,
@@ -38,7 +39,10 @@ import { ImportDraftDialog } from '@renderer/features/project/import-draft-dialo
 import { RenameScriptDialog } from '@renderer/features/project/rename-script-dialog';
 import { DeleteConfirmDialog } from '@renderer/features/project/delete-confirm-dialog';
 import { ConflictDialog } from '@renderer/features/project/conflict-dialog';
-import { BackupsDialog } from '@renderer/features/project/backups-dialog';
+import {
+  VersionsDialog,
+  type VersionPreviewState,
+} from '@renderer/features/project/versions-dialog';
 import { ShortcutsDialog } from '@renderer/features/project/shortcuts-dialog';
 import {
   DiagnosticsDialog,
@@ -98,8 +102,18 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
   const projectId = project?.project.id ?? '';
 
   const [selection, setSelection] = useState<EditorSelectionInfo | null>(null);
-  const [backups, setBackups] = useState<readonly BackupInfo[]>([]);
-  const [backupError, setBackupError] = useState<AppError | null>(null);
+  const [versions, setVersions] = useState<readonly BackupInfo[]>([]);
+  const [versionsError, setVersionsError] = useState<AppError | null>(null);
+  const [versionsSelectedFileName, setVersionsSelectedFileName] = useState<string | null>(null);
+  const [versionPreview, setVersionPreview] = useState<VersionPreviewState>({
+    status: 'idle',
+    versionFileName: null,
+  });
+  const [versionLabelInput, setVersionLabelInput] = useState('');
+  const [versionsActionError, setVersionsActionError] = useState<AppError | null>(null);
+  const [versionCreating, setVersionCreating] = useState(false);
+  const [versionRestoring, setVersionRestoring] = useState(false);
+  const [versionDeleting, setVersionDeleting] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [screenplay, setScreenplay] = useState<Screenplay | null>(null);
@@ -122,6 +136,7 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
   const activeRef = useRef<ActiveDocument | null>(null);
   const nonceRef = useRef(0);
   const editorRef = useRef<ScriptEditorHandle | null>(null);
+  const versionPreviewSeqRef = useRef(0);
 
   const active = state.active;
 
@@ -143,6 +158,20 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
   const disposeAutosave = useCallback(() => {
     autosaveRef.current?.dispose();
     autosaveRef.current = null;
+  }, []);
+
+  /** 切换剧本 / 清空活动文档时重置版本管理状态，避免串剧本。 */
+  const resetVersionsState = useCallback(() => {
+    versionPreviewSeqRef.current += 1;
+    setVersions([]);
+    setVersionsError(null);
+    setVersionsSelectedFileName(null);
+    setVersionPreview({ status: 'idle', versionFileName: null });
+    setVersionLabelInput('');
+    setVersionsActionError(null);
+    setVersionCreating(false);
+    setVersionRestoring(false);
+    setVersionDeleting(false);
   }, []);
 
   const runSave = useCallback(
@@ -177,6 +206,7 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
   const openScript = useCallback(
     async (fileName: string) => {
       disposeAutosave();
+      resetVersionsState();
       dispatch({ type: 'SET_LOADING', loading: true });
       const result = await services.useCases.loadScript({ dir, fileName, projectId });
       dispatch({ type: 'SET_LOADING', loading: false });
@@ -234,7 +264,17 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
       autosaveRef.current = controller;
       if (outcome.idAssigned) controller.markDirty(outcome.screenplay);
     },
-    [disposeAutosave, dispatch, services, dir, projectId, project, pushToast, runSave],
+    [
+      disposeAutosave,
+      resetVersionsState,
+      dispatch,
+      services,
+      dir,
+      projectId,
+      project,
+      pushToast,
+      runSave,
+    ],
   );
 
   const handleEditorChange = useCallback((next: Screenplay) => {
@@ -424,6 +464,7 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     if (result.ok) {
       dispatch({ type: 'SET_DIALOG', dialog: 'none' });
       disposeAutosave();
+      resetVersionsState();
       dispatch({ type: 'CLEAR_ACTIVE' });
       latestScreenplayRef.current = null;
       setScreenplay(null);
@@ -432,54 +473,188 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     } else {
       pushToast(result.error.message, 'error');
     }
-  }, [services, dir, dispatch, disposeAutosave, refreshScripts, pushToast]);
+  }, [services, dir, dispatch, disposeAutosave, resetVersionsState, refreshScripts, pushToast]);
 
-  // ---- 备份 ----
+  // ---- 版本管理 ----
 
-  const openBackups = useCallback(async () => {
+  /** 拉取版本列表；失败记录列表错误并返回 null。 */
+  const fetchVersions = useCallback(async (): Promise<readonly BackupInfo[] | null> => {
     const current = activeRef.current;
-    if (current === null || current.scriptId === '') return;
-    setBackupError(null);
+    if (current === null || current.scriptId === '') return null;
     const result = await services.projects.listBackups({
       dir,
       scriptId: current.scriptId,
       traceId: services.ids.nextTraceId(),
     });
-    if (result.ok) setBackups(result.value);
-    else {
-      setBackups([]);
-      setBackupError(result.error);
+    if (!result.ok) {
+      setVersionsError(result.error);
+      return null;
     }
-    dispatch({ type: 'SET_DIALOG', dialog: 'backups' });
-  }, [services, dir, dispatch]);
+    setVersionsError(null);
+    return result.value;
+  }, [services, dir]);
 
-  const handleRestoreBackup = useCallback(
-    async (backupFileName: string) => {
+  /** 选中版本并加载只读预览；用序号丢弃过期响应，避免切换/关闭后状态串写。 */
+  const handleSelectVersion = useCallback(
+    async (fileName: string) => {
       const current = activeRef.current;
-      if (current === null) return;
+      if (current === null || current.scriptId === '') return;
+      const seq = ++versionPreviewSeqRef.current;
+      setVersionsSelectedFileName(fileName);
+      setVersionPreview({ status: 'loading', versionFileName: fileName });
       const result = await services.useCases.recoverBackup({
         dir,
         scriptId: current.scriptId,
-        backupFileName,
+        backupFileName: fileName,
       });
+      if (seq !== versionPreviewSeqRef.current) return;
       if (result.ok) {
-        const restored: ActiveDocument = {
-          ...current,
-          documentKey: `${current.fileName}#${++nonceRef.current}`,
-          initialScreenplay: result.value.screenplay,
-        };
-        latestScreenplayRef.current = result.value.screenplay;
-        setScreenplay(result.value.screenplay);
-        dispatch({ type: 'SET_ACTIVE', active: restored });
-        autosaveRef.current?.reset();
-        autosaveRef.current?.markDirty(result.value.screenplay);
-        dispatch({ type: 'SET_DIALOG', dialog: 'none' });
-        pushToast('已恢复备份，将自动保存', 'info');
+        setVersionPreview({
+          status: 'ready',
+          versionFileName: fileName,
+          screenplay: result.value.screenplay,
+        });
       } else {
-        setBackupError(result.error);
+        setVersionPreview({ status: 'error', versionFileName: fileName, error: result.error });
       }
     },
-    [services, dir, dispatch, pushToast],
+    [services, dir],
+  );
+
+  /** 刷新列表并选中指定版本（缺省回退第一项）；用于创建 / 删除后刷新。 */
+  const refreshVersions = useCallback(
+    async (preferredFileName?: string | null) => {
+      const list = await fetchVersions();
+      if (list === null) return;
+      setVersions(list);
+      const preferred = list.find((version) => version.fileName === preferredFileName);
+      const next = preferred ?? list[0] ?? null;
+      if (next === undefined || next === null) {
+        versionPreviewSeqRef.current += 1;
+        setVersionsSelectedFileName(null);
+        setVersionPreview({ status: 'idle', versionFileName: null });
+      } else {
+        await handleSelectVersion(next.fileName);
+      }
+    },
+    [fetchVersions, handleSelectVersion],
+  );
+
+  const openVersions = useCallback(async () => {
+    const current = activeRef.current;
+    if (current === null || current.scriptId === '') return;
+    setVersionsError(null);
+    setVersionsActionError(null);
+    setVersionLabelInput('');
+    const list = await fetchVersions();
+    if (list === null) {
+      versionPreviewSeqRef.current += 1;
+      setVersionsSelectedFileName(null);
+      setVersionPreview({ status: 'idle', versionFileName: null });
+      dispatch({ type: 'SET_DIALOG', dialog: 'versions' });
+      return;
+    }
+    setVersions(list);
+    const first = list[0]?.fileName ?? null;
+    dispatch({ type: 'SET_DIALOG', dialog: 'versions' });
+    if (first !== null) {
+      await handleSelectVersion(first);
+    } else {
+      versionPreviewSeqRef.current += 1;
+      setVersionsSelectedFileName(null);
+      setVersionPreview({ status: 'idle', versionFileName: null });
+    }
+  }, [fetchVersions, handleSelectVersion, dispatch]);
+
+  const handleCreateVersion = useCallback(async () => {
+    const current = activeRef.current;
+    if (current === null || current.scriptId === '') return;
+    setVersionsActionError(null);
+    const prepared = await prepareToLeaveCurrent();
+    if (prepared === 'blocked') return;
+    setVersionCreating(true);
+    const label = versionLabelInput.trim() === '' ? null : versionLabelInput.trim();
+    const result = await services.useCases.createScriptVersion({
+      dir,
+      scriptId: current.scriptId,
+      fileName: current.fileName,
+      label,
+    });
+    setVersionCreating(false);
+    if (result.ok) {
+      setVersionLabelInput('');
+      pushToast('已保存版本', 'info');
+      await refreshVersions(result.value.fileName);
+    } else {
+      setVersionsActionError(result.error);
+    }
+  }, [prepareToLeaveCurrent, services, dir, versionLabelInput, pushToast, refreshVersions]);
+
+  const handleRestoreVersion = useCallback(
+    async (fileName: string) => {
+      const current = activeRef.current;
+      if (current === null) return;
+      const prepared = await prepareToLeaveCurrent();
+      if (prepared === 'blocked') return;
+      setVersionRestoring(true);
+      const result = await services.useCases.recoverBackup({
+        dir,
+        scriptId: current.scriptId,
+        backupFileName: fileName,
+      });
+      setVersionRestoring(false);
+      if (!result.ok) {
+        setVersionsActionError(result.error);
+        return;
+      }
+      const restored: ActiveDocument = {
+        ...current,
+        documentKey: `${current.fileName}#${++nonceRef.current}`,
+        initialScreenplay: result.value.screenplay,
+      };
+      latestScreenplayRef.current = result.value.screenplay;
+      setScreenplay(result.value.screenplay);
+      dispatch({ type: 'SET_ACTIVE', active: restored });
+      autosaveRef.current?.reset();
+      autosaveRef.current?.markDirty(result.value.screenplay);
+      dispatch({ type: 'SET_DIALOG', dialog: 'none' });
+      pushToast('已切换到该版本，将自动保存', 'info');
+    },
+    [prepareToLeaveCurrent, services, dir, dispatch, pushToast],
+  );
+
+  const handleDeleteVersion = useCallback(
+    async (fileName: string) => {
+      const current = activeRef.current;
+      if (current === null || current.scriptId === '') return;
+      if (!fileName.startsWith(MANUAL_VERSION_PREFIX)) return;
+      setVersionsActionError(null);
+      setVersionDeleting(true);
+      const result = await services.useCases.deleteScriptVersion({
+        dir,
+        scriptId: current.scriptId,
+        versionFileName: fileName,
+      });
+      setVersionDeleting(false);
+      if (!result.ok) {
+        setVersionsActionError(result.error);
+        return;
+      }
+      pushToast('已删除版本', 'info');
+      const removedIndex = versions.findIndex((version) => version.fileName === fileName);
+      const list = await fetchVersions();
+      if (list === null) return;
+      setVersions(list);
+      const next = list[Math.min(removedIndex, list.length - 1)] ?? null;
+      if (next === null) {
+        versionPreviewSeqRef.current += 1;
+        setVersionsSelectedFileName(null);
+        setVersionPreview({ status: 'idle', versionFileName: null });
+      } else {
+        await handleSelectVersion(next.fileName);
+      }
+    },
+    [services, dir, pushToast, versions, fetchVersions, handleSelectVersion],
   );
 
   // ---- 冲突 ----
@@ -777,9 +952,9 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
       disabled: active === null || active.repair !== null,
     },
     {
-      id: 'backups-button',
-      label: '历史备份',
-      testId: 'backups-button',
+      id: 'versions-button',
+      label: '版本管理…',
+      testId: 'versions-menu-button',
       disabled: active === null || active.scriptId === '',
     },
     { id: 'diagnostics-button', label: '诊断信息', testId: 'diagnostics-button' },
@@ -814,9 +989,9 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
       disabled: active === null || active.repair !== null,
     },
     {
-      id: 'backups-button',
-      label: '历史备份',
-      testId: 'backups-button',
+      id: 'versions-button',
+      label: '版本管理…',
+      testId: 'versions-menu-button',
       disabled: active === null || active.scriptId === '',
     },
     {
@@ -849,8 +1024,8 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
       case 'renumber-scenes-button':
         dispatchCommand('element.renumberScenes');
         break;
-      case 'backups-button':
-        void openBackups();
+      case 'versions-button':
+        void openVersions();
         break;
       case 'diagnostics-button':
         dispatch({ type: 'SET_DIALOG', dialog: 'diagnostics' });
@@ -882,8 +1057,8 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
       case 'rename-script-button':
         dispatch({ type: 'SET_DIALOG', dialog: 'rename-script' });
         break;
-      case 'backups-button':
-        void openBackups();
+      case 'versions-button':
+        void openVersions();
         break;
       case 'delete-script-button':
         dispatch({ type: 'SET_DIALOG', dialog: 'delete-confirm' });
@@ -939,6 +1114,15 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
             onRetry={retrySave}
             onOpenConflict={() => dispatch({ type: 'SET_DIALOG', dialog: 'conflict' })}
           />
+          <Button
+            testId="versions-button"
+            size="sm"
+            className="ws-versions-button"
+            disabled={active === null || active.scriptId === ''}
+            onClick={() => void openVersions()}
+          >
+            版本管理
+          </Button>
           <Button
             testId="export-pdf-button"
             size="sm"
@@ -1171,12 +1355,23 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
           onCancel={() => dispatch({ type: 'SET_DIALOG', dialog: 'none' })}
         />
       ) : null}
-      {state.dialog === 'backups' ? (
-        <BackupsDialog
-          backups={backups}
-          error={backupError}
-          restoring={busy}
-          onRestore={handleRestoreBackup}
+      {state.dialog === 'versions' ? (
+        <VersionsDialog
+          versions={versions}
+          error={versionsError}
+          selectedFileName={versionsSelectedFileName}
+          onSelect={(fileName) => void handleSelectVersion(fileName)}
+          preview={versionPreview}
+          labelInput={versionLabelInput}
+          onLabelInputChange={setVersionLabelInput}
+          creating={versionCreating}
+          actionError={versionsActionError}
+          restoring={versionRestoring}
+          deleting={versionDeleting}
+          onRestore={(fileName) => void handleRestoreVersion(fileName)}
+          onDelete={(fileName) => void handleDeleteVersion(fileName)}
+          onCreate={() => void handleCreateVersion()}
+          canCreate={active !== null && active.scriptId !== ''}
           onClose={() => dispatch({ type: 'SET_DIALOG', dialog: 'none' })}
         />
       ) : null}

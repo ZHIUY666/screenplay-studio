@@ -38,7 +38,7 @@ shared：IPC 线类型、Result 形状、纯常量
 | `src/core/layout` | 排版预设、文本换行、对白组、分页与 keep 规则 | `presets/us-feature.ts`、`paginate.ts`、`speech-groups.ts`、`wrap-text.ts` |
 | `src/core/import` | 粗稿纯文本启发式解析：格式推断、Markdown 清理、六类元素识别、置信度分级、issues 与统计；纯函数、无 IO、无网络 | `index.ts`、`draft-types.ts`、`heuristic-parser.ts`、`normalize.ts`、`build-result.ts` |
 | `src/application/ports` | 端口接口（只建在会替换的边界） | 见 §4 |
-| `src/application/use-cases` | 用例编排：项目、剧本、备份、导出、粗稿选择与导入；返回 `Result`，不抛异常 | `project/`（含 `pick-draft.ts`、`import-draft.ts`）、`script/`、`export/` |
+| `src/application/use-cases` | 用例编排：项目、剧本、备份与版本管理、导出、粗稿选择与导入；返回 `Result`，不抛异常 | `project/`（含 `pick-draft.ts`、`import-draft.ts`）、`script/`（含 `create-version.ts`、`delete-version.ts`）、`export/` |
 | `src/application/errors` | `AppError`、错误码、面向用户文案映射 | `errors.ts`、`user-messages.ts` |
 | `src/main` | 主进程组合根、IPC handler、仓库适配器、项目目录注册表、原子写、备份轮转、日志、菜单、崩溃兜底 | `main.ts`、`ipc/`、`persistence/`、`project-registry/`、`logging/`、`export/`、`import/` |
 | `src/main/import` | 粗稿文件解码与 DOCX 提取：扩展名白名单、大小上限、编码探测、NUL/二进制拦截、DOCX 解压取正文；`MainDraftPicker` 系统对话框适配 | `draft-file.ts`、`main-draft-picker.ts` |
@@ -74,7 +74,7 @@ dirty → 自动保存 / 手动保存用例 → IPC → 主进程原子写盘 �
 
 | 端口 | 职责 | 生产适配器 | 测试替身 |
 | --- | --- | --- | --- |
-| `ProjectRepository` | 项目/剧本的创建、读取、保存、删除、重命名、备份列表与读取 | 渲染进程 `IpcProjectRepository` → IPC → 主进程 `FsProjectRepository` | 内存仓库 / 临时目录仓库 |
+| `ProjectRepository` | 项目/剧本的创建、读取、保存、删除、重命名、备份列表与读取；手动版本（里程碑）的创建与删除 | 渲染进程 `IpcProjectRepository` → IPC → 主进程 `FsProjectRepository` | 内存仓库 / 临时目录仓库 |
 | `ProjectCatalog` | 项目目录注册表：列出、注册、重命名、移入回收站、在文件管理器中显示 | 主进程 `FsProjectCatalog`（JSON 注册表 + 目录扫描）；渲染进程 `IpcProjectCatalog` → IPC | 内存替身 `FakeProjectCatalog` |
 | `DraftPicker` | 选择并读取粗稿文件（txt/md/docx），返回不含绝对路径的内容载荷；用户取消返回 `null`（取消不是错误） | 主进程 `MainDraftPicker`（系统对话框 + 本地读取 + 文件层解析）；渲染进程 `IpcDraftPicker` → IPC `draft:pick` | 内存假端口 |
 | `Logger` | 提交结构化日志事件（不携带正文、标题、作者、绝对路径） | 渲染进程 `IpcLogger` → IPC `log:append` → 主进程 `FileLogger` | 内存 logger |
@@ -111,6 +111,8 @@ dirty → 自动保存 / 手动保存用例 → IPC → 主进程原子写盘 �
 | `script:save` | 目录、文件名、`scriptId`、文本、`expectedStamp`、`allowOverwrite`、`traceId` | `SaveScriptPayload` |
 | `script:backups` | 目录、`scriptId`、`traceId` | `readonly BackupInfo[]` |
 | `script:read-backup` | 目录、`scriptId`、备份文件名、`traceId` | `ScriptFilePayload` |
+| `script:version-create` | 目录、`scriptId`、剧本文件名、`label`（`string \| null`）、`traceId` | `BackupInfo` |
+| `script:version-delete` | 目录、`scriptId`、手动版本文件名、`traceId` | `null` |
 | `log:append` | 批量 `LogRecord[]` | `null` |
 | `export:pdf` | 打印 HTML、建议文件名、`traceId` | `PdfExportPayload` |
 | `export:diagnostics` | `traceId` | `DiagnosticsExportPayload` |
@@ -136,7 +138,7 @@ dirty → 自动保存 / 手动保存用例 → IPC → 主进程原子写盘 �
 
 - 项目/剧本读写经 `FsProjectRepository`；原子写流程为同目录临时文件 → `fsync` → `rename`。
 - 项目目录注册表经 `FsProjectCatalog`：`<userData>/projects.json` 原子写，仅缓存 `dir / name / createdAtMs / lastOpenedAtMs`；剧本数、字数、修改时间每次列出时扫描派生，不回写 `project.json`；删除项目为非破坏性移入父目录 `.trash/`。
-- 覆盖已有文件前先把旧版本复制到 `.backup/<scriptId>/`；备份失败则不覆盖原文件。
+- 覆盖已有文件前先把旧版本复制到 `.backup/<scriptId>/<timestamp>.screenplay`（自动版本）；备份失败则不覆盖原文件。同一目录下还存放手动里程碑版本 `v-<timestamp>.screenplay` 及其 `.meta.json` sidecar（标签、创建时间）；轮转只回收自动版本，手动版本及其 sidecar 永久保留。
 - 应用菜单由 `buildAppMenu` 生成，菜单项与命令 ID 从命令目录读取；菜单命令经 `menu:command` 下发。
 - 崩溃兜底：主进程 `uncaughtException` / `unhandledRejection`、渲染进程 `render-process-gone` 均记录结构化 error 日志；不退出进程。
 - 粗稿文件选择/读取收口在主进程 `MainDraftPicker`：弹系统对话框（或 E2E 环境变量 `SCREENPLAY_E2E_PICK_DRAFT` 注入路径），读取字节后经纯函数 `parseDraftFile` 做扩展名白名单、大小上限、编码探测、NUL/二进制拦截与 DOCX 提取；只回传基础文件名与文本内容，不暴露绝对路径。

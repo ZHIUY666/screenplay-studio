@@ -16,10 +16,21 @@ export const TRASH_DIR_NAME = '.trash';
 
 /** 自动保存默认延迟（毫秒）；可在 project.json 中配置。 */
 export const DEFAULT_AUTOSAVE_MS = 1200;
-/** 每个剧本最多保留的备份份数。 */
+/**
+ * 自动备份轮转上限：仅作用于自动版本（`<timestamp>.screenplay`）。
+ * 手动里程碑版本（`v-<timestamp>.screenplay`）及其 `.meta.json` sidecar 长期保留，
+ * 永不被 20 份 / 7 天的轮转策略删除。
+ */
 export const BACKUP_RETENTION_COUNT = 20;
-/** 备份最长保留天数。 */
+/** 自动备份最长保留天数（仅自动版本）。 */
 export const BACKUP_RETENTION_DAYS = 7;
+
+/** 手动版本（里程碑）文件名前缀：`v-<timestamp>.screenplay`。 */
+export const MANUAL_VERSION_PREFIX = 'v-';
+/** 手动版本 sidecar 元数据文件名后缀：`<versionFileName>.meta.json`。 */
+export const MANUAL_VERSION_META_SUFFIX = '.meta.json';
+/** 手动版本用户标签最大长度（字符数）。 */
+export const MAX_VERSION_LABEL_LENGTH = 60;
 /** 诊断页展示的最近错误条数。 */
 export const DIAGNOSTIC_RECENT_ERROR_COUNT = 20;
 /** 面向用户展示的短 traceId 长度（取后 N 位）。 */

@@ -55,9 +55,12 @@ function extractTraceId(payload: unknown): string {
 }
 
 function traceIdFor(channel: IpcInvokeChannel, req: IpcRequestMap[IpcInvokeChannel]): string {
-  if (channel === 'app:info' || channel === 'settings:get' || channel === 'log:append') return 'ipc';
+  if (channel === 'app:info' || channel === 'settings:get' || channel === 'log:append')
+    return 'ipc';
   const withTrace = req as { traceId?: unknown };
-  return typeof withTrace.traceId === 'string' && withTrace.traceId !== '' ? withTrace.traceId : 'ipc';
+  return typeof withTrace.traceId === 'string' && withTrace.traceId !== ''
+    ? withTrace.traceId
+    : 'ipc';
 }
 
 function errorEnvelope(error: AppError): IpcResponse<never> {
@@ -136,6 +139,10 @@ export function createIpcDispatcher(deps: IpcDispatcherDeps) {
         return deps.projects.listBackups(req as IpcRequestMap['script:backups']);
       case 'script:read-backup':
         return deps.projects.readBackup(req as IpcRequestMap['script:read-backup']);
+      case 'script:version-create':
+        return deps.projects.createVersion(req as IpcRequestMap['script:version-create']);
+      case 'script:version-delete':
+        return deps.projects.deleteVersion(req as IpcRequestMap['script:version-delete']);
       case 'log:append': {
         const input = req as IpcRequestMap['log:append'];
         deps.fileLogger.appendRecords(input.records);
@@ -144,20 +151,29 @@ export function createIpcDispatcher(deps: IpcDispatcherDeps) {
       case 'export:pdf':
         return deps.pdfExporter.exportPdf(req as IpcRequestMap['export:pdf']);
       case 'export:diagnostics':
-        return deps.diagnosticsExporter.exportDiagnostics(req as IpcRequestMap['export:diagnostics']);
+        return deps.diagnosticsExporter.exportDiagnostics(
+          req as IpcRequestMap['export:diagnostics'],
+        );
       case 'app:info':
         return { ok: true, value: assembleAppInfo() };
       case 'settings:get':
         return { ok: true, value: deps.settings.get() };
       case 'settings:update':
-        return { ok: true, value: deps.settings.update((req as IpcRequestMap['settings:update']).patch) };
+        return {
+          ok: true,
+          value: deps.settings.update((req as IpcRequestMap['settings:update']).patch),
+        };
       case 'dialog:choose-directory':
         return {
           ok: true,
-          value: await deps.chooseDirectory((req as IpcRequestMap['dialog:choose-directory']).title),
+          value: await deps.chooseDirectory(
+            (req as IpcRequestMap['dialog:choose-directory']).title,
+          ),
         };
       case 'draft:pick':
-        return deps.draftPicker.pickDraft({ traceId: (req as IpcRequestMap['draft:pick']).traceId });
+        return deps.draftPicker.pickDraft({
+          traceId: (req as IpcRequestMap['draft:pick']).traceId,
+        });
       default:
         return assertNever(channel);
     }
@@ -224,7 +240,9 @@ export interface IpcMainLike {
 export function registerIpcListeners(ipcMainLike: IpcMainLike, dispatcher: IpcDispatcher): void {
   for (const channel of Object.values(IPC_CHANNELS)) {
     if (channel === IPC_CHANNELS.menuCommand) continue;
-    ipcMainLike.handle(channel, (_event: unknown, payload: unknown) => dispatcher.dispatch(channel, payload));
+    ipcMainLike.handle(channel, (_event: unknown, payload: unknown) =>
+      dispatcher.dispatch(channel, payload),
+    );
   }
 }
 

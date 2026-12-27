@@ -166,7 +166,7 @@
 | 项目首页内容区 | 最大宽度 1120 px；左右内边距 40 px，顶部 32 px，底部 48 px；窗口 `< 1180px` 时左右内边距 24 px |
 | 项目卡片 | 最小高度 156 px，内边距 20 px；网格间距 16 px；列数见 §4.7 |
 | 菜单 | 宽 208–240 px（插入菜单 224 px）；内边距 4 px |
-| 弹窗 | 确认类宽 420 px，表单/冲突类宽 480–560 px；内边距 24 px |
+| 弹窗 | 确认类 `--ui-size-dialog-confirm-width: 420px`，表单/冲突类 `--ui-size-dialog-form-width: 520px`（480–560px），双栏列表/预览类宽弹窗 `--ui-size-dialog-wide-width: 760px`；内边距 24 px |
 | 稿纸 | 宽 8.5 in（100% 下 816 px）；高度、边距、行高由 `us-feature` preset 注入，UI 组件不得写死 |
 
 **圆角：**
@@ -251,7 +251,8 @@
 3. 弹性留白。
 4. 保存状态（见 §6.1）：6px 圆点 + 12px 文字，整体高 28px。
 5. 次要按钮“导出 PDF”（高 28px，ghost 样式，导出图标可选）或文字按钮；导出主入口不隐藏在 `···` 里。
-6. `IconButton` “更多”（`MoreHorizontal`），菜单包含“重命名剧本”“在文件夹中显示”“快捷键”“删除剧本（danger）”。
+6. 「版本管理」按钮（`versions-button`，`size="sm"`）：位于「导出 PDF」旁；无 active 态；无 `scriptId` 或处于修复（只读）视图时禁用。
+7. `IconButton` “更多”（`MoreHorizontal`），菜单包含“版本管理…”（`versions-menu-button`）、“重命名剧本”“在文件夹中显示”“快捷键”“删除剧本（danger）”。
 
 **项目首页：**
 
@@ -283,6 +284,7 @@
 - **桌面**：背景 `--ui-color-desk`，禁止纹理图、摄影道具、插画、装饰线条。编辑区滚动只发生在桌面容器内，顶栏与状态栏固定。
 - **稿纸**：背景 `--ui-color-paper`，圆角 0，无边框（或顶部 1px 极淡内描边可选），阴影只能用 `--ui-shadow-paper`。纸面**禁止纹理、渐变、水印、页码水印、装饰插画**。
 - **尺寸与缩放**：稿纸宽高、边距、行高、缩进必须由 preset 注入；一期不提供缩放控件，稿纸按 1:1 显示；桌面可用宽度不足时出现横向滚动，不得压缩或拉伸稿纸版式。
+- **稿纸随内容自动增高**：`.sp-editor-host` 设 `flex: 0 0 auto; height: auto; min-height: 11in`，保留 `padding: 1in 1in 1in 1.5in`；稿纸高度 = `max(11in, 内容高度 + 上下 1in 留白)`，由 `.ws-editor-area` 承担纵向滚动。短剧本仍至少一页 11in（1056px），稿纸底色 `--ui-color-paper` 覆盖到最后一块底部含 1in 留白；不改宽度、缩进、行高、当前块竖线与高亮，也不改打印与分页测量。
 - **剧本文字**：六类元素统一使用 `--ui-color-text`（在稿纸上即墨色），字体与字重按排版 preset；场景标题（`sp-kind-sceneHeading`）粗体 `font-weight: 700`（编辑区 / 分页预览 / PDF 一致，纯渲染层样式）；禁止 UI 层为某类元素加背景色、圆角卡片、彩色边线或改变字距/行高。
 - **当前块指示**：当前光标所在顶层块挂 `sp-block-current` class，叠加一层浅色高亮（`background: var(--ui-color-current-block-bg)`，圆角 2px），并在块左缘外侧 8px 处以 `::after` 伪元素绝对定位绘制 2px 朱砂竖线（`left: -8px; top: 0; bottom: 0; width: 2px; background: var(--ui-color-accent); border-radius: 1px; pointer-events: none`）；不再使用 inset `box-shadow`。不加 border/padding/margin/位移，不改变文字位置、行高、盒宽与布局。竖线区间为块左缘 `[-8, -6]px`，与场景标题悬挂场号（`::before`，`right: 100%; margin-right: 0.6em`，场号右缘约 `-9.6px`）几何互不重叠；场号用 `::before`、竖线用 `::after`，互不冲突。装饰由选区纯派生，跨块选区只标起始块，空文档无指示，只读视图同样按选区指示。编辑区根节点 `.sp-editor` 关闭全局焦点环（`outline: none`），焦点态由当前块高亮与竖线承担；弹窗/菜单/按钮/侧栏的键盘 focus 环不受影响。
 - **悬挂场号**：场景标题块写 `data-scene-number`（优先持久手写编号，空值回落出现顺序号），以 `::before` 伪元素悬挂在块左侧留白区（`right: 100%; margin-right: 0.6em; white-space: nowrap; pointer-events: none`），字重与正文一致；伪元素不进模型、复制文本与行盒宽度，不产生横向滚动。预览与 PDF 本轮不展示场号。
@@ -375,7 +377,8 @@
 | **Input / Select** | 高 32px；圆角 6px；raised 底 + 1px `border`；左右内边距 10px；字号 13px；标签 13px / 500 放在上方 6px；底部帮助/错误文字 12px | placeholder 用 `text-disabled`；focus 边框 `accent` + 2px 焦点环；error 边框 `danger`，下方错误文字 `danger` 并关联 `aria-describedby`；disabled：panel 底、disabled 文字 |
 | **Kbd** | 高 20px，最小宽 20px；左右内边距 5px；圆角 4px；panel 底 + 1px `border`；字体 mono 11px / 500；`text-secondary` | 仅表示键盘按键；修饰键写成 `Mod` 并由平台映射生成显示（macOS 显示 `⌘`，Windows/Linux 显示 `Ctrl`），禁止组件里硬编码两套文案 |
 | **Menu / ContextMenu** | 宽 208–240px（插入菜单 224px）；内边距 4px；圆角 8px；raised 底 + 1px `border` + `shadow-popover`；菜单项高 32px、圆角 4px、左右内边距 8px、字号 13px；分组标题 12px / `text-secondary`；分隔线 1px `border`，上下外边距 4px | hover 与键盘高亮：底色 `selected`；危险项文字 `danger`；有效项右侧可显示 Kbd；禁用项 `text-disabled` 且不可聚焦；方向键循环、`Home/End`、`Esc` 关闭并还原焦点；不因视口边缘被裁切 |
-| **Dialog** | 宽 420px（确认）或 480–560px（表单/冲突）；内边距 24px；圆角 10px；raised 底 + 1px `border` + `shadow-dialog`；遮罩 `overlay`；标题 16px / 600；正文 14px / 22px；底部按钮右对齐、间距 8px | `role="dialog" aria-modal="true"`；打开时焦点移入首个可交互项并锁定焦点；`Esc` 关闭；关闭后焦点还原到触发点；危险操作默认焦点放在取消按钮，确认按钮写明具体动作（如“覆盖并保存”），不使用模糊的“确定” |
+| **Dialog** | 三档宽度：`confirm` 420px（默认）、`form` 480–560px、`wide` 760px（`.dialog[data-size="wide"]`，取 `--ui-size-dialog-wide-width`）；内边距 24px；圆角 10px；raised 底 + 1px `border` + `shadow-dialog`；遮罩 `overlay`；标题 16px / 600；正文 14px / 22px；底部按钮右对齐、间距 8px | `role="dialog" aria-modal="true"`；打开时焦点移入首个可交互项并锁定焦点；`Esc` 关闭；关闭后焦点还原到触发点；危险操作默认焦点放在取消按钮，确认按钮写明具体动作（如“覆盖并保存”），不使用模糊的“确定” |
+| **VersionsDialog**（版本管理对话框） | `wide` 宽弹窗；宽视口下左栏版本列表 + 右栏只读预览区并排（两栏共用固定可用高度 `clamp(320px, 50vh, 440px)`，列表与预览各自内部滚动），窄视口下两栏按 Dialog 响应式规则收拢堆叠、不出现横向溢出；手动版本显示标签或「手动版本」+「手动」徽标，自动版本显示「自动保存」+「自动」徽标；列表项为原生 `<button type="button">` 整行可点、可 Tab 聚焦、Enter/空格激活，展示时间与大小、选中态高亮（`data-selected` / `aria-current`）；新建栏含可选说明输入（`maxLength` 60）与「保存当前版本」按钮；预览区为固定头部（标题/徽标/时间/字数场数）+ 固定操作栏（「切换到此版本」、仅手动版本「删除此版本」与内联确认栏）+ 仅内容块区内部滚动的只读块级文本（场景标题粗体）；切换选中版本时内容区滚动位置归零、不沿用上一版本确认栏 | 空态 / 加载 / 错误三态齐全；「切换到此版本」与删除均为内联二次确认（确认 / 取消按钮），确认文案明确「切换后当前内容将被此版本覆盖（覆盖前会自动备份）。」/「确认切换」；仅手动版本提供删除；错误以 `ErrorBanner` 显示在对话框内，不关闭对话框、不丢当前文档；入口为顶栏「版本管理」按钮与「更多」菜单「版本管理…」 |
 | **OptionRow**（单选项卡片） | 整行可点击；内边距 12px；圆角 6px；raised 底 + 1px `border`；标题 13px / 500 + 说明 12px / `text-secondary`；左侧 16px 单选圆点 | 选中：边框 `accent` 或 2px `accent` 左缘 + `selected` 底；hover：`border-strong`；键盘可聚焦、方向键切换；用于冲突处理等需要解释后果的选择 |
 | **Tooltip** | 背景 `--ui-color-text`、文字 `--ui-color-paper`；字号 12px / 18px；内边距 4px 8px；圆角 6px；最大宽 240px；延迟 400ms | 仅 hover / focus 触发，`Esc` 隐藏；只做补充说明，禁止承载关键错误或唯一操作提示；纯图标按钮的 `aria-label` 不能依赖 Tooltip |
 | **Banner** | 通栏（位于顶栏下方或内容区内），内边距 10px 12px，圆角 6px；浅底 + 同色文字（success / warning / danger / info）；左侧 16px 图标，文字 13px / 20px；右侧操作按钮（文字按钮或 28px 小按钮） | 错误类 `role="alert"`；保存失败、解析失败、只读模式等持续问题必须常驻直到解决，不能自动消失；高度随内容，不遮挡顶栏 |

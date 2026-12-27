@@ -6,9 +6,13 @@
   --sp-font-family: "Courier Prime", "Courier New", "Sarasa Mono SC", "Noto Sans Mono CJK SC", monospace;
 }
 
+/* 稿纸：高度随内容自动增高，至少一页（11in）。作为 .ws-editor-area 的纵向 flex 子项必须禁止收缩
+   （flex: 0 0 auto），否则长剧本会被压回 min-height，文字画到稿纸外；纵向滚动由 .ws-editor-area 承担。 */
 .sp-editor-host {
   position: relative;
+  flex: 0 0 auto;
   width: 8.5in;
+  height: auto;
   min-height: 11in;
   padding: 1in 1in 1in 1.5in;
   background: var(--ui-color-paper);

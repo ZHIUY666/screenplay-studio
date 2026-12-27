@@ -2,17 +2,26 @@ import { mkdir, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import type { Clock } from '@application/ports/clock';
 import type { IdGenerator } from '@application/ports/id-generator';
-import type { ProjectRepository } from '@application/ports/project-repository';
+import type {
+  CreateVersionRepoInput,
+  DeleteVersionRepoInput,
+  ProjectRepository,
+} from '@application/ports/project-repository';
 import { createAppError } from '@application/errors/app-error';
 import type { AppError } from '@shared/errors';
 import {
   BACKUP_DIR_NAME,
   EXPORTS_DIR_NAME,
+  MANUAL_VERSION_META_SUFFIX,
+  MANUAL_VERSION_PREFIX,
+  MAX_VERSION_LABEL_LENGTH,
   PROJECT_FILE_NAME,
+  SCREENPLAY_FILE_EXTENSION,
   SCRIPTS_DIR_NAME,
   TRASH_DIR_NAME,
 } from '@shared/constants';
 import {
+  isManualVersionFileName,
   isSafeBackupFileName,
   isSafeOpaqueId,
   isSafeScriptFileName,
@@ -33,7 +42,7 @@ import { DEFAULT_PROJECT_AUTOSAVE_MS, PROJECT_SCHEMA_VERSION } from '@core/model
 import { countScreenplayWords } from '@core/model/word-count';
 import { parseScreenplay } from '@core/screenplay-format/parser';
 import { atomicWriteFile } from './atomic-writer';
-import { rotateBackups, writeBackup } from './backup-rotator';
+import { rotateBackups, sanitizeTimestamp, writeBackup } from './backup-rotator';
 import { scanScripts } from './project-scanner';
 import { parseProjectManifest } from './project-manifest';
 import { mapReadError, mapWriteError } from './fs-errors';
@@ -118,6 +127,65 @@ function summarize(
   };
 }
 
+interface ManualVersionMeta {
+  readonly label: string | null;
+  readonly createdAtMs: number;
+}
+
+/** 严格解析手动版本 sidecar；JSON 缺失 / 非法 / 字段越界时返回 null（回退 mtimeMs）。 */
+function parseManualVersionMeta(raw: string): ManualVersionMeta | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const obj = parsed as Record<string, unknown>;
+  if (obj.schemaVersion !== 1) return null;
+  if (
+    typeof obj.createdAtMs !== 'number' ||
+    !Number.isFinite(obj.createdAtMs) ||
+    obj.createdAtMs < 0
+  )
+    return null;
+  if (obj.label !== null && typeof obj.label !== 'string') return null;
+  if (
+    typeof obj.label === 'string' &&
+    (obj.label.length === 0 || obj.label.length > MAX_VERSION_LABEL_LENGTH)
+  )
+    return null;
+  return { label: obj.label, createdAtMs: obj.createdAtMs };
+}
+
+async function entryExists(target: string): Promise<boolean> {
+  try {
+    await stat(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 为手动版本挑选不与快照 / sidecar 重名的文件名；同毫秒冲突追加 -1 / -2…。 */
+async function uniqueVersionPaths(
+  backupDir: string,
+  baseName: string,
+): Promise<{ snapshotName: string; metaName: string }> {
+  let snapshot = `${baseName}${SCREENPLAY_FILE_EXTENSION}`;
+  let meta = `${snapshot}${MANUAL_VERSION_META_SUFFIX}`;
+  let counter = 1;
+  while (
+    (await entryExists(join(backupDir, snapshot))) ||
+    (await entryExists(join(backupDir, meta)))
+  ) {
+    snapshot = `${baseName}-${counter}${SCREENPLAY_FILE_EXTENSION}`;
+    meta = `${snapshot}${MANUAL_VERSION_META_SUFFIX}`;
+    counter += 1;
+  }
+  return { snapshotName: snapshot, metaName: meta };
+}
+
 /** 创建本地文件系统仓库适配器。 */
 export function createFsProjectRepository(deps: FsProjectRepositoryDeps): ProjectRepository {
   const { clock, ids } = deps;
@@ -184,7 +252,10 @@ export function createFsProjectRepository(deps: FsProjectRepositoryDeps): Projec
           createdAt: now,
           updatedAt: now,
         };
-        await atomicWriteFile(join(projectDir, PROJECT_FILE_NAME), `${JSON.stringify(project, null, 2)}\n`);
+        await atomicWriteFile(
+          join(projectDir, PROJECT_FILE_NAME),
+          `${JSON.stringify(project, null, 2)}\n`,
+        );
         return ok<OpenedProject>({ project, dir: projectDir, scripts: [] });
       } catch (error) {
         for (const dir of [...createdDirs].reverse()) {
@@ -448,12 +519,40 @@ export function createFsProjectRepository(deps: FsProjectRepositoryDeps): Projec
         if (!isSafeBackupFileName(name)) continue;
         try {
           const info = await stat(join(backupDir, name));
-          backups.push({ fileName: name, savedAtMs: info.mtimeMs, sizeBytes: info.size });
+          if (!isManualVersionFileName(name)) {
+            backups.push({
+              fileName: name,
+              savedAtMs: info.mtimeMs,
+              sizeBytes: info.size,
+              kind: 'auto',
+              label: null,
+            });
+            continue;
+          }
+          let label: string | null = null;
+          let savedAtMs = info.mtimeMs;
+          try {
+            const raw = await readFile(
+              join(backupDir, `${name}${MANUAL_VERSION_META_SUFFIX}`),
+              'utf8',
+            );
+            const meta = parseManualVersionMeta(raw);
+            if (meta !== null) {
+              label = meta.label;
+              savedAtMs = meta.createdAtMs;
+            }
+          } catch {
+            // sidecar 缺失 / 不可读 / 非法 → 回退 mtimeMs 与 null，不影响列表。
+          }
+          backups.push({ fileName: name, savedAtMs, sizeBytes: info.size, kind: 'manual', label });
         } catch (error) {
           return err(mapReadError(error, traceId));
         }
       }
-      backups.sort((a, b) => b.savedAtMs - a.savedAtMs);
+      backups.sort((a, b) => {
+        if (b.savedAtMs !== a.savedAtMs) return b.savedAtMs - a.savedAtMs;
+        return a.fileName < b.fileName ? 1 : a.fileName > b.fileName ? -1 : 0;
+      });
       return ok(backups);
     },
 
@@ -483,6 +582,97 @@ export function createFsProjectRepository(deps: FsProjectRepositoryDeps): Projec
         return err(mapReadError(error, traceId));
       }
       return ok<ScriptFilePayload>({ fileName: backupFileName, text, stamp: stampFromStat(info) });
+    },
+
+    async createVersion({ dir, scriptId, fileName, label, traceId }: CreateVersionRepoInput) {
+      const resolved = resolveProjectDir(dir, traceId);
+      if (!resolved.ok) return resolved;
+      if (!isSafeOpaqueId(scriptId)) {
+        return err(invalidPath(traceId, '剧本 ID 不合法'));
+      }
+      if (!isSafeScriptFileName(fileName)) {
+        return err(invalidPath(traceId, '文件名不合法'));
+      }
+
+      let normalizedLabel: string | null;
+      if (label === null || label === undefined) {
+        normalizedLabel = null;
+      } else if (typeof label === 'string') {
+        const trimmed = label.trim();
+        if (trimmed.length === 0) {
+          normalizedLabel = null;
+        } else if (trimmed.length > MAX_VERSION_LABEL_LENGTH) {
+          return err(invalidInput(traceId, '版本标签过长'));
+        } else {
+          normalizedLabel = trimmed;
+        }
+      } else {
+        return err(invalidInput(traceId, '版本标签类型不合法'));
+      }
+
+      const target = safeJoin(join(resolved.value, SCRIPTS_DIR_NAME), fileName);
+      if (target === null) {
+        return err(invalidPath(traceId, '文件名越界'));
+      }
+      let bytes: Buffer;
+      try {
+        bytes = await readFile(target);
+      } catch (error) {
+        return err(mapReadError(error, traceId));
+      }
+
+      const backupDir = join(resolved.value, BACKUP_DIR_NAME, scriptId);
+      await mkdir(backupDir, { recursive: true });
+      const baseName = `${MANUAL_VERSION_PREFIX}${sanitizeTimestamp(clock.nowIso())}`;
+      const { snapshotName, metaName } = await uniqueVersionPaths(backupDir, baseName);
+      const snapshotPath = join(backupDir, snapshotName);
+      const metaPath = join(backupDir, metaName);
+      const createdAtMs = clock.nowMs();
+      const metaJson = `${JSON.stringify({ schemaVersion: 1, label: normalizedLabel, createdAtMs }, null, 2)}\n`;
+
+      try {
+        await atomicWriteFile(snapshotPath, bytes);
+      } catch (error) {
+        return err(mapWriteError(error, traceId));
+      }
+      try {
+        await atomicWriteFile(metaPath, metaJson);
+      } catch (error) {
+        await rm(snapshotPath, { force: true }).catch(() => undefined);
+        return err(mapWriteError(error, traceId));
+      }
+
+      return ok<BackupInfo>({
+        fileName: snapshotName,
+        savedAtMs: createdAtMs,
+        sizeBytes: bytes.length,
+        kind: 'manual',
+        label: normalizedLabel,
+      });
+    },
+
+    async deleteVersion({ dir, scriptId, versionFileName, traceId }: DeleteVersionRepoInput) {
+      const resolved = resolveProjectDir(dir, traceId);
+      if (!resolved.ok) return resolved;
+      if (!isSafeOpaqueId(scriptId)) {
+        return err(invalidPath(traceId, '剧本 ID 不合法'));
+      }
+      if (!isManualVersionFileName(versionFileName)) {
+        return err(invalidInput(traceId, '版本文件名不合法'));
+      }
+      const backupDir = join(resolved.value, BACKUP_DIR_NAME, scriptId);
+      const target = safeJoin(backupDir, versionFileName);
+      if (target === null) {
+        return err(invalidPath(traceId, '版本文件名越界'));
+      }
+      const metaPath = join(backupDir, `${versionFileName}${MANUAL_VERSION_META_SUFFIX}`);
+      try {
+        await rm(target, { force: false });
+      } catch (error) {
+        return err(mapReadError(error, traceId));
+      }
+      await rm(metaPath, { force: true }).catch(() => undefined);
+      return ok(null);
     },
   };
 

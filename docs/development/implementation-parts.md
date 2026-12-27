@@ -535,3 +535,80 @@
   - 对白块为当前块：块 `left = 740.4`、宽 336px（3.5in），竖线占 `[732.4, 734.4]`，高亮仅覆盖对白元素块自身范围。
   - 编辑区根 `outline-style: none`、`outline-width: 0px`；`scrollWidth === innerWidth === 1346`；点击切换块前后所有 `.sp-block` 的 `left/top/width/height` 完全一致（布局零位移）；跨块扩选时 `.sp-block-current` 仍唯一且为起始块；打开后未编辑磁盘文件不变。
   - 截图：`r6-action-current.png`（动作块当前：块外竖线 + 浅色高亮）、`r6-sceneheading-current.png` / `r6-sceneheading-zoom.png`（场景标题当前：场号「1.」、“|”竖线、粗体标题，互不碰撞）、`r6-dialogue-current.png`（对白块当前）。
+
+## Round 5 实施记录（2026-12-27）｜版本管理（R6）与长剧本稿纸自动增高修复
+
+> 本轮由并行 subagent 分片实施：Part 1 后端竖切已落盘，Part 2 UI 由并行代理落地，Part 3 文档整合者只改 Own 文档。组件/E2E 测试计数与最终全量验收由协调方在集成阶段统一核对，本记录不编造 verify / E2E 数字与截图路径。
+
+### A. 背景
+
+- 既有链路只有覆盖前自动备份（`<timestamp>.screenplay`，20 份 / 7 天轮转），缺少里程碑式手动版本与统一的版本管理界面；旧备份对话框沿用「历史备份」称谓。
+- 长剧本场景下稿纸被 flex 容器压缩，文字溢出白纸外（详见 §E 修复记录）。
+
+### B. Part 1 后端竖切（已落盘）
+
+- **共享契约**：`src/shared/constants.ts` 新增 `MANUAL_VERSION_PREFIX = 'v-'`、`MANUAL_VERSION_META_SUFFIX = '.meta.json'`、`MAX_VERSION_LABEL_LENGTH = 60`；`src/shared/types.ts` 完善 `BackupInfo`（`fileName / savedAtMs / sizeBytes / kind: 'auto' | 'manual' / label`）；`src/shared/file-name.ts` 新增 `isManualVersionFileName`、`isSafeManualVersionMetaFileName`。
+- **存储布局**：`.backup/<scriptId>/` 下自动版本 `<sanitizedTimestamp>.screenplay`、手动版本 `v-<sanitizedTimestamp>.screenplay`；sidecar `v-<sanitizedTimestamp>.screenplay.meta.json`，内容 `{ schemaVersion: 1, label: string | null, createdAtMs: number }`（2 空格缩进、末尾换行）；同毫秒冲突追加 `-1`、`-2`…。
+- **IPC**：`script:version-create`（请求 `{ dir, scriptId, fileName, label: string | null, traceId }`，响应 `BackupInfo`）、`script:version-delete`（请求 `{ dir, scriptId, versionFileName, traceId }`，响应 `null`）；`src/main/ipc/contract.ts` 为 `z.strictObject`，`versionFileName` 经 `isManualVersionFileName` refine，`label` 仅 `z.string().nullable()`；主进程 handler 委托仓库。
+- **仓库端口**（`src/application/ports/project-repository.ts`）：`createVersion({ dir, scriptId, fileName, label, traceId }) → Result<BackupInfo>`（读取 `scripts/<fileName>` 当前磁盘字节作为快照，调用前必须已落盘；先原子写快照再原子写 meta，meta 写失败清理残留快照并报错；写错误映射 `FS_*`）；`deleteVersion({ dir, scriptId, versionFileName, traceId }) → Result<null>`（仅手动 `v-*.screenplay`；自动备份名/穿越/sidecar 名拒绝；快照不存在 `FS_NOT_FOUND`；同时删快照与 sidecar）。`readBackup` 统一可读手动/自动快照，`recoverBackup` 复用；`listBackups` 返回混合时间线（按 `savedAtMs` 倒序，相等按 `fileName` 倒序；sidecar 缺失/损坏回退 `label: null`、`savedAtMs: mtimeMs`，列表不失败；`.meta.json` 不单独入列）。
+- **应用用例**：`src/application/use-cases/script/create-version.ts`（`createScriptVersion`）、`delete-version.ts`（`deleteScriptVersion`）；标签用例层 trim，空串/仅空白/省略 → `null`，> 60 → `SYSTEM_INVALID_INPUT`；`bindUseCases` 生成 `traceId`；`use-cases/index.ts` 导出，renderer `useCases.createScriptVersion / deleteScriptVersion`。
+- **轮转隔离**：`src/main/persistence/backup-rotator.ts` 的 `rotateBackups` 跳过非 `.screenplay` 与 `v-` 前缀条目；手动版本及其 sidecar 永不被 20 份 / 7 天策略删除。
+- **错误映射**：不新增错误码；复用 `SYSTEM_INVALID_INPUT`、`FS_*`、`SAVE_BACKUP_FAILED`。
+- **事件**：`script.version_created`（info）、`script.version_rejected`（warn，`SYSTEM_INVALID_INPUT`）、`script.version_create_failed`（warn，`errorCode` 透传）、`script.version_deleted`（info）、`script.version_delete_failed`（warn，`errorCode` 透传）；日志不含标签文本、文件名、目录、正文。
+- **测试文件与覆盖点**：`tests/unit/application/script/version-management.test.ts`（标签归一化、成功/拒绝/失败分支、事件级别与字段、日志脱敏）；`tests/unit/main/backup-rotator.test.ts`（轮转隔离）；`tests/integration/fs-project-repository.test.ts`（快照/sidecar 落盘、损坏回退、排序、删除、拒绝、`FS_NOT_FOUND`）；`tests/integration/ipc-contract.test.ts`（两通道 Zod 契约与载荷映射）。
+
+### C. Part 2 UI（P2 并行实施，以最终集成为准）
+
+- **Dialog 宽档位**：`Dialog` 新增 `size: 'confirm' | 'form' | 'wide'`；`--ui-size-dialog-wide-width: 760px`，`.dialog[data-size="wide"]`。
+- **VersionsDialog**：`src/renderer/features/project/versions-dialog.tsx` + `versions-dialog.css`（替换旧 `BackupsDialog` / `backups-dialog.tsx`）；标题「版本管理」，宽弹窗；左栏版本列表（手动显示 label 或「手动版本」+「手动」徽标；自动显示「自动保存」+「自动」徽标；时间、大小；选中高亮；空态「还没有历史版本。保存当前版本，或继续编辑产生自动备份后，会显示在这里。」），新建栏（`version-label-input` 可选说明，`maxLength` 60，placeholder「版本说明（可选），例如：第二稿 / 送审版」+ `version-create-button`「保存当前版本」），右栏预览区（只读块级文本、场景标题粗体、字数与场数统计、加载/错误/空态；R6.1 后为固定头部 + 固定操作栏 + 仅内容块区内部滚动，见下文「F. 修复：版本管理无法切换版本」）。
+- **testid 清单**：对话框 `versions-dialog`；空态 `versions-empty`；列表项 `version-item`（原生 `<button type="button">`，`data-version-file` / `data-version-kind="auto|manual"` / `data-selected` / `aria-current`）；预览 `version-preview`（`version-preview-loading` / `version-preview-error` / `version-preview-empty`，内容容器 `version-preview-content`，内容块 `version-preview-blocks` / `version-preview-block`）；操作 `version-restore-button`（`version-restore-confirm` / `version-restore-cancel`）、`version-delete-button`（`version-delete-confirm` / `version-delete-cancel`）；入口 `versions-button`（顶栏，`size="sm"`，无 active，无 `scriptId` / 修复视图禁用）、`versions-menu-button`（更多菜单与剧本菜单「版本管理…」）；`app-store` 的 `DialogKind` 由 `'backups'` 更名为 `'versions'`；旧 `BackupsDialog` / `backups-button` 移除。
+- **行为语义**：打开对话框不自动 flush 当前未保存编辑；「保存当前版本」先 `prepareToLeaveCurrent()`（冲突/保存失败阻断并中止），再 `createScriptVersion`（快照 = 当前磁盘文件），成功后刷新列表、选中新版本、清空输入并 toast「已保存版本」（对话框保持打开）；「切换到此版本」（`version-restore-button`）内联确认（提示「切换后当前内容将被此版本覆盖（覆盖前会自动备份）。」/「确认切换」）后先 `prepareToLeaveCurrent()`，再 `recoverBackup` 载入编辑器（新 `documentKey`、`markDirty` → 自动保存覆盖前再备份当前版本），关闭对话框并 toast「已切换到该版本，将自动保存」；「删除此版本」仅手动版本，内联确认后 `deleteScriptVersion`，成功后刷新列表并选中相邻版本、toast「已删除版本」；失败错误显示在对话框内（`ErrorBanner`），不关闭对话框、不丢当前文档；预览复用 `recoverBackup` 解析后的 `screenplay`，字数/场数用核心 `countScreenplayWords` 与 `deriveScenes` 计算；Esc/遮罩关闭沿用 `Dialog`。
+- **组件/E2E 测试文件**：组件测试与 E2E 由 Part 2 代理落地（旧 `tests/component/app/backups-dialog.test.tsx`、`tests/e2e/backups.spec.ts` 随实现替换），路径与计数以集成验收记录为准。
+
+### D. Part 3 文档（本代理）
+
+- 新增 `docs/spec/version-management.md`（定位与用户故事、数据布局、sidecar JSON 契约、标签规则、保留策略与轮转隔离、IPC 契约、仓库/用例、错误映射、事件与安全边界、UI 交互语义、与 `.screenplay` 格式关系、非目标、测试覆盖清单）。
+- 同步：`docs/spec/us-feature-layout.md`（渲染层约定补稿纸自适应增高）、`docs/ui/ui-design-system.md`（Dialog wide 档位与 token、VersionsDialog 组件、顶栏入口、稿纸增高约定）、`docs/architecture/overview.md`（IPC 通道、目录布局、仓库职责）、`docs/ops/observability.md`（5 个新事件与版本标签脱敏边界）、`docs/product/scope-and-acceptance.md`（版本管理与稿纸增高验收项）、`docs/spec/screenplay-format.md`（备份目录补充说明）、`README.md`、`CHANGELOG.md`、本文件。
+
+### E. Bug 修复：长剧本稿纸自动增高
+
+- **根因**：`.ws-editor-area` 是固定视口高度的纵向 flex 容器（`overflow: auto`）；`.sp-editor-host` 作为 flex 子项默认 `flex-shrink: 1`，内容很长时被压缩回 `min-height: 11in`（1056px），而 `.sp-editor-host-inner` 实际内容高度远超（60 场 / 240 块内容约 1 万 px），文字溢出白纸外。
+- **修复**：`src/renderer/features/script-editor/editor.css` 给 `.sp-editor-host` 增加 `flex: 0 0 auto;` 与 `height: auto;`，保留 `min-height: 11in`、`padding: 1in 1in 1in 1.5in`；稿纸高度 = `max(11in, 内容高度 + 上下 1in padding)`，纵向滚动由 `.ws-editor-area` 承担；不改宽度、缩进、行高、当前块竖线与高亮、打印与分页测量。短剧本仍至少一页 11in（1056px），稿纸底色（`--ui-color-paper`）覆盖到最后一块底部含 1in 留白。
+- **回归测试**：`tests/e2e/long-script-paper.spec.ts`（60 场长剧本断言 host 高度 > 1056px 且 ≈ inner + 192px、最后一块 `bottom + 96 <= host.bottom`、可滚动到底且无横向溢出；短剧本 host 高度 ≈ 1056px）。
+
+### 协调方验收记录（2026-12-27）
+
+- `npm run verify` 通过（exit 0，连续两次）：tsc 0 错误、eslint 0 问题、vitest **85 文件 / 639 用例**全绿（基线 82 文件 / 597 用例；净增 3 个测试文件：删除 `tests/component/app/backups-dialog.test.tsx`，新增 `tests/unit/application/script/version-management.test.ts`、`tests/unit/main/backup-rotator.test.ts`、`tests/component/app/versions-dialog.test.tsx`、`tests/component/app/workspace-versions.test.tsx`，并扩展 `tests/integration/fs-project-repository.test.ts`、`tests/integration/ipc-contract.test.ts`、`tests/unit/shared/file-name.test.ts`）。
+- `npm run test:e2e` 通过（exit 0）：**18 passed**（基线 15；删除旧 `tests/e2e/backups.spec.ts`，新增 `tests/e2e/versions.spec.ts` 2 条与 `tests/e2e/long-script-paper.spec.ts` 2 条），退出后残留 Electron 进程为 0；已删除 `test-results/` 与 `%TEMP%\sp-e2e-*`/`sp-r7-*` 临时目录。
+- 集成期修正（协调方）：① `tests/e2e/versions.spec.ts` toast 断言改用 `filter({ hasText })`（两条 toast 同时可见时避免 strict mode 冲突）；② `tests/e2e/long-script-paper.spec.ts` 短剧本用例滚动断言改为「滚动范围不超过一页稿纸高度」；③ `tests/component/app/workspace-versions.test.tsx` 为 `findBy*`/`vi.waitFor` 显式设置 5s 超时，消除全量并行负载下的 1s 默认超时抖动（修复前 1/7 用例偶发失败，修复后连续两次全量 verify 全绿）；④ `versions-dialog.css` 为预览块覆盖编辑区 `sp-kind-*` 英寸级分栏（`width: auto; margin-left: 0` + 按 `em` 轻量缩进），消除预览区横向滚动条。
+- 真机复核（Playwright Electron，视口 1346×798，`C:\Users\19612\AppData\Local\Temp\sp-r7-visual\`，脚本 `check.mjs`，数据 `out.json` / `out2.json`）：
+  - **长剧本稿纸**（60 场、241 块）：`.sp-editor-host` `flex: 0 0 auto`、`min-height: 1056px`、`height: 8168px` = `.sp-editor-host-inner` 7976px + 上下 1in padding 192px（不再被压缩在 1056px）；编辑区背景 `rgb(255, 254, 251)` 覆盖到最后一块：最后一块底 8128px，纸底 8244px，差 116px = 底部 1in 留白 96px + 末尾间隙 20px；`.ws-editor-area` `clientHeight 646 / scrollHeight 8168`、`scrollWidth === clientWidth === 1042`；滚动到底 `scrollTop 7521.6`（max 7522），`hostBottom === areaBottom === 722.4`，最后一块 `[590.4, 606.4]` 完整落在稿纸与可视区内；`document.documentElement.scrollWidth === innerWidth === 1346`。
+  - **短剧本稿纸**：`.sp-editor-host` 高 1056px（= 11in），`areaScrollHeight 1056`，无横向溢出。
+  - **版本管理对话框**：`data-size="wide"`、宽 760px、高 687.6px（top 55.4 / bottom 743，视口 798 内不溢出），标题「版本管理」；空态文案「还没有历史版本。保存当前版本，或继续编辑产生自动备份后，会显示在这里。」；创建「长剧本第二稿」后手动项显示 label +「手动」徽标 + 时间 + `11.4 KB`，预览标题/徽标「手动」/统计「2368 字 · 61 场」/241 块（60 个场景标题 `font-weight: 700`）；预览滚动容器 `.versions-preview-pane`（clientHeight 528 / scrollHeight 7368），`scrollWidth === clientWidth === 389`（无横向滚动），滚动到底最后一块可见；「恢复此版本」→ 内联确认条（提示含「覆盖前会自动备份」、「确认恢复」/「取消」），取消不触发恢复；再编辑保存后列表自动版本「自动保存」+「自动」置顶选中、手动版本其次；选中自动版本无删除按钮；选中手动版本删除 → 内联确认 → 列表仅剩自动版本且自动选中、toast「已删除版本」、`.backup/sp_r7_long/` 仅剩自动快照文件；页面 `scrollWidth === innerWidth === 1346`。
+  - 截图：`r7-long-top.png` / `r7-long-bottom.png`（长剧本稿纸顶部与滚动到底，纸底留白完整）、`r7-short-paper.png`（短剧本一页 11in）、`r7-versions-empty.png`、`r7-versions-label-typed.png`、`r7-versions-manual.png`（手动版本预览）、`r7-versions-preview-bottom.png`（预览滚动到底）、`r7-versions-restore-confirm.png`（恢复内联确认）、`r7-versions-mixed.png`（自动+手动混合列表）、`r7-versions-auto-selected.png`（自动版本无删除按钮）、`r7-versions-delete-confirm.png`（删除内联确认）、`r7-versions-after-delete.png`（删除后仅剩自动版本）。
+
+本轮文档整合者未执行 typecheck / lint / build / E2E / 打包，未改源码、测试与 `package.json`，未新增 npm 依赖，未改 `tests/剧本/测试1`。
+
+### F. 修复：版本管理无法切换版本（R6.1，验收后 Bug 修复）
+
+- **用户反馈**：「版本管理无法切换版本」。
+- **根因**：版本项点击后选中态与预览数据其实已切换，但「恢复此版本」按钮位于 `.versions-preview-body` 末尾；`.versions-preview-body` 是普通块容器，`.versions-preview-blocks` 的 `flex: 1; overflow-y: auto` 不生效，整个 `.versions-preview-pane` 成为滚动容器，版本内容越长按钮被推到几千像素之后；用户预览长剧本时看不到操作入口，误以为无法切换版本；切换版本后滚动位置也不重置。既有 E2E 的两个版本内容实际相同，没有断言「切换后预览内容与编辑器内容变化」，漏测。
+- **修复（`src/renderer/features/project/versions-dialog.tsx` / `versions-dialog.css` / `workspace-page.tsx`）**：
+  - 预览区改为固定头部/操作栏 + 内容块内部滚动：`.versions-columns` 设固定可用高度 `clamp(320px, 50vh, 440px)`；两侧面板 `height: 100%; overflow: hidden`；`.versions-preview-body { display: flex; flex-direction: column; flex: 1; min-height: 0; height: 100% }`，头部、操作栏、确认栏 `flex-shrink: 0`，仅 `.versions-preview-blocks` 真正 `flex: 1; min-height: 0; overflow-y: auto` 滚动；面板 `.versions-preview-pane` 不再滚动。「切换到此版本」/「删除此版本」按钮与内联确认栏始终固定在预览区可见位置；版本列表同样独立滚动。
+  - 切换动作更明确：主按钮「切换到此版本」、确认提示「切换后当前内容将被此版本覆盖（覆盖前会自动备份）。」、确认按钮「确认切换」、成功 toast「已切换到该版本，将自动保存」；切换选中版本时预览主体以 `key={readyVersion.fileName}` 重挂载，内容块滚动位置归零，确认栏不沿用上一版本（原有 `handleSelect` 清态逻辑保留）。
+  - 左侧版本项改为原生 `<button type="button">`（保留 `data-testid="version-item"` / `data-version-file` / `data-version-kind` / `data-selected` / `aria-current`，CSS 重置默认样式、整行可点、focus-visible 焦点环），支持 Tab 聚焦与 Enter/空格激活切换；预览加载序号丢弃过期响应逻辑不变。
+  - 测试与文档同步：`tests/component/app/versions-dialog.test.tsx`（按钮 tag 断言、受控切换后标题/正文实际变化、确认栏不沿用、预览主体结构断言、切换文案/提示/确认按钮文案）、`tests/component/app/workspace-versions.test.tsx`（toast 文案）、`tests/e2e/versions.spec.ts`（两个内容不同的手动版本、点击与聚焦 + Enter 切换、预览标题与正文变化、长内容按钮位于预览面板可视区内且仅内容块区滚动、确认切换后编辑器与磁盘变为旧版本、重启后保留与删除）、`docs/spec/version-management.md` §10 / §13、`docs/ui/ui-design-system.md` VersionsDialog 行、`docs/spec/us-feature-layout.md` §4、`docs/product/scope-and-acceptance.md` 验收表第 13 条、`README.md`、`CHANGELOG.md`。
+
+### R6.1 协调方验收记录
+
+由协调方运行 `npm run verify`、`npm run test:e2e` 并做真机截图复核后追加。本轮未执行 git commit / 未运行 `pack:win`。
+
+- **`npm run verify`**：exit 0，`tsc --noEmit` 0 错误、`eslint` 0 问题、vitest **85 文件 / 641 用例全绿**（含 `tests/component/app/versions-dialog.test.tsx` 19 例、`workspace-versions.test.tsx` 7 例、`tests/unit/docs/*` 4 文件 14 例）。
+- **`npm run test:e2e`**：**18 passed（42.2s）**，含新版 `tests/e2e/versions.spec.ts` 两条（两内容不同的手动版本切换 + 长剧本 30 场预览按钮固定可见），结束后 electron 残留 0。说明：本轮一次全量首跑中 `tests/e2e/import-draft.spec.ts:128`「取消导入」因 10s 内未等到 `import-draft-dialog` 超时偶发失败；单独复跑 `import-draft.spec.ts` 连续 3 次全过（3 passed，各约 1.5s/条），随后全量复跑 18 passed，判定为环境抖动，与本次改动无关（未触碰导入链路）。
+- **真机视觉复核**（1346×798 视口、760 宽弹窗；脚本与原始测量 `C:\Users\19612\AppData\Local\Temp\sp-r61-visual\check.mjs` / `out.json`）：
+  - **长剧本**（30 场、121 块，第一版 / 第二版为内容不同的两个手动版本 + 自动版本）：弹窗 760×557（top 121 / bottom 678）在视口内；`.versions-columns` 高 399（=50vh）；`.versions-preview-pane` `overflow: hidden`，clientHeight 398 = scrollHeight 398（面板自身不滚动）；`.versions-preview-blocks` clientHeight 288 / scrollHeight 2557，横向 clientWidth 371 = scrollWidth 371（无横向溢出），滚到底 scrollTop 2268.8（max 2269）最后一块可见；「切换到此版本」按钮始终位于预览面板内（bottom 644，面板底 653），内容滚到底后位置不变；第一版统计「1228 字 · 31 场」（预览正文 1468 字符）与第二版「1243 字 · 31 场」（1483 字符，含新增句）切换时标题与正文均变化；从滚动到底的第二版切回第一版后 `version-preview-blocks.scrollTop` 归 0；点击「切换到此版本」后内联确认栏（「切换后当前内容将被此版本覆盖（覆盖前会自动备份）。」+「确认切换」/「取消」）固定在面板内可见（按钮 bottom 560，内容区高 204 仍可滚到底），确认切换后弹窗关闭、toast「已切换到该版本，将自动保存」、编辑器与磁盘文件回到第一版内容（不含「第二版新增」、30 场）。
+  - **短剧本**（1 场、5 块，短第一版 / 短第二版）：弹窗 760×557 在视口内，`.versions-columns` 399；内容区 clientHeight 288 = scrollHeight 288（不需要内部滚动），按钮固定于面板底部（bottom 644 / 面板底 653）；短第一版「44 字 · 1 场」（48 字符）与短第二版「53 字 · 1 场」（58 字符）切换时标题与正文变化；确认栏固定可见（按钮 bottom 560）。
+  - 列表项均为原生 `<button type="button">`，选中项 `data-selected="true"`；整个弹窗与页面无横向溢出（`document.documentElement.scrollWidth === innerWidth === 1346`）。
+  - 截图（`C:\Users\19612\AppData\Local\Temp\sp-r61-visual\`）：长剧本 `r61-long-empty.png`、`r61-long-version-a.png`（第一版预览，按钮固定）、`r61-long-mixed.png`、`r61-long-version-b.png`（第二版预览，标题/正文与第一版明显不同）、`r61-long-preview-bottom-2.png`（长内容滚到底，按钮仍固定可见）、`r61-long-before-switch-bottom.png`、`r61-long-switch-confirm.png`、`r61-long-switch-confirm-bottom.png`（确认栏固定可见）、`r61-long-after-switch.png`（切换成功 toast 与恢复后的编辑器）；短剧本 `r61-short-version-a.png`、`r61-short-version-b.png`、`r61-short-back-to-a.png`、`r61-short-confirm.png`。
+- **清理**：`test-results/` 与 `%TEMP%\sp-e2e-*` / 临时项目及用户数据目录已清理；`Get-Process electron` 计数 0。
+- **未变更**：`.screenplay` 格式、依赖、`tests/剧本/测试1`、日志事件与错误码均未改动；未 `git commit`、未 `npm run pack:win`（由主控统一提交并打包）。

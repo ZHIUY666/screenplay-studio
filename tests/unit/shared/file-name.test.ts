@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isManualVersionFileName,
   isSafeBackupFileName,
+  isSafeManualVersionMetaFileName,
   isSafeOpaqueId,
   isSafeScriptFileName,
   slugifyScriptBaseName,
@@ -48,6 +50,22 @@ describe('isSafeBackupFileName', () => {
   });
 });
 
+describe('isManualVersionFileName / isSafeManualVersionMetaFileName', () => {
+  it('接受手动版本快照名与 sidecar 名', () => {
+    expect(isManualVersionFileName('v-20260101T103012-000Z.screenplay')).toBe(true);
+    expect(isSafeManualVersionMetaFileName('v-20260101T103012-000Z.screenplay.meta.json')).toBe(
+      true,
+    );
+  });
+
+  it('拒绝自动备份名、穿越名、隐藏文件与非 sidecar 后缀', () => {
+    expect(isManualVersionFileName('20260101T103012-000Z.screenplay')).toBe(false);
+    expect(isManualVersionFileName('../v-x.screenplay')).toBe(false);
+    expect(isSafeManualVersionMetaFileName('v-x.screenplay.json')).toBe(false);
+    expect(isSafeManualVersionMetaFileName('v-x.meta.json')).toBe(false);
+  });
+});
+
 describe('isSafeOpaqueId', () => {
   it('接受字母数字下划线与短横线', () => {
     expect(isSafeOpaqueId('sp_01J9Z3K2Q7')).toBe(true);
@@ -79,9 +97,9 @@ describe('uniqueScriptFileName', () => {
   });
 
   it('-2 也被占用时继续递增到 -3', () => {
-    expect(
-      uniqueScriptFileName('夜班剧场', ['夜班剧场.screenplay', '夜班剧场-2.screenplay']),
-    ).toBe('夜班剧场-3.screenplay');
+    expect(uniqueScriptFileName('夜班剧场', ['夜班剧场.screenplay', '夜班剧场-2.screenplay'])).toBe(
+      '夜班剧场-3.screenplay',
+    );
   });
 
   it('只按完整文件名比对，不影响其它剧本', () => {

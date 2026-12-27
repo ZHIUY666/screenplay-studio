@@ -141,6 +141,19 @@ export interface FakeBridgeOverrides {
     backupFileName: string;
     traceId: string;
   }) => IpcResponse<ScriptFilePayload>;
+  readonly scriptVersionCreate?: (input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly fileName: string;
+    readonly label: string | null;
+    readonly traceId: string;
+  }) => IpcResponse<BackupInfo>;
+  readonly scriptVersionDelete?: (input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly versionFileName: string;
+    readonly traceId: string;
+  }) => IpcResponse<null>;
   readonly chooseDirectory?: (input: {
     readonly title: string;
     readonly traceId: string;
@@ -257,6 +270,22 @@ export function createFakeBridge(overrides: FakeBridgeOverrides = {}): {
         record('script.readBackup', input);
         if (overrides.scriptReadBackup) return overrides.scriptReadBackup(input);
         return OK({ fileName: input.backupFileName, text: '', stamp: { mtimeMs: 0, size: 1 } });
+      },
+      versionCreate: async (input) => {
+        record('script.versionCreate', input);
+        if (overrides.scriptVersionCreate) return overrides.scriptVersionCreate(input);
+        return OK<BackupInfo>({
+          fileName: 'v-fake.screenplay',
+          savedAtMs: 0,
+          sizeBytes: 0,
+          kind: 'manual',
+          label: input.label,
+        });
+      },
+      versionDelete: async (input) => {
+        record('script.versionDelete', input);
+        if (overrides.scriptVersionDelete) return overrides.scriptVersionDelete(input);
+        return OK(null);
       },
     },
     log: {

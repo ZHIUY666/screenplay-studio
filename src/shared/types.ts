@@ -3,8 +3,7 @@ import type { AppError, ErrorCode } from './errors';
 
 /** Result 形状：预期失败一律通过返回值表达，不用异常。 */
 export type Result<T, E = AppError> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: E };
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E };
 
 export function ok<T>(value: T): Result<T, never> {
   return { ok: true, value };
@@ -98,11 +97,23 @@ export interface RenameScriptPayload {
   readonly stamp: FileStamp;
 }
 
+/** 历史版本类别：自动保存前备份 / 用户手动保存的里程碑版本。 */
+export type BackupKind = 'auto' | 'manual';
+
+/**
+ * 一份历史版本，由扫描 `.backup/<scriptId>/` 派生；自动版本与手动版本在同一时间线上列出。
+ * - 自动：`<timestamp>.screenplay`，`label` 恒为 null，`savedAtMs` 取文件 mtimeMs；
+ * - 手动：`v-<timestamp>.screenplay`，`label` 取 sidecar（缺失/非法时回退 null），
+ *   `savedAtMs` 优先取 sidecar 的 `createdAtMs`（否则回退 mtimeMs）。
+ */
 export interface BackupInfo {
-  /** 备份文件名（位于 `.backup/<scriptId>/` 下）。 */
+  /** 版本文件名（位于 `.backup/<scriptId>/` 下，不含目录）。 */
   readonly fileName: string;
   readonly savedAtMs: number;
   readonly sizeBytes: number;
+  readonly kind: BackupKind;
+  /** 手动版本的用户标签；自动版本恒为 null。 */
+  readonly label: string | null;
 }
 
 export interface AppSettings {

@@ -13,6 +13,8 @@
 - 本地日志、错误边界、诊断包导出；远程错误监控默认关闭，用户显式开启后才启用。
 - Round 4 编辑页观感与场号：当前元素块浅色高亮与块外左侧 2px 朱砂竖线、场景标题粗体、场号自动排列（保留手写编号）与「重排场号」命令。
 - Round 4 粗稿导入：从 txt / md / docx 粗稿文件解析为六类元素，预览核对（改类型、删行、改标题）后落盘为新剧本；解析器默认离线运行，预留可选增强器扩展点，不发起网络请求、不引入联网依赖或 API key。
+- Round 5 版本管理：自动备份与手动里程碑版本在同一时间线列出；可预览、恢复、保存带说明的手动版本、删除手动版本；轮转只回收自动版本，手动版本长期保留。
+- Round 5 稿纸修复：长剧本稿纸随内容自动增高，文字不再溢出稿纸外；短剧本仍至少一页。
 
 ## 2. 一期非目标（不做什么）
 
@@ -39,6 +41,8 @@
 | 10 | 场景标题在编辑区、分页预览与打印/PDF 渲染层均为粗体（`font-weight: 700`）；纯渲染层样式，不改排版测量、分页规则与黄金样例数值 | 已实现 | 版式黄金测试 `tests/unit/core/layout/`；预览/PDF 组件测试 |
 | 11 | 场号自动排列：空号按出现顺序补齐 1..N 并保留手写编号；编辑区左侧悬挂显示 `1.` 且不进入正文与复制；「重排场号」命令（`element.renumberScenes`）按出现顺序覆盖为 1..N、整次重排一步可撤销，经编辑页「更多」菜单与应用菜单「元素」子菜单触发；状态栏维持派生序号；分页预览与 PDF 本轮不加场号 | 已实现 | 无头编辑器测试；命令目录测试 `tests/unit/shared/command-catalog.test.ts`；组件/菜单测试 |
 | 12 | 粗稿导入：支持 txt / md / docx（编码 UTF-8 / UTF-16LE / UTF-16BE / GB18030 回退；文本 2 MB、DOCX 10 MB 上限）；预览对话框可改六类类型、删行、改标题；重名自动追加 -2 / -3 不覆盖；确认导入前先 flush 当前文档并做冲突/错误保护；成功后刷新列表、自动打开新剧本并提示；取消或失败不产生文件、不切走当前文档；默认离线、不发起网络请求，预留 `DraftEnhancer` 扩展点 | 已实现；最终全量验收由主控执行 | 单元测试 `tests/unit/core/import/`（39 用例）；用例测试 `tests/unit/application/project/`（`pick-draft`、`import-draft`）；组件测试 `tests/component/app/import-draft-dialog.test.tsx`、`workspace-import-draft.test.tsx`；E2E `tests/e2e/import-draft.spec.ts` |
+| 13 | 版本管理：自动备份与手动里程碑版本在同一时间线列出（按时间倒序）；可预览任一版本（预览区固定头部与操作栏、仅内容块区内部滚动，长剧本下「切换到此版本」按钮仍固定可见；点击或键盘 Enter 切换版本项时选中态、预览内容随之变化且滚动位置归零）；「保存当前版本」可生成带可选说明（≤60 字）的手动版本；切换版本经内联二次确认（「确认切换」），确认后先 flush 当前编辑再载入快照，自动保存覆盖前仍会备份当前版本；仅手动版本可删除，自动版本无删除入口；重启后手动版本及其说明保留；打开对话框不自动 flush 当前未保存编辑；失败错误显示在对话框内，不关闭对话框、不丢失当前文档 | 已落盘；组件/E2E 与最终全量验收由主控集成阶段核对 | 用例测试 `tests/unit/application/script/version-management.test.ts`；轮转测试 `tests/unit/main/backup-rotator.test.ts`；集成测试 `tests/integration/fs-project-repository.test.ts`、`tests/integration/ipc-contract.test.ts`；组件 `tests/component/app/versions-dialog.test.tsx`、`tests/component/app/workspace-versions.test.tsx`；E2E `tests/e2e/versions.spec.ts`（两版内容不同、长内容按钮固定可见、键盘切换） |
+| 14 | 长剧本稿纸自动增高：60 场长剧本稿纸高度随内容增长（> 11in / 1056px，稿纸高度 = 内容高度 + 上下 1in 留白），最后一块完整落在稿纸内、可滚动到底且无横向溢出；短剧本稿纸仍至少一页 11in；不改变宽度、缩进、行高与分页测量 | 已落盘；最终全量验收由主控执行 | E2E `tests/e2e/long-script-paper.spec.ts`；版式一致性测试 `tests/unit/docs/` |
 
 > **规则偏离记录（Round 2）**：早期规划把“数据库”列为一期非目标；本轮按用户当前指令新增本地项目目录注册表，采用单文件 JSON（`<userData>/projects.json`）+ 原子写，不引入 SQLite 等数据库依赖，`project.json` 与 `scripts/*.screenplay` 仍是各自唯一真相源。详见 ADR-0005。
 

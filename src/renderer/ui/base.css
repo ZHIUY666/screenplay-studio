@@ -359,6 +359,12 @@ blockquote {
   width: var(--ui-size-dialog-form-width);
 }
 
+.dialog[data-size="wide"] {
+  width: var(--ui-size-dialog-wide-width);
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 48px);
+}
+
 .dialog-title {
   margin: 0;
   font-size: var(--ui-text-heading-size);

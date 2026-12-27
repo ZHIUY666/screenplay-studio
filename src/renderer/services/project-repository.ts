@@ -9,10 +9,12 @@ import { unwrapIpcResponse } from './ipc-result';
 export class IpcProjectRepository implements ProjectRepository {
   constructor(private readonly bridge: ScreenplayBridge | null) {}
 
-  createProject(input: { readonly parentDir: string; readonly name: string; readonly traceId: string }) {
-    const resp = this.bridge
-      ? this.bridge.project.create(input)
-      : Promise.resolve(null);
+  createProject(input: {
+    readonly parentDir: string;
+    readonly name: string;
+    readonly traceId: string;
+  }) {
+    const resp = this.bridge ? this.bridge.project.create(input) : Promise.resolve(null);
     return resp.then((r) => unwrapIpcResponse(r, input.traceId));
   }
 
@@ -36,7 +38,11 @@ export class IpcProjectRepository implements ProjectRepository {
     return resp.then((r) => unwrapIpcResponse(r, input.traceId));
   }
 
-  deleteScript(input: { readonly dir: string; readonly fileName: string; readonly traceId: string }) {
+  deleteScript(input: {
+    readonly dir: string;
+    readonly fileName: string;
+    readonly traceId: string;
+  }) {
     const resp = this.bridge ? this.bridge.script.remove(input) : Promise.resolve(null);
     return resp.then((r) => unwrapIpcResponse(r, input.traceId));
   }
@@ -71,7 +77,11 @@ export class IpcProjectRepository implements ProjectRepository {
     return resp.then((r) => unwrapIpcResponse(r, input.traceId));
   }
 
-  listBackups(input: { readonly dir: string; readonly scriptId: string; readonly traceId: string }) {
+  listBackups(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly traceId: string;
+  }) {
     const resp = this.bridge ? this.bridge.script.backups(input) : Promise.resolve(null);
     return resp.then((r) => unwrapIpcResponse(r, input.traceId));
   }
@@ -83,6 +93,27 @@ export class IpcProjectRepository implements ProjectRepository {
     readonly traceId: string;
   }) {
     const resp = this.bridge ? this.bridge.script.readBackup(input) : Promise.resolve(null);
+    return resp.then((r) => unwrapIpcResponse(r, input.traceId));
+  }
+
+  createVersion(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly fileName: string;
+    readonly label: string | null;
+    readonly traceId: string;
+  }) {
+    const resp = this.bridge ? this.bridge.script.versionCreate(input) : Promise.resolve(null);
+    return resp.then((r) => unwrapIpcResponse(r, input.traceId));
+  }
+
+  deleteVersion(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly versionFileName: string;
+    readonly traceId: string;
+  }) {
+    const resp = this.bridge ? this.bridge.script.versionDelete(input) : Promise.resolve(null);
     return resp.then((r) => unwrapIpcResponse(r, input.traceId));
   }
 }

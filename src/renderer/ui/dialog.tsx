@@ -6,15 +6,22 @@ export interface DialogProps {
   readonly onClose?: () => void;
   readonly children: ReactNode;
   readonly footer?: ReactNode;
-  /** 宽度档位：confirm=420px（默认），form=480–560px。 */
-  readonly size?: 'confirm' | 'form';
+  /** 宽度档位：confirm=420px（默认），form=480–560px，wide=760px（双栏列表/预览类）。 */
+  readonly size?: 'confirm' | 'form' | 'wide';
 }
 
 /**
  * 模态对话框原语：半透明遮罩、`role="dialog" aria-modal="true"`，Esc 与点击遮罩关闭。
  * 关闭由调用方决定是否允许（onClose 缺省即不可经 Esc / 遮罩关闭）。
  */
-export function Dialog({ testId, title, onClose, children, footer, size = 'confirm' }: DialogProps) {
+export function Dialog({
+  testId,
+  title,
+  onClose,
+  children,
+  footer,
+  size = 'confirm',
+}: DialogProps) {
   useEffect(() => {
     if (onClose === undefined) return;
     const onKey = (event: KeyboardEvent) => {

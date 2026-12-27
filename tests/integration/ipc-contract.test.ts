@@ -61,6 +61,19 @@ const VALID_PAYLOADS: { [K in IpcInvokeChannel]: IpcRequestMap[K] } = {
     backupFileName: '2026-01-01T00-00-00-000Z.screenplay',
     traceId: TRACE,
   },
+  'script:version-create': {
+    dir: '/tmp/proj',
+    scriptId: 'sp_x',
+    fileName: 'a.screenplay',
+    label: '第二稿',
+    traceId: TRACE,
+  },
+  'script:version-delete': {
+    dir: '/tmp/proj',
+    scriptId: 'sp_x',
+    versionFileName: 'v-2026-01-01T00-00-00-000Z.screenplay',
+    traceId: TRACE,
+  },
   'log:append': { records: [validRecord] },
   'export:pdf': { html: '<p>x</p>', suggestedFileName: '剧本.pdf', traceId: TRACE },
   'export:diagnostics': { traceId: TRACE },
@@ -98,6 +111,8 @@ function makeContext(): FakeContext {
     saveScript: handler('saveScript'),
     listBackups: handler('listBackups'),
     readBackup: handler('readBackup'),
+    createVersion: handler('createVersion'),
+    deleteVersion: handler('deleteVersion'),
   } as unknown as ProjectRepository;
 
   const catalogCalls: Record<string, unknown[]> = {};
@@ -123,7 +138,10 @@ function makeContext(): FakeContext {
     readAllLogs: () => [],
   } as unknown as FileLogger;
 
-  const settingsState: AppSettings = { remoteErrorReportingEnabled: false, debugLoggingEnabled: false };
+  const settingsState: AppSettings = {
+    remoteErrorReportingEnabled: false,
+    debugLoggingEnabled: false,
+  };
   const settings = {
     get: () => settingsState,
     update: (patch: Partial<AppSettings>) => Object.assign(settingsState, patch),
@@ -140,7 +158,13 @@ function makeContext(): FakeContext {
   const draftPicker: DraftPicker = {
     pickDraft: async (input) => {
       draftCalls.push({ traceId: input.traceId });
-      return ok({ fileName: '粗稿.txt', format: 'txt', text: '内容', sizeBytes: 2, encoding: 'utf-8' });
+      return ok({
+        fileName: '粗稿.txt',
+        format: 'txt',
+        text: '内容',
+        sizeBytes: 2,
+        encoding: 'utf-8',
+      });
     },
   };
 
@@ -174,7 +198,9 @@ describe('IPC contract / dispatcher', () => {
       expect(response.ok).toBe(true);
       if (response.ok) {
         expect(response.traceId).toBe(
-          channel === 'app:info' || channel === 'settings:get' || channel === 'log:append' ? 'ipc' : TRACE,
+          channel === 'app:info' || channel === 'settings:get' || channel === 'log:append'
+            ? 'ipc'
+            : TRACE,
         );
       }
     }
@@ -185,6 +211,8 @@ describe('IPC contract / dispatcher', () => {
     expect(ctx.catalogCalls['trashProject']?.[0]).toEqual(VALID_PAYLOADS['project:trash']);
     expect(ctx.catalogCalls['revealProject']?.[0]).toEqual(VALID_PAYLOADS['project:reveal']);
     expect(ctx.appended[0]?.[0]).toEqual(validRecord);
+    expect(ctx.repoCalls['createVersion']?.[0]).toEqual(VALID_PAYLOADS['script:version-create']);
+    expect(ctx.repoCalls['deleteVersion']?.[0]).toEqual(VALID_PAYLOADS['script:version-delete']);
   });
 
   it('非法样例被拒：IPC_INVALID_PAYLOAD，不泄漏堆栈', async () => {
@@ -200,10 +228,22 @@ describe('IPC contract / dispatcher', () => {
       ['project:register', { dir: '', traceId: 't' }, '空目录'],
       ['project:trash', { traceId: 't' }, '缺 dir'],
       ['project:reveal', { dir: '/p', name: 'x', traceId: 't' }, '未知字段'],
-      ['script:create', { dir: '/p', fileName: '../x.screenplay', text: 'x', traceId: 't' }, '非法文件名'],
+      [
+        'script:create',
+        { dir: '/p', fileName: '../x.screenplay', text: 'x', traceId: 't' },
+        '非法文件名',
+      ],
       [
         'script:save',
-        { dir: '/p', fileName: 'a.screenplay', scriptId: 'bad id!', text: 'x', expectedStamp: null, allowOverwrite: false, traceId: 't' },
+        {
+          dir: '/p',
+          fileName: 'a.screenplay',
+          scriptId: 'bad id!',
+          text: 'x',
+          expectedStamp: null,
+          allowOverwrite: false,
+          traceId: 't',
+        },
         '非法 scriptId',
       ],
       [
@@ -212,8 +252,45 @@ describe('IPC contract / dispatcher', () => {
         '非法备份名',
       ],
       [
+        'script:version-delete',
+        {
+          dir: '/p',
+          scriptId: 'sp_x',
+          versionFileName: '2026-01-01T00-00-00-000Z.screenplay',
+          traceId: 't',
+        },
+        '拒绝自动备份名',
+      ],
+      [
+        'script:version-delete',
+        { dir: '/p', scriptId: 'sp_x', versionFileName: '../escape.screenplay', traceId: 't' },
+        '路径穿越名',
+      ],
+      [
+        'script:version-delete',
+        {
+          dir: '/p',
+          scriptId: 'sp_x',
+          versionFileName: 'v-2026.screenplay.meta.json',
+          traceId: 't',
+        },
+        '拒绝 sidecar 名',
+      ],
+      [
+        'script:version-create',
+        { dir: '/p', scriptId: 'sp_x', fileName: 'a.screenplay', label: 42, traceId: 't' },
+        '标签非字符串',
+      ],
+      [
         'script:rename',
-        { dir: '/p', fileName: 'a.screenplay', newFileName: 'b.screenplay', text: 'x', expectedStamp: { mtimeMs: -1, size: 2 }, traceId: 't' },
+        {
+          dir: '/p',
+          fileName: 'a.screenplay',
+          newFileName: 'b.screenplay',
+          text: 'x',
+          expectedStamp: { mtimeMs: -1, size: 2 },
+          traceId: 't',
+        },
         '戳 mtime 为负',
       ],
       ['log:append', { records: [badRecord] }, '错误码非法'],
@@ -239,7 +316,14 @@ describe('IPC contract / dispatcher', () => {
     const ctx = makeContext();
     const repo = ctx.deps.projects;
     repo.createProject = async () =>
-      err(createAppError({ code: 'FS_NOT_FOUND', traceId: 'tr-err', message: '目录缺失', retryable: true }));
+      err(
+        createAppError({
+          code: 'FS_NOT_FOUND',
+          traceId: 'tr-err',
+          message: '目录缺失',
+          retryable: true,
+        }),
+      );
     const dispatcher = createIpcDispatcher(ctx.deps);
     const response = await dispatcher.dispatch('project:create', VALID_PAYLOADS['project:create']);
     expect(response.ok).toBe(false);
@@ -286,7 +370,11 @@ describe('IPC contract / dispatcher', () => {
   it('非法 payload 的 traceId 回填：取请求 traceId，缺失时为 unknown', async () => {
     const ctx = makeContext();
     const dispatcher = createIpcDispatcher(ctx.deps);
-    const withTrace = await dispatcher.dispatch('project:open', { dir: '/p', traceId: 'tr-bad', extra: 1 });
+    const withTrace = await dispatcher.dispatch('project:open', {
+      dir: '/p',
+      traceId: 'tr-bad',
+      extra: 1,
+    });
     expect(withTrace.ok).toBe(false);
     if (!withTrace.ok) expect(withTrace.traceId).toBe('tr-bad');
 
@@ -300,14 +388,19 @@ describe('IPC contract / dispatcher', () => {
     const dispatcher = createIpcDispatcher(ctx.deps);
     const captured = new Map<string, (event: unknown, payload: unknown) => Promise<unknown>>();
     const fakeIpcMain = {
-      handle: (channel: string, listener: (event: unknown, payload: unknown) => Promise<unknown>) => {
+      handle: (
+        channel: string,
+        listener: (event: unknown, payload: unknown) => Promise<unknown>,
+      ) => {
         captured.set(channel, listener);
       },
     };
 
     registerIpcListeners(fakeIpcMain, dispatcher);
 
-    const invokeChannels = Object.values(IPC_CHANNELS).filter((c) => c !== IPC_CHANNELS.menuCommand);
+    const invokeChannels = Object.values(IPC_CHANNELS).filter(
+      (c) => c !== IPC_CHANNELS.menuCommand,
+    );
     expect(captured.size).toBe(invokeChannels.length);
     for (const channel of invokeChannels) {
       expect(captured.has(channel)).toBe(true);
@@ -327,7 +420,9 @@ describe('IPC contract / dispatcher', () => {
       if ((envelope as { ok: boolean }).ok) {
         expect((envelope as { ok: true; traceId: string }).traceId).toBeTypeOf('string');
       } else {
-        expect((envelope as { ok: false; error: { code: string } }).error.code).toBeTypeOf('string');
+        expect((envelope as { ok: false; error: { code: string } }).error.code).toBeTypeOf(
+          'string',
+        );
       }
     }
 
@@ -351,7 +446,13 @@ describe('IPC contract / dispatcher', () => {
     const response = await dispatcher.dispatch('draft:pick', VALID_PAYLOADS['draft:pick']);
     expect(response.ok).toBe(true);
     if (response.ok) {
-      expect(response.value).toEqual({ fileName: '粗稿.txt', format: 'txt', text: '内容', sizeBytes: 2, encoding: 'utf-8' });
+      expect(response.value).toEqual({
+        fileName: '粗稿.txt',
+        format: 'txt',
+        text: '内容',
+        sizeBytes: 2,
+        encoding: 'utf-8',
+      });
       expect(ctx.draftCalls[0]).toEqual({ traceId: TRACE });
     }
   });
@@ -369,7 +470,12 @@ describe('IPC contract / dispatcher', () => {
 
   it('draft:pick 端口错误：封套透传 code / traceId / retryable', async () => {
     const ctx = makeContext();
-    const draftError = createAppError({ code: 'IMPORT_READ_FAILED', traceId: 'tr-draft', message: '读取失败', retryable: true });
+    const draftError = createAppError({
+      code: 'IMPORT_READ_FAILED',
+      traceId: 'tr-draft',
+      message: '读取失败',
+      retryable: true,
+    });
     const dispatcher = createIpcDispatcher({
       ...ctx.deps,
       draftPicker: { pickDraft: async () => err(draftError) },
@@ -381,6 +487,26 @@ describe('IPC contract / dispatcher', () => {
       expect(response.error.traceId).toBe('tr-draft');
       expect(response.error.retryable).toBe(true);
     }
+  });
+
+  it('script:version-create 接受 label:null 并原样透传端口', async () => {
+    const ctx = makeContext();
+    const dispatcher = createIpcDispatcher(ctx.deps);
+    const response = await dispatcher.dispatch('script:version-create', {
+      dir: '/tmp/proj',
+      scriptId: 'sp_x',
+      fileName: 'a.screenplay',
+      label: null,
+      traceId: TRACE,
+    });
+    expect(response.ok).toBe(true);
+    expect(ctx.repoCalls['createVersion']?.[0]).toEqual({
+      dir: '/tmp/proj',
+      scriptId: 'sp_x',
+      fileName: 'a.screenplay',
+      label: null,
+      traceId: TRACE,
+    });
   });
 
   it('stamp：非整数 mtimeMs 被接受；负数 / NaN 被拒绝', () => {

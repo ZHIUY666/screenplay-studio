@@ -1,4 +1,8 @@
-import { SCREENPLAY_FILE_EXTENSION } from './constants';
+import {
+  MANUAL_VERSION_META_SUFFIX,
+  MANUAL_VERSION_PREFIX,
+  SCREENPLAY_FILE_EXTENSION,
+} from './constants';
 
 /** 文件名（含 `.screenplay` 扩展名）允许的最大长度。 */
 export const MAX_SCRIPT_FILE_NAME_LENGTH = 120;
@@ -46,7 +50,23 @@ export function uniqueScriptFileName(title: string, existingNames: readonly stri
 
 /** 校验备份文件名：只允许时间戳加 `.screenplay`，杜绝路径穿越。 */
 export function isSafeBackupFileName(fileName: string): boolean {
-  return /^[0-9A-Za-z._-]+\.screenplay$/.test(fileName) && !fileName.includes('..') && !fileName.startsWith('.');
+  return (
+    /^[0-9A-Za-z._-]+\.screenplay$/.test(fileName) &&
+    !fileName.includes('..') &&
+    !fileName.startsWith('.')
+  );
+}
+
+/** 校验手动版本文件名：`v-<timestamp>.screenplay`，仍受备份文件名安全规则约束。 */
+export function isManualVersionFileName(fileName: string): boolean {
+  return fileName.startsWith(MANUAL_VERSION_PREFIX) && isSafeBackupFileName(fileName);
+}
+
+/** 校验手动版本 sidecar 文件名：`<versionFileName>.meta.json`。 */
+export function isSafeManualVersionMetaFileName(fileName: string): boolean {
+  if (!fileName.endsWith(MANUAL_VERSION_META_SUFFIX)) return false;
+  const base = fileName.slice(0, -MANUAL_VERSION_META_SUFFIX.length);
+  return isManualVersionFileName(base);
 }
 
 /** 校验不透明 ID（projectId / scriptId）：小写字母、数字、下划线，长度受限。 */

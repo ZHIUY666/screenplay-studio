@@ -83,6 +83,22 @@ export interface ReadBackupRepoInput extends ProjectRepoInput {
   readonly backupFileName: string;
 }
 
+export interface CreateVersionRepoInput extends ProjectRepoInput {
+  readonly dir: string;
+  readonly scriptId: string;
+  /** 剧本文件名（`scripts/<fileName>`，调用前必须已落盘）。 */
+  readonly fileName: string;
+  /** 已归一化的用户标签：null 或 1..60 字符。 */
+  readonly label: string | null;
+}
+
+export interface DeleteVersionRepoInput extends ProjectRepoInput {
+  readonly dir: string;
+  readonly scriptId: string;
+  /** 仅手动版本 `v-*.screenplay`。 */
+  readonly versionFileName: string;
+}
+
 export interface ProjectRepository {
   /** 在 parentDir 下创建名为 name 的项目文件夹（含 project.json、scripts/、exports/、.backup/、.trash/）。 */
   createProject(input: CreateProjectRepoInput): Promise<Result<OpenedProject>>;
@@ -105,9 +121,14 @@ export interface ProjectRepository {
    * - 返回新 stamp 与本次备份文件名（新建文件为 null）。
    */
   saveScript(input: SaveScriptRepoInput): Promise<Result<SaveScriptPayload>>;
-  /** 列出某剧本的备份，按时间倒序。 */
+  /** 列出某剧本的历史版本（自动备份 + 手动里程碑版本，统一时间线，按时间倒序）。 */
   listBackups(input: ListBackupsRepoInput): Promise<Result<readonly BackupInfo[]>>;
+  /** 读取一份历史版本快照（自动备份与手动版本均可读）。 */
   readBackup(input: ReadBackupRepoInput): Promise<Result<ScriptFilePayload>>;
+  /** 把当前已落盘的剧本复制为手动里程碑版本，写入快照与 `.meta.json` sidecar。 */
+  createVersion(input: CreateVersionRepoInput): Promise<Result<BackupInfo>>;
+  /** 删除一份手动里程碑版本及其 sidecar；自动备份名拒绝删除。 */
+  deleteVersion(input: DeleteVersionRepoInput): Promise<Result<null>>;
 }
 
 /** 端口错误辅助：实现方用 createAppError 统一构造 AppError。 */

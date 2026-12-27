@@ -37,6 +37,8 @@ export const IPC_CHANNELS = {
   scriptSave: 'script:save',
   scriptBackups: 'script:backups',
   scriptReadBackup: 'script:read-backup',
+  scriptVersionCreate: 'script:version-create',
+  scriptVersionDelete: 'script:version-delete',
   logAppend: 'log:append',
   exportPdf: 'export:pdf',
   exportDiagnostics: 'export:diagnostics',
@@ -94,8 +96,25 @@ export interface IpcRequestMap {
     readonly backupFileName: string;
     readonly traceId: string;
   };
+  'script:version-create': {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly fileName: string;
+    readonly label: string | null;
+    readonly traceId: string;
+  };
+  'script:version-delete': {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly versionFileName: string;
+    readonly traceId: string;
+  };
   'log:append': { readonly records: readonly LogRecord[] };
-  'export:pdf': { readonly html: string; readonly suggestedFileName: string; readonly traceId: string };
+  'export:pdf': {
+    readonly html: string;
+    readonly suggestedFileName: string;
+    readonly traceId: string;
+  };
   'export:diagnostics': { readonly traceId: string };
   'app:info': Record<string, never>;
   'settings:get': Record<string, never>;
@@ -120,6 +139,8 @@ export interface IpcResponseMap {
   'script:save': SaveScriptPayload;
   'script:backups': readonly BackupInfo[];
   'script:read-backup': ScriptFilePayload;
+  'script:version-create': BackupInfo;
+  'script:version-delete': null;
   'log:append': null;
   'export:pdf': PdfExportPayload;
   'export:diagnostics': DiagnosticsExportPayload;
@@ -137,27 +158,89 @@ export type IpcResponse<T> =
 
 /** 通道 → 请求/响应载荷的类型映射（供 bridge、preload、renderer 适配器共用）。 */
 export interface IpcContractMap {
-  [IPC_CHANNELS.projectCreate]: { req: IpcRequestMap['project:create']; res: IpcResponseMap['project:create'] };
-  [IPC_CHANNELS.projectOpen]: { req: IpcRequestMap['project:open']; res: IpcResponseMap['project:open'] };
-  [IPC_CHANNELS.projectList]: { req: IpcRequestMap['project:list']; res: IpcResponseMap['project:list'] };
-  [IPC_CHANNELS.projectRegister]: { req: IpcRequestMap['project:register']; res: IpcResponseMap['project:register'] };
-  [IPC_CHANNELS.projectRename]: { req: IpcRequestMap['project:rename']; res: IpcResponseMap['project:rename'] };
-  [IPC_CHANNELS.projectTrash]: { req: IpcRequestMap['project:trash']; res: IpcResponseMap['project:trash'] };
-  [IPC_CHANNELS.projectReveal]: { req: IpcRequestMap['project:reveal']; res: IpcResponseMap['project:reveal'] };
-  [IPC_CHANNELS.scriptList]: { req: IpcRequestMap['script:list']; res: IpcResponseMap['script:list'] };
-  [IPC_CHANNELS.scriptCreate]: { req: IpcRequestMap['script:create']; res: IpcResponseMap['script:create'] };
-  [IPC_CHANNELS.scriptDelete]: { req: IpcRequestMap['script:delete']; res: IpcResponseMap['script:delete'] };
-  [IPC_CHANNELS.scriptRename]: { req: IpcRequestMap['script:rename']; res: IpcResponseMap['script:rename'] };
-  [IPC_CHANNELS.scriptRead]: { req: IpcRequestMap['script:read']; res: IpcResponseMap['script:read'] };
-  [IPC_CHANNELS.scriptSave]: { req: IpcRequestMap['script:save']; res: IpcResponseMap['script:save'] };
-  [IPC_CHANNELS.scriptBackups]: { req: IpcRequestMap['script:backups']; res: IpcResponseMap['script:backups'] };
-  [IPC_CHANNELS.scriptReadBackup]: { req: IpcRequestMap['script:read-backup']; res: IpcResponseMap['script:read-backup'] };
+  [IPC_CHANNELS.projectCreate]: {
+    req: IpcRequestMap['project:create'];
+    res: IpcResponseMap['project:create'];
+  };
+  [IPC_CHANNELS.projectOpen]: {
+    req: IpcRequestMap['project:open'];
+    res: IpcResponseMap['project:open'];
+  };
+  [IPC_CHANNELS.projectList]: {
+    req: IpcRequestMap['project:list'];
+    res: IpcResponseMap['project:list'];
+  };
+  [IPC_CHANNELS.projectRegister]: {
+    req: IpcRequestMap['project:register'];
+    res: IpcResponseMap['project:register'];
+  };
+  [IPC_CHANNELS.projectRename]: {
+    req: IpcRequestMap['project:rename'];
+    res: IpcResponseMap['project:rename'];
+  };
+  [IPC_CHANNELS.projectTrash]: {
+    req: IpcRequestMap['project:trash'];
+    res: IpcResponseMap['project:trash'];
+  };
+  [IPC_CHANNELS.projectReveal]: {
+    req: IpcRequestMap['project:reveal'];
+    res: IpcResponseMap['project:reveal'];
+  };
+  [IPC_CHANNELS.scriptList]: {
+    req: IpcRequestMap['script:list'];
+    res: IpcResponseMap['script:list'];
+  };
+  [IPC_CHANNELS.scriptCreate]: {
+    req: IpcRequestMap['script:create'];
+    res: IpcResponseMap['script:create'];
+  };
+  [IPC_CHANNELS.scriptDelete]: {
+    req: IpcRequestMap['script:delete'];
+    res: IpcResponseMap['script:delete'];
+  };
+  [IPC_CHANNELS.scriptRename]: {
+    req: IpcRequestMap['script:rename'];
+    res: IpcResponseMap['script:rename'];
+  };
+  [IPC_CHANNELS.scriptRead]: {
+    req: IpcRequestMap['script:read'];
+    res: IpcResponseMap['script:read'];
+  };
+  [IPC_CHANNELS.scriptSave]: {
+    req: IpcRequestMap['script:save'];
+    res: IpcResponseMap['script:save'];
+  };
+  [IPC_CHANNELS.scriptBackups]: {
+    req: IpcRequestMap['script:backups'];
+    res: IpcResponseMap['script:backups'];
+  };
+  [IPC_CHANNELS.scriptReadBackup]: {
+    req: IpcRequestMap['script:read-backup'];
+    res: IpcResponseMap['script:read-backup'];
+  };
+  [IPC_CHANNELS.scriptVersionCreate]: {
+    req: IpcRequestMap['script:version-create'];
+    res: IpcResponseMap['script:version-create'];
+  };
+  [IPC_CHANNELS.scriptVersionDelete]: {
+    req: IpcRequestMap['script:version-delete'];
+    res: IpcResponseMap['script:version-delete'];
+  };
   [IPC_CHANNELS.logAppend]: { req: IpcRequestMap['log:append']; res: IpcResponseMap['log:append'] };
   [IPC_CHANNELS.exportPdf]: { req: IpcRequestMap['export:pdf']; res: IpcResponseMap['export:pdf'] };
-  [IPC_CHANNELS.exportDiagnostics]: { req: IpcRequestMap['export:diagnostics']; res: IpcResponseMap['export:diagnostics'] };
+  [IPC_CHANNELS.exportDiagnostics]: {
+    req: IpcRequestMap['export:diagnostics'];
+    res: IpcResponseMap['export:diagnostics'];
+  };
   [IPC_CHANNELS.appInfo]: { req: IpcRequestMap['app:info']; res: IpcResponseMap['app:info'] };
-  [IPC_CHANNELS.settingsGet]: { req: IpcRequestMap['settings:get']; res: IpcResponseMap['settings:get'] };
-  [IPC_CHANNELS.settingsUpdate]: { req: IpcRequestMap['settings:update']; res: IpcResponseMap['settings:update'] };
+  [IPC_CHANNELS.settingsGet]: {
+    req: IpcRequestMap['settings:get'];
+    res: IpcResponseMap['settings:get'];
+  };
+  [IPC_CHANNELS.settingsUpdate]: {
+    req: IpcRequestMap['settings:update'];
+    res: IpcResponseMap['settings:update'];
+  };
   [IPC_CHANNELS.dialogChooseDirectory]: {
     req: IpcRequestMap['dialog:choose-directory'];
     res: IpcResponseMap['dialog:choose-directory'];

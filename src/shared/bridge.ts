@@ -55,7 +55,11 @@ export interface ScreenplayBridge {
       expectedStamp: { mtimeMs: number; size: number };
       traceId: string;
     }): Promise<IpcResponse<RenameScriptPayload>>;
-    read(input: { dir: string; fileName: string; traceId: string }): Promise<IpcResponse<ScriptFilePayload>>;
+    read(input: {
+      dir: string;
+      fileName: string;
+      traceId: string;
+    }): Promise<IpcResponse<ScriptFilePayload>>;
     save(input: {
       dir: string;
       fileName: string;
@@ -65,19 +69,40 @@ export interface ScreenplayBridge {
       allowOverwrite: boolean;
       traceId: string;
     }): Promise<IpcResponse<SaveScriptPayload>>;
-    backups(input: { dir: string; scriptId: string; traceId: string }): Promise<IpcResponse<readonly BackupInfo[]>>;
+    backups(input: {
+      dir: string;
+      scriptId: string;
+      traceId: string;
+    }): Promise<IpcResponse<readonly BackupInfo[]>>;
     readBackup(input: {
       dir: string;
       scriptId: string;
       backupFileName: string;
       traceId: string;
     }): Promise<IpcResponse<ScriptFilePayload>>;
+    versionCreate(input: {
+      dir: string;
+      scriptId: string;
+      fileName: string;
+      label: string | null;
+      traceId: string;
+    }): Promise<IpcResponse<BackupInfo>>;
+    versionDelete(input: {
+      dir: string;
+      scriptId: string;
+      versionFileName: string;
+      traceId: string;
+    }): Promise<IpcResponse<null>>;
   };
   readonly log: {
     append(records: readonly LogRecord[]): Promise<void>;
   };
   readonly export: {
-    pdf(input: { html: string; suggestedFileName: string; traceId: string }): Promise<IpcResponse<PdfExportPayload>>;
+    pdf(input: {
+      html: string;
+      suggestedFileName: string;
+      traceId: string;
+    }): Promise<IpcResponse<PdfExportPayload>>;
     diagnostics(input: { traceId: string }): Promise<IpcResponse<DiagnosticsExportPayload>>;
   };
   readonly app: {
@@ -86,7 +111,10 @@ export interface ScreenplayBridge {
     updateSettings(patch: Partial<AppSettings>): Promise<IpcResponse<AppSettings>>;
   };
   readonly dialog: {
-    chooseDirectory(input: { title: string; traceId: string }): Promise<IpcResponse<{ path: string | null }>>;
+    chooseDirectory(input: {
+      title: string;
+      traceId: string;
+    }): Promise<IpcResponse<{ path: string | null }>>;
   };
   readonly draft: {
     /** 选择并读取粗稿文件；用户取消返回 null（取消不是错误）。 */

@@ -1,12 +1,6 @@
 import { createContext, useContext, useMemo, useReducer, type ReactNode } from 'react';
 import type { AppError } from '@shared/errors';
-import type {
-  AppInfo,
-  AppSettings,
-  FileStamp,
-  OpenedProject,
-  ScriptSummary,
-} from '@shared/types';
+import type { AppInfo, AppSettings, FileStamp, OpenedProject, ScriptSummary } from '@shared/types';
 import type { Screenplay } from '@core/model/screenplay';
 import type { Diagnostic } from '@core/screenplay-format/diagnostics';
 import type { SaveStatus } from '@application/use-cases/script/autosave-script';
@@ -18,7 +12,7 @@ export type DialogKind =
   | 'new-script'
   | 'rename-script'
   | 'delete-confirm'
-  | 'backups'
+  | 'versions'
   | 'conflict'
   | 'diagnostics'
   | 'shortcuts';
@@ -72,7 +66,11 @@ type AppAction =
   | { readonly type: 'SET_SCRIPTS'; readonly scripts: readonly ScriptSummary[] }
   | { readonly type: 'SET_ACTIVE'; readonly active: ActiveDocument }
   | { readonly type: 'CLEAR_ACTIVE' }
-  | { readonly type: 'SET_SAVE_STATUS'; readonly status: SaveStatus; readonly error?: AppError | null }
+  | {
+      readonly type: 'SET_SAVE_STATUS';
+      readonly status: SaveStatus;
+      readonly error?: AppError | null;
+    }
   | { readonly type: 'SET_DIALOG'; readonly dialog: DialogKind }
   | { readonly type: 'PUSH_TOAST'; readonly toast: ToastItem }
   | { readonly type: 'DISMISS_TOAST'; readonly id: string }

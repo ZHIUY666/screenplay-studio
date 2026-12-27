@@ -1,0 +1,282 @@
+/* 版本管理对话框：左栏版本列表 + 右栏只读预览；类名前缀 versions-*。 */
+
+.versions-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  max-height: 600px;
+}
+
+.versions-create {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+.versions-create-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.versions-label-input {
+  flex: 1;
+  height: 28px;
+  border: 1px solid var(--ui-color-border);
+  background: var(--ui-color-raised);
+  border-radius: var(--ui-radius-sm);
+  padding: 0 var(--ui-space-2);
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text);
+}
+
+.versions-label-input::placeholder {
+  color: var(--ui-color-text-disabled);
+}
+
+.versions-columns {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: var(--ui-space-3);
+  /* 固定可用高度：版本列表与预览区各自内部滚动，预览操作栏 / 确认栏固定可见（不被长内容推走）。 */
+  height: clamp(320px, 50vh, 440px);
+  min-height: 0;
+}
+
+.versions-list-pane,
+.versions-preview-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ui-color-panel);
+  border: 1px solid var(--ui-color-border);
+  border-radius: var(--ui-radius-sm);
+  padding: var(--ui-space-2);
+}
+
+.versions-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.versions-list > li {
+  display: flex;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.versions-empty {
+  margin: 0;
+  padding: var(--ui-space-3);
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.version-item {
+  display: block;
+  width: 100%;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  background: var(--ui-color-raised);
+  border: 1px solid var(--ui-color-border);
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  appearance: none;
+}
+
+.version-item:focus-visible {
+  outline-offset: -2px;
+}
+
+.version-item-selected {
+  background: var(--ui-color-selected);
+  border-color: var(--ui-color-border-strong);
+}
+
+.version-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  min-width: 0;
+}
+
+.version-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text);
+}
+
+.version-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.version-item-badge {
+  padding: 0 var(--ui-space-1);
+  border-radius: var(--ui-radius-xs);
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+  background: var(--ui-color-hover);
+}
+
+.version-item-time,
+.version-item-size {
+  white-space: nowrap;
+}
+
+.versions-preview-pane {
+  overflow: hidden;
+}
+
+/* 预览主体：头部与操作栏固定，仅内容块区域内部滚动（flex: 1 + min-height: 0）。 */
+.versions-preview-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+
+.versions-preview-header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  margin-bottom: var(--ui-space-2);
+  flex-shrink: 0;
+}
+
+.versions-preview-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.version-preview-title {
+  font-size: var(--ui-text-body-size);
+  font-weight: 600;
+  color: var(--ui-color-text);
+}
+
+.version-preview-badge {
+  padding: 0 var(--ui-space-1);
+  border-radius: var(--ui-radius-xs);
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+  background: var(--ui-color-hover);
+}
+
+.versions-preview-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-3);
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.versions-preview-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--ui-space-3);
+  background: var(--ui-color-paper);
+  border: 1px solid var(--ui-color-border);
+  border-radius: var(--ui-radius-sm);
+}
+
+.versions-preview-block {
+  min-height: 1em;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text);
+}
+
+/* 预览块复用 sp-kind-* 类名仅为了场景标题粗体；编辑区的英寸级分栏（margin-left/width）会把预览撑出横向滚动，
+   这里用更高优先级归零并按 em 做轻量缩进。 */
+.versions-preview-blocks .versions-preview-block {
+  width: auto;
+  margin-left: 0;
+}
+
+.versions-preview-blocks .versions-preview-block.sp-kind-character {
+  padding-left: 2.4em;
+}
+
+.versions-preview-blocks .versions-preview-block.sp-kind-parenthetical {
+  padding-left: 1.8em;
+}
+
+.versions-preview-blocks .versions-preview-block.sp-kind-dialogue {
+  padding-left: 1.6em;
+}
+
+.versions-preview-blocks .versions-preview-block.sp-kind-transition {
+  padding-left: 3em;
+}
+
+.versions-preview-block.sp-kind-sceneHeading {
+  font-weight: 700;
+}
+
+.versions-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  margin-top: var(--ui-space-2);
+  flex-shrink: 0;
+}
+
+.versions-confirm-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  margin-top: var(--ui-space-2);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  flex-shrink: 0;
+  background: var(--ui-color-warning-bg);
+  border: 1px solid var(--ui-color-warning);
+  border-radius: var(--ui-radius-sm);
+}
+
+.versions-confirm-text {
+  margin: 0;
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-warning);
+}
+
+.versions-confirm-actions {
+  display: flex;
+  gap: var(--ui-space-2);
+}
+
+.versions-preview-hint {
+  margin: 0;
+  padding: var(--ui-space-3);
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text-secondary);
+}
+
+@media (max-width: 640px) {
+  .versions-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -26,6 +26,8 @@ const bridge: ScreenplayBridge = {
     save: (input) => ipcRenderer.invoke(IPC_CHANNELS.scriptSave, input),
     backups: (input) => ipcRenderer.invoke(IPC_CHANNELS.scriptBackups, input),
     readBackup: (input) => ipcRenderer.invoke(IPC_CHANNELS.scriptReadBackup, input),
+    versionCreate: (input) => ipcRenderer.invoke(IPC_CHANNELS.scriptVersionCreate, input),
+    versionDelete: (input) => ipcRenderer.invoke(IPC_CHANNELS.scriptVersionDelete, input),
   },
   log: {
     append: (records) =>
