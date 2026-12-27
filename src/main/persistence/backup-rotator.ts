@@ -1,91 +1,82 @@
-import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Clock } from '@application/ports/clock';
-import {
-  BACKUP_RETENTION_COUNT,
-  BACKUP_RETENTION_DAYS,
-  MANUAL_VERSION_PREFIX,
-  SCREENPLAY_FILE_EXTENSION,
-} from '@shared/constants';
+import { AUTO_VERSION_FILE_NAME, MANUAL_VERSION_PREFIX } from '@shared/constants';
+import { isSafeBackupFileName } from '@shared/file-name';
+import { atomicWriteFile } from './atomic-writer';
 
 /**
- * 备份写入与轮转：覆盖前把旧版本复制到 `.backup/<scriptId>/<timestamp>.screenplay`。
- * 备份文件名只含安全字符（ISO 时间戳中的 `:` / `.` 替换为 `-`）；同毫秒冲突追加 `-N`。
- * 轮转仅作用于自动版本；手动里程碑版本（`v-*.screenplay`）及其 `.meta.json` 长期保留。
- * 轮转失败不影响主保存流程（best-effort）。
+ * 自动版本快照与清理：
+ * - 每个剧本只保留唯一一份自动版本 `.backup/<scriptId>/autosave.screenplay`，内容 = 最近一次真实保存后的最新文本；
+ * - 写入走原子写（临时文件 → fsync → rename），覆盖旧单份快照；写入失败向上抛出（仓库层映射为 SAVE_BACKUP_FAILED）；
+ * - 清理仅删除非手动（非 `v-` 前缀）的 `.screenplay` 旧自动保存文件（兼容历史 `<timestamp>.screenplay`、`auto-*.screenplay`），
+ *   手动里程碑版本（`v-*.screenplay`）及其 `.meta.json` sidecar 永不触碰；清理失败 best-effort 忽略。
  */
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** 把 ISO 时间戳中的 `:` / `.` 替换为 `-`，得到安全文件名主体。 */
+/** 把 ISO 时间戳中的 `:` / `.` 替换为 `-`，得到安全文件名主体（用于手动版本命名）。 */
 export function sanitizeTimestamp(iso: string): string {
   return iso.replace(/[.:]/g, '-');
 }
 
-async function uniqueBackupPath(backupDir: string, baseName: string): Promise<string> {
-  let candidate = join(backupDir, `${baseName}${SCREENPLAY_FILE_EXTENSION}`);
-  let counter = 1;
-  while (true) {
-    try {
-      await stat(candidate);
-      candidate = join(backupDir, `${baseName}-${counter}${SCREENPLAY_FILE_EXTENSION}`);
-      counter += 1;
-    } catch {
-      return candidate;
-    }
-  }
+/** 是否为自动版本快照文件名：合法备份文件名且非手动 `v-` 前缀。 */
+export function isAutoVersionFileName(name: string): boolean {
+  return isSafeBackupFileName(name) && !name.startsWith(MANUAL_VERSION_PREFIX);
 }
 
 /**
- * 写入一份备份。目录不存在时自动创建；任何写入失败都会向上抛出（由仓库层映射为 SAVE_BACKUP_FAILED）。
- * @returns 备份文件名（不含目录）。
+ * 写入唯一自动版本快照：确保 `.backup/<scriptId>/` 存在，把当前修改后的最新文本原子写入 `autosave.screenplay`（覆盖旧单份）。
+ * 任何写入失败都会向上抛出（由仓库层映射为 SAVE_BACKUP_FAILED）。
+ * @returns 自动版本文件名（含扩展名，不含目录）。
  */
-export async function writeBackup(input: {
+export async function writeAutoVersion(input: {
   readonly backupRoot: string;
   readonly scriptId: string;
-  readonly content: Buffer;
-  readonly clock: Clock;
+  readonly content: Buffer | string;
 }): Promise<{ backupFileName: string }> {
   const backupDir = join(input.backupRoot, input.scriptId);
   await mkdir(backupDir, { recursive: true });
-  const baseName = sanitizeTimestamp(input.clock.nowIso());
-  const backupPath = await uniqueBackupPath(backupDir, baseName);
-  await writeFile(backupPath, input.content);
-  return { backupFileName: backupPath.split(/[\\/]/).pop() ?? baseName };
+  await atomicWriteFile(join(backupDir, AUTO_VERSION_FILE_NAME), input.content);
+  return { backupFileName: AUTO_VERSION_FILE_NAME };
 }
 
 /**
- * 轮转某剧本的备份：按 mtime 倒序保留最近 `BACKUP_RETENTION_COUNT` 份，
- * 且清理超过 `BACKUP_RETENTION_DAYS` 天的旧备份。删除失败忽略。
+ * 清理某剧本目录下的旧自动版本，只保留唯一一份自动快照：
+ * - 指定 `keepFileName` 且该文件存在 → 保留它；
+ * - 否则若存在 `autosave.screenplay` → 保留它；
+ * - 否则（仅历史时间戳自动备份）→ 按 mtime 保留最新一份。
+ * 手动版本（`v-*.screenplay`）与 sidecar（`.meta.json`）永不触碰；删除失败忽略。
  */
-export async function rotateBackups(backupDir: string, nowMs: number): Promise<void> {
+export async function pruneAutoVersions(backupDir: string, keepFileName?: string): Promise<void> {
   let entries: string[];
   try {
     entries = await readdir(backupDir);
   } catch {
     return;
   }
-  const cutoff = nowMs - BACKUP_RETENTION_DAYS * DAY_MS;
-  const stats: Array<{ name: string; mtimeMs: number }> = [];
-  for (const name of entries) {
-    if (!name.endsWith(SCREENPLAY_FILE_EXTENSION)) continue;
-    // 手动里程碑版本及其 sidecar 不参与自动轮转（20 份 / 7 天）清理。
-    if (name.startsWith(MANUAL_VERSION_PREFIX)) continue;
-    try {
-      const info = await stat(join(backupDir, name));
-      stats.push({ name, mtimeMs: info.mtimeMs });
-    } catch {
-      // 单个条目 stat 失败不影响其余轮转。
+  const autos = entries.filter(isAutoVersionFileName);
+  if (autos.length === 0) return;
+
+  let keep: string | null = null;
+  if (keepFileName !== undefined && autos.includes(keepFileName)) {
+    keep = keepFileName;
+  } else if (autos.includes(AUTO_VERSION_FILE_NAME)) {
+    keep = AUTO_VERSION_FILE_NAME;
+  } else {
+    let newest = Number.NEGATIVE_INFINITY;
+    for (const name of autos) {
+      try {
+        const info = await stat(join(backupDir, name));
+        if (info.mtimeMs > newest) {
+          newest = info.mtimeMs;
+          keep = name;
+        }
+      } catch {
+        // 单个条目 stat 失败不影响其余清理。
+      }
     }
   }
-  stats.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  const removals: Promise<void>[] = [];
-  stats.forEach((entry, index) => {
-    const expired = entry.mtimeMs < cutoff;
-    const beyondLimit = index >= BACKUP_RETENTION_COUNT;
-    if (expired || beyondLimit) {
-      removals.push(rm(join(backupDir, entry.name), { force: true }).catch(() => undefined));
-    }
-  });
+
+  const removals = autos
+    .filter((name) => name !== keep)
+    .map((name) => rm(join(backupDir, name), { force: true }).catch(() => undefined));
   await Promise.all(removals);
 }

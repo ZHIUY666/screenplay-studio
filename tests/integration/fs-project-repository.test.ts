@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { utimesSync } from 'node:fs';
 import path from 'node:path';
 import { describe, afterEach, expect, it } from 'vitest';
@@ -6,6 +6,7 @@ import { createFsProjectRepository } from '../../src/main/persistence/fs-project
 import { systemClock } from '../../src/main/system/clock';
 import { createSystemIdGenerator } from '../../src/main/system/id-generator';
 import {
+  AUTO_VERSION_FILE_NAME,
   BACKUP_DIR_NAME,
   MANUAL_VERSION_META_SUFFIX,
   PROJECT_FILE_NAME,
@@ -13,7 +14,6 @@ import {
   TRASH_DIR_NAME,
 } from '@shared/constants';
 import type { ProjectRepository } from '@application/ports/project-repository';
-import type { FileStamp } from '@shared/types';
 import { parseScreenplay, serializeScreenplay } from '@core/screenplay-format';
 import type { Screenplay } from '@core/model/screenplay';
 import { cleanup, createTestClock, makeTempDir, SAMPLE_SCREENPLAY } from './helpers';
@@ -211,7 +211,7 @@ describe('FsProjectRepository', () => {
     expect(read.value.stamp.size).toBe(Buffer.byteLength(SAMPLE_SCREENPLAY, 'utf8'));
   });
 
-  it('saveScript：覆盖前写备份，备份内容为旧文本，返回新戳与备份文件名', async () => {
+  it('saveScript：先原子写唯一自动快照 autosave.screenplay，内容为当前修改后的新文本，返回新戳与备份文件名', async () => {
     const h = await harness();
     const projectDir = await createSampleProject(h);
     await h.repo.createScript({
@@ -239,14 +239,14 @@ describe('FsProjectRepository', () => {
     });
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
-    expect(saved.value.backupFileName).not.toBeNull();
+    expect(saved.value.backupFileName).toBe(AUTO_VERSION_FILE_NAME);
     expect(saved.value.stamp.size).toBe(Buffer.byteLength('新文本', 'utf8'));
 
     const backupDir = path.join(projectDir, BACKUP_DIR_NAME, 'sp_x');
     const backupFiles = await readdir(backupDir);
-    expect(backupFiles).toHaveLength(1);
-    const backupText = await readFile(path.join(backupDir, backupFiles[0]!), 'utf8');
-    expect(backupText).toBe('旧文本');
+    expect(backupFiles).toEqual([AUTO_VERSION_FILE_NAME]);
+    const backupText = await readFile(path.join(backupDir, AUTO_VERSION_FILE_NAME), 'utf8');
+    expect(backupText).toBe('新文本');
 
     const after = await h.repo.readScript({
       dir: projectDir,
@@ -258,7 +258,7 @@ describe('FsProjectRepository', () => {
     expect(after.value.text).toBe('新文本');
   });
 
-  it('saveScript：连续保存产生多份备份', async () => {
+  it('saveScript：连续保存多次仍只有唯一 autosave.screenplay，内容为最后版本', async () => {
     const h = await harness();
     const projectDir = await createSampleProject(h);
     await h.repo.createScript({
@@ -267,7 +267,6 @@ describe('FsProjectRepository', () => {
       text: 'v0',
       traceId: 'tr-1',
     });
-    let stamp: FileStamp | null = null;
     for (let i = 1; i <= 3; i += 1) {
       const read = await h.repo.readScript({
         dir: projectDir,
@@ -276,18 +275,20 @@ describe('FsProjectRepository', () => {
       });
       expect(read.ok).toBe(true);
       if (!read.ok) return;
-      stamp = read.value.stamp;
       const saved = await h.repo.saveScript({
         dir: projectDir,
         fileName: 'ep-01.screenplay',
         scriptId: 'sp_x',
         text: `v${i}`,
-        expectedStamp: stamp,
+        expectedStamp: read.value.stamp,
         allowOverwrite: false,
         traceId: 'tr-1',
       });
       expect(saved.ok).toBe(true);
     }
+    const backupDir = path.join(projectDir, BACKUP_DIR_NAME, 'sp_x');
+    expect(await readdir(backupDir)).toEqual([AUTO_VERSION_FILE_NAME]);
+    expect(await readFile(path.join(backupDir, AUTO_VERSION_FILE_NAME), 'utf8')).toBe('v3');
     const backups = await h.repo.listBackups({
       dir: projectDir,
       scriptId: 'sp_x',
@@ -295,7 +296,89 @@ describe('FsProjectRepository', () => {
     });
     expect(backups.ok).toBe(true);
     if (!backups.ok) return;
-    expect(backups.value).toHaveLength(3);
+    expect(backups.value).toHaveLength(1);
+    expect(backups.value[0]).toMatchObject({
+      fileName: AUTO_VERSION_FILE_NAME,
+      kind: 'auto',
+      label: null,
+    });
+  });
+
+  it('saveScript：新旧内容完全相同 → no-op：不写主文件、不更新自动快照、不改 mtime，backupFileName=null', async () => {
+    const h = await harness();
+    const projectDir = await createSampleProject(h);
+    const target = path.join(projectDir, SCRIPTS_DIR_NAME, 'ep-01.screenplay');
+    await h.repo.createScript({
+      dir: projectDir,
+      fileName: 'ep-01.screenplay',
+      text: '初始内容',
+      traceId: 'tr-1',
+    });
+    const first = await h.repo.readScript({
+      dir: projectDir,
+      fileName: 'ep-01.screenplay',
+      traceId: 'tr-1',
+    });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const saved = await h.repo.saveScript({
+      dir: projectDir,
+      fileName: 'ep-01.screenplay',
+      scriptId: 'sp_x',
+      text: '第一次修改后内容',
+      expectedStamp: first.value.stamp,
+      allowOverwrite: false,
+      traceId: 'tr-1',
+    });
+    expect(saved.ok).toBe(true);
+    if (!saved.ok) return;
+
+    const backupDir = path.join(projectDir, BACKUP_DIR_NAME, 'sp_x');
+    const snapshotPath = path.join(backupDir, AUTO_VERSION_FILE_NAME);
+    const beforeRead = await h.repo.readScript({
+      dir: projectDir,
+      fileName: 'ep-01.screenplay',
+      traceId: 'tr-1',
+    });
+    expect(beforeRead.ok).toBe(true);
+    if (!beforeRead.ok) return;
+    const diskBefore = await stat(target);
+    const snapshotBefore = await stat(snapshotPath);
+
+    const again = await h.repo.saveScript({
+      dir: projectDir,
+      fileName: 'ep-01.screenplay',
+      scriptId: 'sp_x',
+      text: '第一次修改后内容',
+      expectedStamp: beforeRead.value.stamp,
+      allowOverwrite: false,
+      traceId: 'tr-1',
+    });
+    expect(again.ok).toBe(true);
+    if (!again.ok) return;
+    expect(again.value.backupFileName).toBeNull();
+    expect(again.value.stamp).toEqual(beforeRead.value.stamp);
+    expect(again.value.fileName).toBe('ep-01.screenplay');
+    expect((await stat(target)).mtimeMs).toBe(diskBefore.mtimeMs);
+    expect((await stat(snapshotPath)).mtimeMs).toBe(snapshotBefore.mtimeMs);
+    expect(await readFile(snapshotPath, 'utf8')).toBe('第一次修改后内容');
+    expect(await readFile(target, 'utf8')).toBe('第一次修改后内容');
+
+    // 即使 .backup 被占位导致无法写快照，内容相同的保存也不写快照、不报 SAVE_BACKUP_FAILED。
+    await rm(backupDir, { recursive: true, force: true });
+    await writeFile(backupDir, '占位', 'utf8');
+    const noopBlocked = await h.repo.saveScript({
+      dir: projectDir,
+      fileName: 'ep-01.screenplay',
+      scriptId: 'sp_x',
+      text: '第一次修改后内容',
+      expectedStamp: beforeRead.value.stamp,
+      allowOverwrite: false,
+      traceId: 'tr-1',
+    });
+    expect(noopBlocked.ok).toBe(true);
+    if (noopBlocked.ok) expect(noopBlocked.value.backupFileName).toBeNull();
+    expect(await readFile(target, 'utf8')).toBe('第一次修改后内容');
   });
 
   it('saveScript：外部修改后未覆盖 → SAVE_CONFLICT，磁盘保留外部版本', async () => {
@@ -331,7 +414,7 @@ describe('FsProjectRepository', () => {
     expect(await readFile(target, 'utf8')).toBe('外部改动');
   });
 
-  it('saveScript：allowOverwrite=true 覆盖成功，备份为外部版本', async () => {
+  it('saveScript：allowOverwrite=true 覆盖成功，自动快照写入当前修改后的版本', async () => {
     const h = await harness();
     const projectDir = await createSampleProject(h);
     const target = path.join(projectDir, SCRIPTS_DIR_NAME, 'ep-01.screenplay');
@@ -361,14 +444,15 @@ describe('FsProjectRepository', () => {
     });
     expect(saved.ok).toBe(true);
     if (!saved.ok) return;
+    expect(saved.value.backupFileName).toBe(AUTO_VERSION_FILE_NAME);
     const backupDir = path.join(projectDir, BACKUP_DIR_NAME, 'sp_x');
-    const backupFiles = await readdir(backupDir);
-    const backupText = await readFile(path.join(backupDir, backupFiles[0]!), 'utf8');
-    expect(backupText).toBe('外部改动');
+    expect(await readdir(backupDir)).toEqual([AUTO_VERSION_FILE_NAME]);
+    const backupText = await readFile(path.join(backupDir, AUTO_VERSION_FILE_NAME), 'utf8');
+    expect(backupText).toBe('内部版本');
     expect(await readFile(target, 'utf8')).toBe('内部版本');
   });
 
-  it('saveScript：备份目录被文件占位 → SAVE_BACKUP_FAILED，原文件不变', async () => {
+  it('saveScript：自动快照目录被文件占位 → SAVE_BACKUP_FAILED，原文件不变', async () => {
     const h = await harness();
     const projectDir = await createSampleProject(h);
     await h.repo.createScript({
@@ -543,7 +627,7 @@ describe('FsProjectRepository', () => {
     if (!again.ok) expect(again.error.code).toBe('FS_NOT_FOUND');
   });
 
-  it('listBackups 倒序；readBackup 内容正确；非法备份名被拒', async () => {
+  it('listBackups 返回唯一自动快照且内容为最后保存版本；readBackup 内容正确；非法备份名被拒', async () => {
     const h = await harness();
     const projectDir = await createSampleProject(h);
     await h.repo.createScript({
@@ -577,10 +661,10 @@ describe('FsProjectRepository', () => {
     });
     expect(backups.ok).toBe(true);
     if (!backups.ok) return;
-    expect(backups.value).toHaveLength(2);
-    expect(backups.value[0]!.savedAtMs).toBeGreaterThanOrEqual(backups.value[1]!.savedAtMs);
-
+    expect(backups.value).toHaveLength(1);
     const latest = backups.value[0]!;
+    expect(latest.fileName).toBe(AUTO_VERSION_FILE_NAME);
+    expect(latest.kind).toBe('auto');
     const readBackup = await h.repo.readBackup({
       dir: projectDir,
       scriptId: 'sp_x',
@@ -589,7 +673,7 @@ describe('FsProjectRepository', () => {
     });
     expect(readBackup.ok).toBe(true);
     if (!readBackup.ok) return;
-    expect(readBackup.value.text).toBe('v1');
+    expect(readBackup.value.text).toBe('v2');
 
     const badName = await h.repo.readBackup({
       dir: projectDir,
@@ -601,7 +685,7 @@ describe('FsProjectRepository', () => {
     if (!badName.ok) expect(badName.error.code).toBe('FS_INVALID_PATH');
   });
 
-  it('备份轮转：保留最近 20 份，超 7 天的旧备份被清理', async () => {
+  it('保存：连续多次真实保存只保留唯一 autosave.screenplay，清理历史多份自动快照，手动版本与 sidecar 保留', async () => {
     const h = await harness();
     const projectDir = await createSampleProject(h);
     await h.repo.createScript({
@@ -610,7 +694,24 @@ describe('FsProjectRepository', () => {
       text: 'v0',
       traceId: 'tr-1',
     });
-    for (let i = 1; i <= 22; i += 1) {
+    const backupDir = path.join(projectDir, BACKUP_DIR_NAME, 'sp_x');
+    await mkdir(backupDir, { recursive: true });
+    // 历史遗留的多份自动备份 + 手动版本与 sidecar。
+    await writeFile(path.join(backupDir, 'auto-01.screenplay'), '旧自动1', 'utf8');
+    await writeFile(path.join(backupDir, 'auto-02.screenplay'), '旧自动2', 'utf8');
+    await writeFile(
+      path.join(backupDir, '2026-01-01T00-00-00-000Z.screenplay'),
+      '旧时间戳',
+      'utf8',
+    );
+    await writeFile(path.join(backupDir, 'v-a.screenplay'), '里程碑 A', 'utf8');
+    await writeFile(
+      path.join(backupDir, `v-a.screenplay${MANUAL_VERSION_META_SUFFIX}`),
+      JSON.stringify({ schemaVersion: 1, label: '里程碑 A', createdAtMs: 500 }),
+      'utf8',
+    );
+
+    for (let i = 1; i <= 3; i += 1) {
       const read = await h.repo.readScript({
         dir: projectDir,
         fileName: 'ep-01.screenplay',
@@ -618,7 +719,7 @@ describe('FsProjectRepository', () => {
       });
       expect(read.ok).toBe(true);
       if (!read.ok) return;
-      await h.repo.saveScript({
+      const saved = await h.repo.saveScript({
         dir: projectDir,
         fileName: 'ep-01.screenplay',
         scriptId: 'sp_x',
@@ -627,7 +728,17 @@ describe('FsProjectRepository', () => {
         allowOverwrite: true,
         traceId: 'tr-1',
       });
+      expect(saved.ok).toBe(true);
     }
+
+    const entries = (await readdir(backupDir)).sort();
+    expect(entries).toEqual([
+      AUTO_VERSION_FILE_NAME,
+      'v-a.screenplay',
+      `v-a.screenplay${MANUAL_VERSION_META_SUFFIX}`,
+    ]);
+    expect(await readFile(path.join(backupDir, AUTO_VERSION_FILE_NAME), 'utf8')).toBe('v3');
+
     const backups = await h.repo.listBackups({
       dir: projectDir,
       scriptId: 'sp_x',
@@ -635,38 +746,18 @@ describe('FsProjectRepository', () => {
     });
     expect(backups.ok).toBe(true);
     if (!backups.ok) return;
-    expect(backups.value.length).toBeLessThanOrEqual(20);
-
-    // 把除最新一份外的备份回拨到 10 天前，再触发一次保存，验证过期清理。
-    const backupDir = path.join(projectDir, BACKUP_DIR_NAME, 'sp_x');
-    const old = Date.now() - 10 * 24 * 60 * 60 * 1000;
-    const files = await readdir(backupDir);
-    for (const file of files.slice(0, -1)) {
-      utimesSync(path.join(backupDir, file), new Date(old), new Date(old));
-    }
-    const read = await h.repo.readScript({
+    expect(backups.value.filter((b) => b.kind === 'auto')).toHaveLength(1);
+    expect(backups.value.filter((b) => b.kind === 'manual')).toHaveLength(1);
+    const latestAuto = backups.value.find((b) => b.kind === 'auto');
+    expect(latestAuto?.fileName).toBe(AUTO_VERSION_FILE_NAME);
+    const readAuto = await h.repo.readBackup({
       dir: projectDir,
-      fileName: 'ep-01.screenplay',
-      traceId: 'tr-1',
-    });
-    expect(read.ok).toBe(true);
-    if (!read.ok) return;
-    await h.repo.saveScript({
-      dir: projectDir,
-      fileName: 'ep-01.screenplay',
       scriptId: 'sp_x',
-      text: 'v23',
-      expectedStamp: read.value.stamp,
-      allowOverwrite: true,
+      backupFileName: AUTO_VERSION_FILE_NAME,
       traceId: 'tr-1',
     });
-    const after = await h.repo.listBackups({ dir: projectDir, scriptId: 'sp_x', traceId: 'tr-1' });
-    expect(after.ok).toBe(true);
-    if (!after.ok) return;
-    const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-    for (const backup of after.value) {
-      expect(backup.savedAtMs).toBeGreaterThanOrEqual(weekAgo);
-    }
+    expect(readAuto.ok).toBe(true);
+    if (readAuto.ok) expect(readAuto.value.text).toBe('v3');
   });
 
   it('保存后 scripts 目录不留临时文件', async () => {
@@ -1000,7 +1091,7 @@ describe('FsProjectRepository', () => {
       expect(entries.filter((n) => n.endsWith(MANUAL_VERSION_META_SUFFIX))).toHaveLength(2);
     });
 
-    it('listBackups：自动 + 手动混合时间线，sidecar 缺失/非法回退 mtimeMs', async () => {
+    it('listBackups：唯一自动 + 手动混合时间线，历史多份自动备份被迁移清理只留最新 1 份；sidecar 缺失/非法回退 mtimeMs', async () => {
       const h = await harness();
       const projectDir = await createSampleProject(h);
       await h.repo.createScript({
@@ -1034,8 +1125,12 @@ describe('FsProjectRepository', () => {
       expect(backups.ok).toBe(true);
       if (!backups.ok) return;
       const byName = Object.fromEntries(backups.value.map((b) => [b.fileName, b]));
-      expect(byName['auto-1.screenplay']).toMatchObject({ kind: 'auto', label: null });
+      // 历史多份自动备份只保留 mtime 最新的 auto-2，其余被清理。
+      expect(byName['auto-1.screenplay']).toBeUndefined();
       expect(byName['auto-2.screenplay']).toMatchObject({ kind: 'auto', label: null });
+      expect(backups.value.filter((b) => b.kind === 'auto')).toHaveLength(1);
+      expect(await readdir(backupDir)).not.toContain('auto-1.screenplay');
+      expect(await readdir(backupDir)).toContain('auto-2.screenplay');
       expect(byName['v-a.screenplay']).toMatchObject({
         kind: 'manual',
         label: '里程碑 A',
@@ -1052,13 +1147,22 @@ describe('FsProjectRepository', () => {
         savedAtMs: 1500,
       });
       expect(byName['v-d.screenplay.meta.json']).toBeUndefined();
+      // 手动版本与 sidecar 全部保留（含孤儿 sidecar 不参与列表但文件不删）。
+      expect((await readdir(backupDir)).sort()).toEqual([
+        'auto-2.screenplay',
+        'v-a.screenplay',
+        'v-a.screenplay.meta.json',
+        'v-b.screenplay',
+        'v-b.screenplay.meta.json',
+        'v-c.screenplay',
+        'v-d.screenplay.meta.json',
+      ]);
 
       expect(backups.value.map((b) => b.fileName)).toEqual([
         'auto-2.screenplay',
         'v-a.screenplay',
         'v-b.screenplay',
         'v-c.screenplay',
-        'auto-1.screenplay',
       ]);
 
       const readManual = await h.repo.readBackup({
@@ -1069,9 +1173,19 @@ describe('FsProjectRepository', () => {
       });
       expect(readManual.ok).toBe(true);
       if (readManual.ok) expect(readManual.value.text).toBe('里程碑 A');
+
+      // 被保留的历史自动文件名仍可直接读取（兼容旧数据）。
+      const readLegacyAuto = await h.repo.readBackup({
+        dir: projectDir,
+        scriptId: 'sp_x',
+        backupFileName: 'auto-2.screenplay',
+        traceId: 'tr-1',
+      });
+      expect(readLegacyAuto.ok).toBe(true);
+      if (readLegacyAuto.ok) expect(readLegacyAuto.value.text).toBe('auto2');
     });
 
-    it('deleteVersion：删除快照与 sidecar；拒绝自动备份名 / 穿越 / sidecar 名；不存在 → FS_NOT_FOUND', async () => {
+    it('listBackups：已有 autosave.screenplay 时删除所有历史自动文件并保留 autosave；手动版本与 sidecar 完整保留', async () => {
       const h = await harness();
       const projectDir = await createSampleProject(h);
       await h.repo.createScript({
@@ -1080,39 +1194,116 @@ describe('FsProjectRepository', () => {
         text: '正文',
         traceId: 'tr-1',
       });
-      const created = await h.repo.createVersion({
+      const backupDir = path.join(projectDir, BACKUP_DIR_NAME, 'sp_x');
+      await mkdir(backupDir, { recursive: true });
+      await placeBackup(backupDir, AUTO_VERSION_FILE_NAME, '当前最新自动快照', 1000);
+      await placeBackup(backupDir, 'auto-1.screenplay', '历史1', 9000);
+      await placeBackup(backupDir, '2026-01-01T00-00-00-000Z.screenplay', '历史2', 8000);
+      await placeBackup(backupDir, 'v-m.screenplay', '里程碑', 500);
+      await writeFile(
+        path.join(backupDir, 'v-m.screenplay.meta.json'),
+        JSON.stringify({ schemaVersion: 1, label: '定稿', createdAtMs: 500 }),
+        'utf8',
+      );
+
+      const backups = await h.repo.listBackups({
+        dir: projectDir,
+        scriptId: 'sp_x',
+        traceId: 'tr-1',
+      });
+      expect(backups.ok).toBe(true);
+      if (!backups.ok) return;
+      expect(backups.value.map((b) => b.fileName)).toEqual([
+        AUTO_VERSION_FILE_NAME,
+        'v-m.screenplay',
+      ]);
+      const auto = backups.value.find((b) => b.kind === 'auto');
+      expect(auto?.fileName).toBe(AUTO_VERSION_FILE_NAME);
+      expect((await readdir(backupDir)).sort()).toEqual([
+        AUTO_VERSION_FILE_NAME,
+        'v-m.screenplay',
+        'v-m.screenplay.meta.json',
+      ]);
+      expect(await readFile(path.join(backupDir, AUTO_VERSION_FILE_NAME), 'utf8')).toBe(
+        '当前最新自动快照',
+      );
+    });
+
+    it('deleteVersion：可删自动快照（只删快照）与手动版本（快照 + sidecar）；拒绝穿越 / sidecar 名；不存在 → FS_NOT_FOUND', async () => {
+      const h = await harness();
+      const projectDir = await createSampleProject(h);
+      await h.repo.createScript({
+        dir: projectDir,
+        fileName: 'ep-01.screenplay',
+        text: '正文',
+        traceId: 'tr-1',
+      });
+      const backupDir = path.join(projectDir, BACKUP_DIR_NAME, 'sp_x');
+
+      // 先真实保存一次，产生唯一自动快照 autosave.screenplay。
+      const read = await h.repo.readScript({
+        dir: projectDir,
+        fileName: 'ep-01.screenplay',
+        traceId: 'tr-1',
+      });
+      expect(read.ok).toBe(true);
+      if (!read.ok) return;
+      const saved = await h.repo.saveScript({
+        dir: projectDir,
+        fileName: 'ep-01.screenplay',
+        scriptId: 'sp_x',
+        text: '保存后的内容',
+        expectedStamp: read.value.stamp,
+        allowOverwrite: false,
+        traceId: 'tr-1',
+      });
+      expect(saved.ok).toBe(true);
+
+      const manual = await h.repo.createVersion({
         dir: projectDir,
         scriptId: 'sp_x',
         fileName: 'ep-01.screenplay',
         label: '里程碑',
         traceId: 'tr-1',
       });
-      expect(created.ok).toBe(true);
-      if (!created.ok) return;
+      expect(manual.ok).toBe(true);
+      if (!manual.ok) return;
+      const metaName = `${manual.value.fileName}${MANUAL_VERSION_META_SUFFIX}`;
 
-      const backupDir = path.join(projectDir, BACKUP_DIR_NAME, 'sp_x');
-      const metaName = `${created.value.fileName}${MANUAL_VERSION_META_SUFFIX}`;
-
-      const deleted = await h.repo.deleteVersion({
+      // 删除自动快照：只删 autosave.screenplay，手动版本与 sidecar 保留。
+      expect(await readdir(backupDir)).toContain(AUTO_VERSION_FILE_NAME);
+      const deletedAuto = await h.repo.deleteVersion({
         dir: projectDir,
         scriptId: 'sp_x',
-        versionFileName: created.value.fileName,
+        versionFileName: AUTO_VERSION_FILE_NAME,
         traceId: 'tr-1',
       });
-      expect(deleted.ok).toBe(true);
-      await expect(stat(path.join(backupDir, created.value.fileName))).rejects.toBeTruthy();
-      await expect(stat(path.join(backupDir, metaName))).rejects.toBeTruthy();
+      expect(deletedAuto.ok).toBe(true);
+      await expect(stat(path.join(backupDir, AUTO_VERSION_FILE_NAME))).rejects.toBeTruthy();
+      await expect(stat(path.join(backupDir, manual.value.fileName))).resolves.toBeTruthy();
+      await expect(stat(path.join(backupDir, metaName))).resolves.toBeTruthy();
 
+      // 删除历史自动文件名同样允许（兼容旧数据）。
       await placeBackup(backupDir, 'auto-1.screenplay', 'auto', 1000);
-      const rejected = await h.repo.deleteVersion({
+      const deletedLegacy = await h.repo.deleteVersion({
         dir: projectDir,
         scriptId: 'sp_x',
         versionFileName: 'auto-1.screenplay',
         traceId: 'tr-1',
       });
-      expect(rejected.ok).toBe(false);
-      if (!rejected.ok) expect(rejected.error.code).toBe('SYSTEM_INVALID_INPUT');
-      await expect(stat(path.join(backupDir, 'auto-1.screenplay'))).resolves.toBeTruthy();
+      expect(deletedLegacy.ok).toBe(true);
+      await expect(stat(path.join(backupDir, 'auto-1.screenplay'))).rejects.toBeTruthy();
+
+      // 删除手动版本：快照与 sidecar 一并删除。
+      const deletedManual = await h.repo.deleteVersion({
+        dir: projectDir,
+        scriptId: 'sp_x',
+        versionFileName: manual.value.fileName,
+        traceId: 'tr-1',
+      });
+      expect(deletedManual.ok).toBe(true);
+      await expect(stat(path.join(backupDir, manual.value.fileName))).rejects.toBeTruthy();
+      await expect(stat(path.join(backupDir, metaName))).rejects.toBeTruthy();
 
       const traversal = await h.repo.deleteVersion({
         dir: projectDir,
@@ -1132,14 +1323,32 @@ describe('FsProjectRepository', () => {
       expect(metaReject.ok).toBe(false);
       if (!metaReject.ok) expect(metaReject.error.code).toBe('SYSTEM_INVALID_INPUT');
 
-      const missing = await h.repo.deleteVersion({
+      const autoMetaReject = await h.repo.deleteVersion({
+        dir: projectDir,
+        scriptId: 'sp_x',
+        versionFileName: 'autosave.screenplay.meta.json',
+        traceId: 'tr-1',
+      });
+      expect(autoMetaReject.ok).toBe(false);
+      if (!autoMetaReject.ok) expect(autoMetaReject.error.code).toBe('SYSTEM_INVALID_INPUT');
+
+      const missingManual = await h.repo.deleteVersion({
         dir: projectDir,
         scriptId: 'sp_x',
         versionFileName: 'v-ghost.screenplay',
         traceId: 'tr-1',
       });
-      expect(missing.ok).toBe(false);
-      if (!missing.ok) expect(missing.error.code).toBe('FS_NOT_FOUND');
+      expect(missingManual.ok).toBe(false);
+      if (!missingManual.ok) expect(missingManual.error.code).toBe('FS_NOT_FOUND');
+
+      const missingAuto = await h.repo.deleteVersion({
+        dir: projectDir,
+        scriptId: 'sp_x',
+        versionFileName: AUTO_VERSION_FILE_NAME,
+        traceId: 'tr-1',
+      });
+      expect(missingAuto.ok).toBe(false);
+      if (!missingAuto.ok) expect(missingAuto.error.code).toBe('FS_NOT_FOUND');
     });
   });
 });

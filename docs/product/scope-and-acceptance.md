@@ -13,8 +13,9 @@
 - 本地日志、错误边界、诊断包导出；远程错误监控默认关闭，用户显式开启后才启用。
 - Round 4 编辑页观感与场号：当前元素块浅色高亮与块外左侧 2px 朱砂竖线、场景标题粗体、场号自动排列（保留手写编号）与「重排场号」命令。
 - Round 4 粗稿导入：从 txt / md / docx 粗稿文件解析为六类元素，预览核对（改类型、删行、改标题）后落盘为新剧本；解析器默认离线运行，预留可选增强器扩展点，不发起网络请求、不引入联网依赖或 API key。
-- Round 5 版本管理：自动备份与手动里程碑版本在同一时间线列出；可预览、恢复、保存带说明的手动版本、删除手动版本；轮转只回收自动版本，手动版本长期保留。
+- Round 5 版本管理：唯一自动快照与手动里程碑版本在同一时间线列出；可预览、切换、保存带说明的手动版本、删除自动或手动版本；手动版本长期保留（Round 7 起自动版本只保留一份且可删除）。
 - Round 5 稿纸修复：长剧本稿纸随内容自动增高，文字不再溢出稿纸外；短剧本仍至少一页。
+- Round 7 自动保存优化：仅在真实修改后才触发自动保存（打开/查看/切换预览/关闭对话框不写盘；恢复版本内容与当前相同时不写盘）；每次正常保存前先原子写入唯一自动快照 `.backup/<scriptId>/autosave.screenplay`（内容 = 当前修改后的最新版本，只保留 1 份，不再 20 份 / 7 天轮转）；保存内容与磁盘完全相同时为 no-op；自动版本可删除（下次真实编辑保存时重新生成）。
 
 ## 2. 一期非目标（不做什么）
 
@@ -41,8 +42,9 @@
 | 10 | 场景标题在编辑区、分页预览与打印/PDF 渲染层均为粗体（`font-weight: 700`）；纯渲染层样式，不改排版测量、分页规则与黄金样例数值 | 已实现 | 版式黄金测试 `tests/unit/core/layout/`；预览/PDF 组件测试 |
 | 11 | 场号自动排列：空号按出现顺序补齐 1..N 并保留手写编号；编辑区左侧悬挂显示 `1.` 且不进入正文与复制；「重排场号」命令（`element.renumberScenes`）按出现顺序覆盖为 1..N、整次重排一步可撤销，经编辑页「更多」菜单与应用菜单「元素」子菜单触发；状态栏维持派生序号；分页预览与 PDF 本轮不加场号 | 已实现 | 无头编辑器测试；命令目录测试 `tests/unit/shared/command-catalog.test.ts`；组件/菜单测试 |
 | 12 | 粗稿导入：支持 txt / md / docx（编码 UTF-8 / UTF-16LE / UTF-16BE / GB18030 回退；文本 2 MB、DOCX 10 MB 上限）；预览对话框可改六类类型、删行、改标题；重名自动追加 -2 / -3 不覆盖；确认导入前先 flush 当前文档并做冲突/错误保护；成功后刷新列表、自动打开新剧本并提示；取消或失败不产生文件、不切走当前文档；默认离线、不发起网络请求，预留 `DraftEnhancer` 扩展点 | 已实现；最终全量验收由主控执行 | 单元测试 `tests/unit/core/import/`（39 用例）；用例测试 `tests/unit/application/project/`（`pick-draft`、`import-draft`）；组件测试 `tests/component/app/import-draft-dialog.test.tsx`、`workspace-import-draft.test.tsx`；E2E `tests/e2e/import-draft.spec.ts` |
-| 13 | 版本管理：自动备份与手动里程碑版本在同一时间线列出（按时间倒序）；可预览任一版本（预览区固定头部与操作栏、仅内容块区内部滚动，长剧本下「切换到此版本」按钮仍固定可见；点击或键盘 Enter 切换版本项时选中态、预览内容随之变化且滚动位置归零）；「保存当前版本」可生成带可选说明（≤60 字）的手动版本；切换版本经内联二次确认（「确认切换」），确认后先 flush 当前编辑再载入快照，自动保存覆盖前仍会备份当前版本；仅手动版本可删除，自动版本无删除入口；重启后手动版本及其说明保留；打开对话框不自动 flush 当前未保存编辑；失败错误显示在对话框内，不关闭对话框、不丢失当前文档 | 已落盘；组件/E2E 与最终全量验收由主控集成阶段核对 | 用例测试 `tests/unit/application/script/version-management.test.ts`；轮转测试 `tests/unit/main/backup-rotator.test.ts`；集成测试 `tests/integration/fs-project-repository.test.ts`、`tests/integration/ipc-contract.test.ts`；组件 `tests/component/app/versions-dialog.test.tsx`、`tests/component/app/workspace-versions.test.tsx`；E2E `tests/e2e/versions.spec.ts`（两版内容不同、长内容按钮固定可见、键盘切换） |
+| 13 | 版本管理：唯一自动快照（`autosave.screenplay`，最多 1 条）与手动里程碑版本在同一时间线列出（按时间倒序）；可预览任一版本（预览区固定头部与操作栏、仅内容块区内部滚动，长剧本下「切换到此版本」按钮仍固定可见；点击或键盘 Enter 切换版本项时选中态、预览内容随之变化且滚动位置归零）；「保存当前版本」可生成带可选说明（≤60 字）的手动版本；切换版本经内联二次确认（提示「切换后当前内容将被此版本覆盖，无法撤销（如需保留请先保存当前版本）。」、「确认切换」），确认后先 flush 当前编辑再载入快照：内容与当前文档相同则不写盘、toast「已切换到该版本」，不同则自动保存并同步更新唯一自动快照、toast「已切换到该版本，将自动保存」；自动版本与手动版本均可删除（内联二次确认文案区分，删除自动版本不触发保存）；重启后手动版本及其说明保留；打开对话框不自动 flush 当前未保存编辑；失败错误显示在对话框内，不关闭对话框、不丢失当前文档 | 已落盘；组件/E2E 与最终全量验收由主控集成阶段核对 | 用例测试 `tests/unit/application/script/version-management.test.ts`；自动快照测试 `tests/unit/main/backup-rotator.test.ts`；集成测试 `tests/integration/fs-project-repository.test.ts`、`tests/integration/ipc-contract.test.ts`；组件 `tests/component/app/versions-dialog.test.tsx`、`tests/component/app/workspace-versions.test.tsx`；E2E `tests/e2e/versions.spec.ts`（两版内容不同、长内容按钮固定可见、键盘切换） |
 | 14 | 长剧本稿纸自动增高：60 场长剧本稿纸高度随内容增长（> 11in / 1056px，稿纸高度 = 内容高度 + 上下 1in 留白），最后一块完整落在稿纸内、可滚动到底且无横向溢出；短剧本稿纸仍至少一页 11in；不改变宽度、缩进、行高与分页测量 | 已落盘；最终全量验收由主控执行 | E2E `tests/e2e/long-script-paper.spec.ts`；版式一致性测试 `tests/unit/docs/` |
+| 15 | 自动保存优化：仅真实修改才触发自动保存（打开旧文件补齐内存 id、查看、切换预览、打开/关闭版本对话框、切换相同内容版本、删除版本均不标脏不写盘；真实编辑后才保存）；每次正常保存前先原子写入唯一自动快照 `autosave.screenplay`（内容 = 当前修改后的最新版本），连续保存多次仍只有 1 份；新旧内容完全相同的保存为 no-op（主文件与快照 mtime/内容不变、`backupFileName: null`）；`listBackups` 迁移清理历史多份自动备份只留 1 份且手动版本/sidecar 保留；自动版本可删除，删除后下次真实编辑保存时重新生成 | 已落盘；最终全量验收由主控执行 | 单测 `tests/unit/main/backup-rotator.test.ts`；集成 `tests/integration/fs-project-repository.test.ts`、`tests/integration/ipc-contract.test.ts`；用例 `tests/unit/application/script/version-management.test.ts`；组件 `tests/component/app/workspace-versions.test.tsx`、`versions-dialog.test.tsx`；E2E `tests/e2e/versions.spec.ts`（无操作不保存、唯一自动版本为最新内容、删除自动版本不触发新保存并可重新生成） |
 
 > **规则偏离记录（Round 2）**：早期规划把“数据库”列为一期非目标；本轮按用户当前指令新增本地项目目录注册表，采用单文件 JSON（`<userData>/projects.json`）+ 原子写，不引入 SQLite 等数据库依赖，`project.json` 与 `scripts/*.screenplay` 仍是各自唯一真相源。详见 ADR-0005。
 
@@ -53,8 +55,7 @@
 | 常量 | 值 | 含义 |
 | --- | --- | --- |
 | `DEFAULT_AUTOSAVE_MS` | 1200 ms | 最后一次编辑后的默认自动保存防抖延迟；可在 `project.json` 的 `autosaveMs` 覆盖 |
-| `BACKUP_RETENTION_COUNT` | 20 份 | 每个剧本覆盖前备份最多保留的份数 |
-| `BACKUP_RETENTION_DAYS` | 7 天 | 备份最长保留天数；超期轮转清理 |
+| `AUTO_VERSION_FILE_NAME` | `autosave.screenplay` | 每个剧本唯一一份自动版本快照的文件名（内容 = 最近一次真实保存后的当前修改版本；不保留多份、无 7 天过期） |
 | `LOG_MAX_BYTES` | 5 MB | 单个本地日志文件轮转上限 |
 | `LOG_RETENTION_DAYS` | 7 天 | 本地日志保留天数 |
 

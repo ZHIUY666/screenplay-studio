@@ -138,7 +138,7 @@ dirty → 自动保存 / 手动保存用例 → IPC → 主进程原子写盘 �
 
 - 项目/剧本读写经 `FsProjectRepository`；原子写流程为同目录临时文件 → `fsync` → `rename`。
 - 项目目录注册表经 `FsProjectCatalog`：`<userData>/projects.json` 原子写，仅缓存 `dir / name / createdAtMs / lastOpenedAtMs`；剧本数、字数、修改时间每次列出时扫描派生，不回写 `project.json`；删除项目为非破坏性移入父目录 `.trash/`。
-- 覆盖已有文件前先把旧版本复制到 `.backup/<scriptId>/<timestamp>.screenplay`（自动版本）；备份失败则不覆盖原文件。同一目录下还存放手动里程碑版本 `v-<timestamp>.screenplay` 及其 `.meta.json` sidecar（标签、创建时间）；轮转只回收自动版本，手动版本及其 sidecar 永久保留。
+- 每次**真实修改**后的保存：先把当前修改后的新文本原子写入唯一自动快照 `.backup/<scriptId>/autosave.screenplay`（只保留这一份自动版本，覆盖旧单份；新旧内容完全相同时保存为 no-op 不写盘）；自动快照失败则不覆盖原文件。同一目录下还存放手动里程碑版本 `v-<timestamp>.screenplay` 及其 `.meta.json` sidecar（标签、创建时间），手动版本及其 sidecar 永久保留；`listBackups` 读取前迁移清理历史多余自动备份（只留 1 份）；自动快照与手动版本都可由用户删除（自动快照下次真实保存时重新生成）。
 - 应用菜单由 `buildAppMenu` 生成，菜单项与命令 ID 从命令目录读取；菜单命令经 `menu:command` 下发。
 - 崩溃兜底：主进程 `uncaughtException` / `unhandledRejection`、渲染进程 `render-process-gone` 均记录结构化 error 日志；不退出进程。
 - 粗稿文件选择/读取收口在主进程 `MainDraftPicker`：弹系统对话框（或 E2E 环境变量 `SCREENPLAY_E2E_PICK_DRAFT` 注入路径），读取字节后经纯函数 `parseDraftFile` 做扩展名白名单、大小上限、编码探测、NUL/二进制拦截与 DOCX 提取；只回传基础文件名与文本内容，不暴露绝对路径。

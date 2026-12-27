@@ -46,7 +46,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
-/** 手动版本标签缺省回退「手动版本」；自动版本恒为「自动保存」。 */
+/** 手动版本标签缺省回退「手动版本」；唯一自动快照恒为「自动保存」。 */
 function versionLabel(version: BackupInfo): string {
   return version.kind === 'manual' ? (version.label ?? '手动版本') : '自动保存';
 }
@@ -55,7 +55,7 @@ function versionBadge(version: BackupInfo): string {
   return version.kind === 'manual' ? '手动' : '自动';
 }
 
-/** 版本管理对话框：左侧版本列表、右侧只读预览；业务调用由壳层用例执行。 */
+/** 版本管理对话框：左侧版本列表、右侧只读预览（自动快照与手动版本均可切换 / 删除）；业务调用由壳层用例执行。 */
 export function VersionsDialog({
   versions,
   error,
@@ -158,23 +158,21 @@ export function VersionsDialog({
           >
             切换到此版本
           </Button>
-          {readyVersion.kind === 'manual' ? (
-            <Button
-              testId="version-delete-button"
-              kind="danger"
-              size="sm"
-              disabled={deleting === true}
-              onClick={() => setDeleteConfirmFileName(readyVersion.fileName)}
-            >
-              删除此版本
-            </Button>
-          ) : null}
+          <Button
+            testId="version-delete-button"
+            kind="danger"
+            size="sm"
+            disabled={deleting === true}
+            onClick={() => setDeleteConfirmFileName(readyVersion.fileName)}
+          >
+            删除此版本
+          </Button>
         </div>
 
         {restoreConfirmFileName === readyVersion.fileName ? (
           <div className="versions-confirm-bar" data-testid="version-restore-confirm-bar">
             <p className="versions-confirm-text">
-              切换后当前内容将被此版本覆盖（覆盖前会自动备份）。
+              切换后当前内容将被此版本覆盖，无法撤销（如需保留请先保存当前版本）。
             </p>
             <div className="versions-confirm-actions">
               <Button
@@ -200,7 +198,11 @@ export function VersionsDialog({
 
         {deleteConfirmFileName === readyVersion.fileName ? (
           <div className="versions-confirm-bar" data-testid="version-delete-confirm-bar">
-            <p className="versions-confirm-text">删除后此版本将无法恢复，确定继续吗？</p>
+            <p className="versions-confirm-text">
+              {readyVersion.kind === 'manual'
+                ? '删除后不可恢复。'
+                : '删除后不可恢复，下次编辑保存时会重新生成自动保存。'}
+            </p>
             <div className="versions-confirm-actions">
               <Button
                 testId="version-delete-confirm"
@@ -264,7 +266,7 @@ export function VersionsDialog({
             {error !== null && error !== undefined ? <ErrorBanner error={error} /> : null}
             {versions.length === 0 ? (
               <p className="versions-empty" data-testid="versions-empty">
-                还没有历史版本。保存当前版本，或继续编辑产生自动备份后，会显示在这里。
+                还没有历史版本。编辑并保存后会生成一份自动保存，也可以保存当前版本。
               </p>
             ) : (
               <ul className="versions-list" data-testid="versions-list">

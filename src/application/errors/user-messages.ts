@@ -1,9 +1,4 @@
-import {
-  ERROR_CODES,
-  isErrorCode,
-  type AppError,
-  type ErrorCode,
-} from '@shared/errors';
+import { ERROR_CODES, isErrorCode, type AppError, type ErrorCode } from '@shared/errors';
 
 export { ERROR_CODES, isErrorCode };
 export type { ErrorCode };
@@ -120,8 +115,8 @@ export const USER_MESSAGES: Readonly<Record<ErrorCode, UserMessageSpec>> = {
     retryable: true,
   },
   SAVE_BACKUP_FAILED: {
-    title: '写入备份失败',
-    hint: '为避免丢失旧版本，本次没有覆盖原文件。请检查 .backup 目录权限后重试。',
+    title: '写入自动保存副本失败',
+    hint: '自动保存副本写入失败，本次没有覆盖原文件。请检查 .backup 目录权限后重试。',
     retryable: true,
   },
   EXPORT_PDF_FAILED: {

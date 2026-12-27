@@ -62,12 +62,36 @@ export const ELEMENT_CONVERT_COMMANDS: readonly {
   readonly commandId: CommandId;
   readonly shortcut: ShortcutBinding;
 }[] = [
-  { kind: 'sceneHeading', commandId: 'element.convert.sceneHeading', shortcut: { key: '1', mod: true, alt: true } },
-  { kind: 'action', commandId: 'element.convert.action', shortcut: { key: '2', mod: true, alt: true } },
-  { kind: 'character', commandId: 'element.convert.character', shortcut: { key: '3', mod: true, alt: true } },
-  { kind: 'parenthetical', commandId: 'element.convert.parenthetical', shortcut: { key: '4', mod: true, alt: true } },
-  { kind: 'dialogue', commandId: 'element.convert.dialogue', shortcut: { key: '5', mod: true, alt: true } },
-  { kind: 'transition', commandId: 'element.convert.transition', shortcut: { key: '6', mod: true, alt: true } },
+  {
+    kind: 'sceneHeading',
+    commandId: 'element.convert.sceneHeading',
+    shortcut: { key: '1', mod: true, alt: true },
+  },
+  {
+    kind: 'action',
+    commandId: 'element.convert.action',
+    shortcut: { key: '2', mod: true, alt: true },
+  },
+  {
+    kind: 'character',
+    commandId: 'element.convert.character',
+    shortcut: { key: '3', mod: true, alt: true },
+  },
+  {
+    kind: 'parenthetical',
+    commandId: 'element.convert.parenthetical',
+    shortcut: { key: '4', mod: true, alt: true },
+  },
+  {
+    kind: 'dialogue',
+    commandId: 'element.convert.dialogue',
+    shortcut: { key: '5', mod: true, alt: true },
+  },
+  {
+    kind: 'transition',
+    commandId: 'element.convert.transition',
+    shortcut: { key: '6', mod: true, alt: true },
+  },
 ];
 
 export const CONVERT_COMMAND_BY_KIND: Readonly<Record<ElementKind, CommandId>> = {
@@ -89,18 +113,16 @@ export const KIND_BY_CONVERT_COMMAND: Readonly<Partial<Record<CommandId, Element
 };
 
 export const COMMAND_CATALOG: readonly CommandMeta[] = [
-  ...ELEMENT_CONVERT_COMMANDS.map(
-    (item): CommandMeta => ({
-      id: item.commandId,
-      title: `转换为${convertTitle(item.kind)}`,
-      description: `把当前元素转换为「${convertTitle(item.kind)}」，保留文本、id 与选区，一步撤销。`,
-      category: 'element',
-      scope: 'editor',
-      shortcuts: [item.shortcut],
-      toolbarVisible: true,
-      menuVisible: true,
-    }),
-  ),
+  ...ELEMENT_CONVERT_COMMANDS.map((item): CommandMeta => ({
+    id: item.commandId,
+    title: `转换为${convertTitle(item.kind)}`,
+    description: `把当前元素转换为「${convertTitle(item.kind)}」，保留文本、id 与选区，一步撤销。`,
+    category: 'element',
+    scope: 'editor',
+    shortcuts: [item.shortcut],
+    toolbarVisible: true,
+    menuVisible: true,
+  })),
   {
     id: 'element.cycleKindForward',
     title: '循环切换为下一种类型',
@@ -217,7 +239,7 @@ export const COMMAND_CATALOG: readonly CommandMeta[] = [
   {
     id: 'script.save',
     title: '保存剧本',
-    description: '立即把当前剧本写入磁盘（原子写 + 覆盖前备份）。',
+    description: '立即保存当前未保存的修改（原子写 + 唯一自动保存副本）。',
     category: 'file',
     scope: 'app',
     shortcuts: [{ key: 's', mod: true }],

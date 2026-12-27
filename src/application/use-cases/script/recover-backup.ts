@@ -22,7 +22,9 @@ export interface RecoverBackupOutcome {
 }
 
 /** 把首条解析诊断转成简短说明（不含整段正文）。 */
-function diagnosticMessage(diagnostics: readonly { line: number; column: number; code: string; message: string }[]): string {
+function diagnosticMessage(
+  diagnostics: readonly { line: number; column: number; code: string; message: string }[],
+): string {
   const first = diagnostics[0];
   if (first === undefined) return '备份剧本格式不正确';
   return `第 ${first.line} 行第 ${first.column} 列：${first.code}（${first.message}）`;
@@ -30,7 +32,8 @@ function diagnosticMessage(diagnostics: readonly { line: number; column: number;
 
 /**
  * 恢复备份用例：读取 `.backup/<scriptId>/<backupFileName>` 并解析（补齐缺失 id）。
- * 只返回可加载的文档，不直接覆盖当前文件——由用户在编辑器中确认后保存（保存前仍会备份当前版本）。
+ * 只返回可加载的文档，不直接覆盖当前文件——由用户在编辑器中确认后，经自动保存写入主文件
+ * （保存时会先原子写唯一自动快照 `autosave.screenplay`）。
  * 备份解析失败返回 FORMAT_UNSUPPORTED_VERSION / FORMAT_INVALID_SCREENPLAY。
  */
 export async function recoverBackup(

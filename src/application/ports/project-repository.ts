@@ -68,7 +68,7 @@ export interface SaveScriptRepoInput extends ProjectRepoInput {
   readonly scriptId: string;
   readonly text: string;
   readonly expectedStamp: FileStamp | null;
-  /** 冲突时用户明确选择“用当前版本覆盖”（覆盖前仍强制写备份）。 */
+  /** 冲突时用户明确选择“用当前版本覆盖”（仍先写唯一自动快照，再写主文件）。 */
   readonly allowOverwrite: boolean;
 }
 
@@ -95,7 +95,7 @@ export interface CreateVersionRepoInput extends ProjectRepoInput {
 export interface DeleteVersionRepoInput extends ProjectRepoInput {
   readonly dir: string;
   readonly scriptId: string;
-  /** 仅手动版本 `v-*.screenplay`。 */
+  /** 手动版本 `v-*.screenplay` 或唯一自动快照 `autosave.screenplay`（含兼容读取的历史自动文件名）。 */
   readonly versionFileName: string;
 }
 
@@ -115,19 +115,20 @@ export interface ProjectRepository {
   /**
    * 保存剧本：
    * - expectedStamp 与磁盘当前 mtime+size 不一致且 allowOverwrite=false → SAVE_CONFLICT；
-   * - 覆盖已有文件前，必须把旧版本复制到 `.backup/<scriptId>/<timestamp>.screenplay`；
-   * - 备份失败 → SAVE_BACKUP_FAILED，不覆盖原文件；
-   * - 原子写：同目录临时文件 → fsync → rename；
-   * - 返回新 stamp 与本次备份文件名（新建文件为 null）。
+   * - 新旧字节完全相同 → 幂等 no-op：不写主文件、不更新自动快照、不改 stamp / mtime，返回 `backupFileName: null`；
+   * - 先把当前修改后的新文本原子写入唯一自动快照 `.backup/<scriptId>/autosave.screenplay`；
+   *   自动快照失败 → SAVE_BACKUP_FAILED，不覆盖原文件；
+   * - 再原子写主文件，并清理历史多份自动快照（只保留唯一 `autosave.screenplay`，手动版本与 sidecar 不触碰）；
+   * - 返回新 stamp 与 `backupFileName`（正常保存为 `autosave.screenplay`，幂等 no-op 为 null）。
    */
   saveScript(input: SaveScriptRepoInput): Promise<Result<SaveScriptPayload>>;
-  /** 列出某剧本的历史版本（自动备份 + 手动里程碑版本，统一时间线，按时间倒序）。 */
+  /** 列出某剧本的历史版本（唯一自动快照 + 手动里程碑版本，统一时间线，按时间倒序）；读取前迁移清理多余自动快照。 */
   listBackups(input: ListBackupsRepoInput): Promise<Result<readonly BackupInfo[]>>;
-  /** 读取一份历史版本快照（自动备份与手动版本均可读）。 */
+  /** 读取一份历史版本快照（自动快照与手动版本均可读）。 */
   readBackup(input: ReadBackupRepoInput): Promise<Result<ScriptFilePayload>>;
   /** 把当前已落盘的剧本复制为手动里程碑版本，写入快照与 `.meta.json` sidecar。 */
   createVersion(input: CreateVersionRepoInput): Promise<Result<BackupInfo>>;
-  /** 删除一份手动里程碑版本及其 sidecar；自动备份名拒绝删除。 */
+  /** 删除一份版本：手动版本一并删 sidecar，自动快照只删快照本身；非法名拒绝，目标不存在 → FS_NOT_FOUND。 */
   deleteVersion(input: DeleteVersionRepoInput): Promise<Result<null>>;
 }
 

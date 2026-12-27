@@ -17,14 +17,11 @@ export const TRASH_DIR_NAME = '.trash';
 /** 自动保存默认延迟（毫秒）；可在 project.json 中配置。 */
 export const DEFAULT_AUTOSAVE_MS = 1200;
 /**
- * 自动备份轮转上限：仅作用于自动版本（`<timestamp>.screenplay`）。
- * 手动里程碑版本（`v-<timestamp>.screenplay`）及其 `.meta.json` sidecar 长期保留，
- * 永不被 20 份 / 7 天的轮转策略删除。
+ * 唯一自动版本的快照文件名：`.backup/<scriptId>/autosave.screenplay`。
+ * 每次真实保存时原子写入当前修改后的最新文本，覆盖旧单份快照；系统只为每个剧本保留这一份自动版本。
+ * 手动里程碑版本（`v-<timestamp>.screenplay`）及其 `.meta.json` sidecar 独立长期保留，永不被自动快照清理。
  */
-export const BACKUP_RETENTION_COUNT = 20;
-/** 自动备份最长保留天数（仅自动版本）。 */
-export const BACKUP_RETENTION_DAYS = 7;
-
+export const AUTO_VERSION_FILE_NAME = 'autosave.screenplay';
 /** 手动版本（里程碑）文件名前缀：`v-<timestamp>.screenplay`。 */
 export const MANUAL_VERSION_PREFIX = 'v-';
 /** 手动版本 sidecar 元数据文件名后缀：`<versionFileName>.meta.json`。 */

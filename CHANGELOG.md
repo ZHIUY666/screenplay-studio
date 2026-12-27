@@ -2,6 +2,25 @@
 
 本项目变更记录面向用户。格式参考 Keep a Changelog；版本号遵循语义化版本。
 
+## [Unreleased] - Round 7：自动保存优化
+
+### Added
+
+- **唯一自动快照**：新增共享常量 `AUTO_VERSION_FILE_NAME = 'autosave.screenplay'`（`src/shared/constants.ts`）；移除不再使用的 `BACKUP_RETENTION_COUNT` / `BACKUP_RETENTION_DAYS`。`src/main/persistence/backup-rotator.ts` 重写为 `writeAutoVersion`（确保 `.backup/<scriptId>/` 存在，原子写入**当前修改后的最新文本**，覆盖旧单份快照）与 `pruneAutoVersions`（只删除非手动旧自动 `.screenplay` 文件、只保留唯一一份；手动 `v-*.screenplay` 与 `.meta.json` sidecar 永不触碰；删除失败 best-effort）。
+- **自动版本可删除**：`script:version-delete` IPC Zod refine、`deleteScriptVersion` 用例与仓库 `deleteVersion` 放开至 `isSafeBackupFileName`——允许删除唯一自动快照 `autosave.screenplay`（含兼容读取的历史自动备份名）与手动版本；仍拒绝穿越、sidecar `.meta.json` 等非法名（`SYSTEM_INVALID_INPUT`）；删除手动版本连带 sidecar，删除自动版本只删快照，目标不存在仍 `FS_NOT_FOUND`。
+
+### Changed
+
+- **仅真实修改才触发自动保存**：打开旧文件补齐内存 id（`idAssigned: true`）不再标脏、不写盘，状态保持 `saved`（下次真实编辑随保存写回）；打开/查看/切换预览/打开关闭对话框/删除版本均不触发自动保存；「切换到此版本」时比较恢复文本与当前文档文本：相同 → 不标脏、不自动保存，toast「已切换到该版本」；不同 → `reset()` + `markDirty` 自动保存，toast 保持「已切换到该版本，将自动保存」。
+- **保存流程与幂等兜底**：`saveScript` 冲突校验并读取旧字节后，若与 `Buffer.from(text, 'utf8')` 完全相同则不写主文件、不更新自动快照、不改 stamp / mtime，返回 `stamp` = 当前文件戳、`backupFileName: null`（不记 `SAVE_BACKUP_FAILED`）；正常保存先原子写唯一自动快照（内容 = 新文本，失败 → `SAVE_BACKUP_FAILED` 且不覆盖原文件），再原子写主文件，随后清理历史多份自动快照，返回 `backupFileName: 'autosave.screenplay'`。
+- **`listBackups` 迁移清理**：读取前清理旧数据——已有 `autosave.screenplay` 则以它为准删除其余自动文件；只有历史时间戳自动备份时按 mtime 保留最新一份、删除其余；手动版本与 sidecar 全保留；清理失败不使列表失败。版本管理列表最多出现 1 条 `kind: 'auto'`。
+- **版本管理 UI**：自动版本也显示「删除此版本」；删除确认条文案区分：手动「删除后不可恢复。」、自动「删除后不可恢复，下次编辑保存时会重新生成自动保存。」；切换确认提示改为「切换后当前内容将被此版本覆盖，无法撤销（如需保留请先保存当前版本）。」；空态文案改为「还没有历史版本。编辑并保存后会生成一份自动保存，也可以保存当前版本。」；删除自动版本本身不触发自动保存（下次真实编辑保存时重建）。
+- `SAVE_BACKUP_FAILED` 用户提示更新为「写入自动保存副本失败 / 自动保存副本写入失败，本次没有覆盖原文件。请检查 .backup 目录权限后重试。」（错误码、日志事件不变，无新错误码）。
+
+### Docs
+
+- 同步 `docs/spec/version-management.md`、`docs/architecture/overview.md`、`docs/product/scope-and-acceptance.md`、`docs/spec/us-feature-layout.md`、`docs/ui/ui-design-system.md`、`docs/spec/screenplay-format.md`、`docs/architecture/decisions/ADR-0003-*.md`、`docs/剧本管理工具架构设计.md`、`AGENT.md`、`README.md` 与 `docs/development/implementation-parts.md`；全部「20 份 / 7 天轮转」「覆盖前备份」「仅手动可删」表述改为唯一自动快照新契约。
+
 ## [Unreleased] - Round 5：版本管理与长剧本稿纸自动增高修复
 
 ### Added
@@ -121,7 +140,7 @@
 - 编辑器：六类元素转换、类型循环切换、智能 Enter、块内软换行、上下移动、撤销/重做、右键间隙插入菜单。
 - 快捷键体系：命令目录为单一来源，应用菜单、工具栏、快捷键提示与帮助页共用同一注册表。
 - 美式排版：`us-feature` 预设、分页与防孤行规则、分页预览、PDF 导出（预览与 PDF 共用同一份 `LayoutDocument`）。
-- 持久化：自动保存防抖、手动保存、主进程原子写、覆盖前备份（按剧本保留最近 20 份或 7 天）、外部修改冲突三选一处理。
+- 持久化：自动保存防抖、手动保存、主进程原子写、覆盖前备份（按剧本保留最近 20 份或 7 天；Round 7 起改为唯一自动快照 `autosave.screenplay`）、外部修改冲突三选一处理。
 - 可观测性：结构化 JSONL 本地日志、`traceId` 贯穿用例/IPC/日志/错误提示、React 与编辑器错误边界、诊断包一键导出（脱敏）。
 - 诊断信息页：应用版本、平台、最近错误码、远程上报与 debug 日志开关。
 

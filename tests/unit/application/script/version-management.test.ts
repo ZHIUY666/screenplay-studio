@@ -194,8 +194,34 @@ describe('deleteScriptVersion', () => {
     ]);
   });
 
-  it('自动备份名：拒绝 SYSTEM_INVALID_INPUT 且不调仓库', async () => {
+  it('唯一自动快照名（autosave.screenplay）可删除：调用仓库并记录 script.version_deleted（info）', async () => {
     const { projects, logger, deps } = makeDeps();
+
+    const result = await deleteScriptVersion(
+      {
+        dir: 'D:/p',
+        scriptId: 'sp_01',
+        versionFileName: 'autosave.screenplay',
+        traceId: TRACE_ID,
+      },
+      deps,
+    );
+
+    expect(result.ok).toBe(true);
+    expect(projects.lastInput<{ versionFileName: string }>('deleteVersion').versionFileName).toBe(
+      'autosave.screenplay',
+    );
+    expect(logger.records).toEqual([
+      expect.objectContaining({
+        level: 'info',
+        event: 'script.version_deleted',
+        scriptId: 'sp_01',
+      }),
+    ]);
+  });
+
+  it('历史自动备份名也可删除（兼容旧数据）', async () => {
+    const { projects, deps } = makeDeps();
 
     const result = await deleteScriptVersion(
       {
@@ -207,16 +233,39 @@ describe('deleteScriptVersion', () => {
       deps,
     );
 
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.code).toBe('SYSTEM_INVALID_INPUT');
-    expect(projects.callCount('deleteVersion')).toBe(0);
-    expect(logger.records).toEqual([
-      expect.objectContaining({
-        level: 'warn',
-        event: 'script.version_rejected',
-        errorCode: 'SYSTEM_INVALID_INPUT',
-      }),
-    ]);
+    expect(result.ok).toBe(true);
+    expect(projects.lastInput<{ versionFileName: string }>('deleteVersion').versionFileName).toBe(
+      '20260101T103012-000Z.screenplay',
+    );
+  });
+
+  it('非法版本名（穿越 / sidecar / 非 .screenplay）：拒绝 SYSTEM_INVALID_INPUT 且不调仓库', async () => {
+    const invalidNames = [
+      '../escape.screenplay',
+      'v-20260101T103012-000Z.screenplay.meta.json',
+      'autosave.screenplay.meta.json',
+      'notes.txt',
+      '.hidden.screenplay',
+      '',
+    ];
+    for (const versionFileName of invalidNames) {
+      const { projects, logger, deps } = makeDeps();
+      const result = await deleteScriptVersion(
+        { dir: 'D:/p', scriptId: 'sp_01', versionFileName, traceId: TRACE_ID },
+        deps,
+      );
+
+      expect(result.ok, versionFileName).toBe(false);
+      if (!result.ok) expect(result.error.code).toBe('SYSTEM_INVALID_INPUT');
+      expect(projects.callCount('deleteVersion')).toBe(0);
+      expect(logger.records).toEqual([
+        expect.objectContaining({
+          level: 'warn',
+          event: 'script.version_rejected',
+          errorCode: 'SYSTEM_INVALID_INPUT',
+        }),
+      ]);
+    }
   });
 
   it('仓库失败：记 warn script.version_delete_failed 并原样透传', async () => {

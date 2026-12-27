@@ -215,6 +215,28 @@ describe('IPC contract / dispatcher', () => {
     expect(ctx.repoCalls['deleteVersion']?.[0]).toEqual(VALID_PAYLOADS['script:version-delete']);
   });
 
+  it('script:version-delete 接受唯一自动快照名 autosave.screenplay 与历史自动备份名', async () => {
+    const acceptedNames = [
+      'autosave.screenplay',
+      '2026-01-01T00-00-00-000Z.screenplay',
+      'auto-1.screenplay',
+      'v-2026-01-01T00-00-00-000Z.screenplay',
+    ];
+    for (const versionFileName of acceptedNames) {
+      const ctx = makeContext();
+      const dispatcher = createIpcDispatcher(ctx.deps);
+      const payload = {
+        dir: '/tmp/proj',
+        scriptId: 'sp_x',
+        versionFileName,
+        traceId: TRACE,
+      };
+      const response = await dispatcher.dispatch('script:version-delete', payload);
+      expect(response.ok, versionFileName).toBe(true);
+      expect(ctx.repoCalls['deleteVersion']?.[0]).toEqual(payload);
+    }
+  });
+
   it('非法样例被拒：IPC_INVALID_PAYLOAD，不泄漏堆栈', async () => {
     const ctx = makeContext();
     const dispatcher = createIpcDispatcher(ctx.deps);
@@ -253,16 +275,6 @@ describe('IPC contract / dispatcher', () => {
       ],
       [
         'script:version-delete',
-        {
-          dir: '/p',
-          scriptId: 'sp_x',
-          versionFileName: '2026-01-01T00-00-00-000Z.screenplay',
-          traceId: 't',
-        },
-        '拒绝自动备份名',
-      ],
-      [
-        'script:version-delete',
         { dir: '/p', scriptId: 'sp_x', versionFileName: '../escape.screenplay', traceId: 't' },
         '路径穿越名',
       ],
@@ -275,6 +287,21 @@ describe('IPC contract / dispatcher', () => {
           traceId: 't',
         },
         '拒绝 sidecar 名',
+      ],
+      [
+        'script:version-delete',
+        {
+          dir: '/p',
+          scriptId: 'sp_x',
+          versionFileName: 'autosave.screenplay.meta.json',
+          traceId: 't',
+        },
+        '拒绝自动版本 sidecar 名',
+      ],
+      [
+        'script:version-delete',
+        { dir: '/p', scriptId: 'sp_x', versionFileName: '.hidden.screenplay', traceId: 't' },
+        '拒绝点号开头文件名',
       ],
       [
         'script:version-create',

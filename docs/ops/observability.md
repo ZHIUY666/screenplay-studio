@@ -73,8 +73,8 @@
 | `script.version_created` | info | 创建手动版本成功（仅 `traceId` / `scriptId`） |
 | `script.version_rejected` | warn | 版本创建/删除被输入校验拒绝，`errorCode: SYSTEM_INVALID_INPUT`；不含标签文本、文件名与目录 |
 | `script.version_create_failed` | warn | 手动版本创建失败，`errorCode` 透传 |
-| `script.version_deleted` | info | 删除手动版本成功（仅 `traceId` / `scriptId`） |
-| `script.version_delete_failed` | warn | 手动版本删除失败，`errorCode` 透传 |
+| `script.version_deleted` | info | 删除版本成功（手动版本或唯一自动快照；仅 `traceId` / `scriptId`） |
+| `script.version_delete_failed` | warn | 版本删除失败（手动版本或自动快照），`errorCode` 透传 |
 | `script.import_rejected` | warn | 粗稿导入被输入校验拒绝（标题/元素/类型/长度不合法，`errorCode` 为 `SYSTEM_INVALID_INPUT`）；不产生文件 |
 | `script.import_failed` | error / 按仓库错误级别 | 粗稿导入构造、校验或落盘失败；带 `scriptId` 与 `errorCode`，不变量校验失败为 `error`，文件系统失败按 `levelForRepoError` 映射 |
 | `script.imported` | info | 粗稿导入成功（带 `scriptId`、`durationMs`） |

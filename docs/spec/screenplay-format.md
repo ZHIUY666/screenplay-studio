@@ -8,7 +8,7 @@
 - 文件是唯一真相源；人物表、场次索引、对白分组、分页结果都是派生数据，不写回文件。
 - 文件可以手写，也可以用普通文本工具做 diff；解析失败时报精确行列，不猜测、不静默丢弃。
 - 编码 UTF-8；解析接受 BOM 与 CRLF；标准写回为无 BOM、LF、末尾换行。
-- 项目 `.backup/<scriptId>/` 目录除自动版本 `<timestamp>.screenplay` 外，另含手动版本 `v-*.screenplay` 及其 `.meta.json` sidecar；这些是版本管理产物（见 `docs/spec/version-management.md`），不属于剧本正文格式，不影响 `.screenplay` 语法、解析与序列化。
+- 项目 `.backup/<scriptId>/` 目录下含唯一自动版本快照 `autosave.screenplay`（内容 = 最近一次真实保存后的当前修改版本，兼容旧数据的历史自动文件名）与手动版本 `v-*.screenplay` 及其 `.meta.json` sidecar；这些是版本管理产物（见 `docs/spec/version-management.md`），不属于剧本正文格式，不影响 `.screenplay` 语法、解析与序列化。
 
 ## 2. 头部指令
 

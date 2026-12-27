@@ -97,12 +97,12 @@ export interface RenameScriptPayload {
   readonly stamp: FileStamp;
 }
 
-/** 历史版本类别：自动保存前备份 / 用户手动保存的里程碑版本。 */
+/** 历史版本类别：auto=唯一自动快照（最近一次真实保存后的当前内容）/ manual=用户手动保存的里程碑版本。 */
 export type BackupKind = 'auto' | 'manual';
 
 /**
- * 一份历史版本，由扫描 `.backup/<scriptId>/` 派生；自动版本与手动版本在同一时间线上列出。
- * - 自动：`<timestamp>.screenplay`，`label` 恒为 null，`savedAtMs` 取文件 mtimeMs；
+ * 一份历史版本，由扫描 `.backup/<scriptId>/` 派生；唯一自动快照与手动版本在同一时间线上列出。
+ * - 自动：`autosave.screenplay`（兼容读取历史时间戳自动备份），`label` 恒为 null，`savedAtMs` 取文件 mtimeMs；
  * - 手动：`v-<timestamp>.screenplay`，`label` 取 sidecar（缺失/非法时回退 null），
  *   `savedAtMs` 优先取 sidecar 的 `createdAtMs`（否则回退 mtimeMs）。
  */

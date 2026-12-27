@@ -21,7 +21,7 @@ export type LoadScriptOutcome =
       /** 规范化序列化文本（`serializeScreenplay(screenplay)`）。 */
       readonly text: string;
       readonly stamp: FileStamp;
-      /** 文件原本缺少 `%id` 或元素 id，解析时已补齐；渲染层应尽快写回。 */
+      /** 文件原本缺少 `%id` 或元素 id，解析时已在内存中补齐；不标记脏、不触发自动保存，下次真实编辑保存时随保存写回。 */
       readonly idAssigned: boolean;
       readonly warnings: readonly Diagnostic[];
     }
@@ -40,7 +40,7 @@ export type LoadScriptOutcome =
  * - 解析失败不抛异常，返回 `{ status: 'parse-error', diagnostics, rawText, stamp }`，并记录 `format.parse_failed`；
  * - 解析成功时用注入的 ids 补齐缺失 id，返回领域模型与规范化文本；
  * - 若缺失 id 被补齐，记录 `format.ids_assigned`（info）；成功记录 `script.opened`（含 durationMs）。
- * 本用例不写盘：id 写回由渲染层标脏后走自动保存。
+ * 本用例不写盘：id 只在内存中补齐，不标脏也不触发自动保存；下次真实编辑保存时随保存写回。
  */
 export async function loadScript(
   input: LoadScriptInput,
@@ -67,10 +67,14 @@ export async function loadScript(
   const parsed = parseScreenplay(readResult.value.text, { ids: createParseIds(deps.ids) });
 
   if (!parsed.ok) {
-    const unsupportedVersion = parsed.diagnostics.some((d) => d.code === 'FORMAT_UNSUPPORTED_VERSION');
+    const unsupportedVersion = parsed.diagnostics.some(
+      (d) => d.code === 'FORMAT_UNSUPPORTED_VERSION',
+    );
     const matchedCode = parsed.diagnostics.find((d) => isErrorCode(d.code))?.code;
     const errorCode: ErrorCode =
-      matchedCode !== undefined && isErrorCode(matchedCode) ? matchedCode : 'FORMAT_INVALID_SCREENPLAY';
+      matchedCode !== undefined && isErrorCode(matchedCode)
+        ? matchedCode
+        : 'FORMAT_INVALID_SCREENPLAY';
     deps.logger.log({
       level: 'warn',
       event: 'format.parse_failed',

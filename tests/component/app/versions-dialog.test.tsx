@@ -30,7 +30,7 @@ const MANUAL_NO_LABEL: BackupInfo = {
 };
 
 const AUTO: BackupInfo = {
-  fileName: '1699999999999.screenplay',
+  fileName: 'autosave.screenplay',
   savedAtMs: 1699999999999,
   sizeBytes: 2048,
   kind: 'auto',
@@ -103,7 +103,7 @@ describe('VersionsDialog 空态', () => {
   it('空列表显示空态提示，不渲染版本项', () => {
     renderDialog([]);
     expect(textOf(screen.getByTestId('versions-empty'))).toContain(
-      '还没有历史版本。保存当前版本，或继续编辑产生自动备份后，会显示在这里。',
+      '还没有历史版本。编辑并保存后会生成一份自动保存，也可以保存当前版本。',
     );
     expect(screen.queryByTestId('version-item')).toBeNull();
   });
@@ -326,7 +326,10 @@ describe('VersionsDialog 切换与删除', () => {
     expect(textOf(switchButton)).toContain('切换到此版本');
     fireEvent.click(switchButton);
     expect(textOf(screen.getByTestId('version-restore-confirm-bar'))).toContain(
-      '切换后当前内容将被此版本覆盖（覆盖前会自动备份）。',
+      '切换后当前内容将被此版本覆盖，无法撤销（如需保留请先保存当前版本）。',
+    );
+    expect(textOf(screen.getByTestId('version-restore-confirm-bar'))).not.toContain(
+      '覆盖前会自动备份',
     );
     expect(textOf(screen.getByTestId('version-restore-confirm'))).toContain('确认切换');
     expect(screen.getByTestId('version-restore-cancel')).toBeTruthy();
@@ -339,15 +342,27 @@ describe('VersionsDialog 切换与删除', () => {
     expect(onRestore).toHaveBeenCalledWith(MANUAL.fileName);
   });
 
-  it('自动版本不显示删除按钮', () => {
-    renderDialog([AUTO], {
+  it('自动版本也显示删除按钮，确认条说明下次编辑保存会重新生成；取消不触发 onDelete', () => {
+    const { onDelete } = renderDialog([AUTO], {
       selectedFileName: AUTO.fileName,
       preview: readyPreview(AUTO.fileName),
     });
-    expect(screen.queryByTestId('version-delete-button')).toBeNull();
+    const deleteButton = screen.getByTestId('version-delete-button');
+    expect(textOf(deleteButton)).toContain('删除此版本');
+
+    fireEvent.click(deleteButton);
+    expect(textOf(screen.getByTestId('version-delete-confirm-bar'))).toContain(
+      '删除后不可恢复，下次编辑保存时会重新生成自动保存。',
+    );
+    fireEvent.click(screen.getByTestId('version-delete-cancel'));
+    expect(onDelete).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('version-delete-button'));
+    fireEvent.click(screen.getByTestId('version-delete-confirm'));
+    expect(onDelete).toHaveBeenCalledWith(AUTO.fileName);
   });
 
-  it('手动版本显示删除按钮；取消删除不触发 onDelete', () => {
+  it('手动版本显示删除按钮与手动确认文案；取消删除不触发 onDelete', () => {
     const { onDelete } = renderDialog([MANUAL], {
       selectedFileName: MANUAL.fileName,
       preview: readyPreview(MANUAL.fileName),
@@ -355,6 +370,7 @@ describe('VersionsDialog 切换与删除', () => {
     expect(screen.getByTestId('version-delete-button')).toBeTruthy();
 
     fireEvent.click(screen.getByTestId('version-delete-button'));
+    expect(textOf(screen.getByTestId('version-delete-confirm-bar'))).toContain('删除后不可恢复。');
     expect(screen.getByTestId('version-delete-confirm')).toBeTruthy();
     fireEvent.click(screen.getByTestId('version-delete-cancel'));
     expect(onDelete).not.toHaveBeenCalled();

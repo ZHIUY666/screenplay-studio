@@ -1,6 +1,6 @@
 import { createAppError } from '../../errors/app-error';
 import { err, type Result } from '@shared/types';
-import { isManualVersionFileName, isSafeOpaqueId } from '@shared/file-name';
+import { isSafeBackupFileName, isSafeOpaqueId } from '@shared/file-name';
 import type { ScriptUseCaseDeps } from '../deps';
 
 export interface DeleteScriptVersionInput {
@@ -11,9 +11,10 @@ export interface DeleteScriptVersionInput {
 }
 
 /**
- * 删除手动里程碑版本用例：
- * 1. 校验目录 / scriptId / 版本文件名（自动备份名拒绝）；非法 → `script.version_rejected`（warn）+ SYSTEM_INVALID_INPUT；
- * 2. 委托仓库删除快照与 sidecar；
+ * 删除版本用例（手动里程碑版本或唯一自动快照）：
+ * 1. 校验目录 / scriptId / 版本文件名（必须是安全的 `.screenplay` 备份名，穿越与 sidecar `.meta.json` 等拒绝）；
+ *    非法 → `script.version_rejected`（warn）+ SYSTEM_INVALID_INPUT；
+ * 2. 委托仓库删除快照（手动版本一并删 sidecar；自动版本只删快照）；
  * 3. 成功 `script.version_deleted`（info），失败 `script.version_delete_failed`（warn），原样透传错误码。
  * 日志不含文件名、目录或剧本正文。
  */
@@ -51,7 +52,7 @@ export async function deleteScriptVersion(
       }),
     );
   }
-  if (!isManualVersionFileName(input.versionFileName)) {
+  if (!isSafeBackupFileName(input.versionFileName)) {
     deps.logger.log({
       level: 'warn',
       event: 'script.version_rejected',

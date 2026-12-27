@@ -10,6 +10,7 @@ import type {
 import { createAppError } from '@application/errors/app-error';
 import type { AppError } from '@shared/errors';
 import {
+  AUTO_VERSION_FILE_NAME,
   BACKUP_DIR_NAME,
   EXPORTS_DIR_NAME,
   MANUAL_VERSION_META_SUFFIX,
@@ -42,7 +43,7 @@ import { DEFAULT_PROJECT_AUTOSAVE_MS, PROJECT_SCHEMA_VERSION } from '@core/model
 import { countScreenplayWords } from '@core/model/word-count';
 import { parseScreenplay } from '@core/screenplay-format/parser';
 import { atomicWriteFile } from './atomic-writer';
-import { rotateBackups, sanitizeTimestamp, writeBackup } from './backup-rotator';
+import { pruneAutoVersions, sanitizeTimestamp, writeAutoVersion } from './backup-rotator';
 import { scanScripts } from './project-scanner';
 import { parseProjectManifest } from './project-manifest';
 import { mapReadError, mapWriteError } from './fs-errors';
@@ -475,11 +476,25 @@ export function createFsProjectRepository(deps: FsProjectRepositoryDeps): Projec
       } catch (error) {
         return err(mapReadError(error, traceId));
       }
-      let backupFileName: string | null = null;
+      // 内容幂等兜底：新旧字节完全相同 → 不写主文件、不更新自动快照、不改 stamp / mtime，直接成功返回。
+      const newBytes = Buffer.from(text, 'utf8');
+      if (oldBytes.equals(newBytes)) {
+        return ok<SaveScriptPayload>({
+          fileName,
+          stamp: stampFromStat(currentStat),
+          backupFileName: null,
+          savedAtMs: clock.nowMs(),
+        });
+      }
+
+      // 先原子写入唯一自动版本快照（内容 = 当前修改后的新文本）；失败则不动主文件。
+      const backupDir = join(resolved.value, BACKUP_DIR_NAME, scriptId);
       try {
-        const backupRoot = join(resolved.value, BACKUP_DIR_NAME);
-        const backup = await writeBackup({ backupRoot, scriptId, content: oldBytes, clock });
-        backupFileName = backup.backupFileName;
+        await writeAutoVersion({
+          backupRoot: join(resolved.value, BACKUP_DIR_NAME),
+          scriptId,
+          content: newBytes,
+        });
       } catch (error) {
         return err(createAppError({ code: 'SAVE_BACKUP_FAILED', traceId, cause: error }));
       }
@@ -490,11 +505,12 @@ export function createFsProjectRepository(deps: FsProjectRepositoryDeps): Projec
         return err(mapWriteError(error, traceId));
       }
       const newStat = await stat(target);
-      await rotateBackups(join(resolved.value, BACKUP_DIR_NAME, scriptId), clock.nowMs());
+      // 清理历史多份自动快照（旧时间戳 / auto-* 等），只保留唯一 autosave.screenplay；best-effort。
+      await pruneAutoVersions(backupDir, AUTO_VERSION_FILE_NAME);
       return ok<SaveScriptPayload>({
         fileName,
         stamp: stampFromStat(newStat),
-        backupFileName,
+        backupFileName: AUTO_VERSION_FILE_NAME,
         savedAtMs: clock.nowMs(),
       });
     },
@@ -513,6 +529,16 @@ export function createFsProjectRepository(deps: FsProjectRepositoryDeps): Projec
         const code = (error as { code?: string }).code;
         if (code === 'ENOENT') return ok<readonly BackupInfo[]>([]);
         return err(mapReadError(error, traceId));
+      }
+      // 旧数据迁移清理：只保留唯一一份自动快照（已有 autosave.screenplay 则以它为准，否则保留 mtime 最新一份历史自动备份）；
+      // 手动版本与 sidecar 全保留；清理失败不使列表失败。
+      if (entries.some((name) => isSafeBackupFileName(name) && !isManualVersionFileName(name))) {
+        await pruneAutoVersions(backupDir);
+        try {
+          entries = await readdir(backupDir);
+        } catch {
+          // 清理后重新读取失败时沿用首次枚举结果（best-effort，不使列表失败）。
+        }
       }
       const backups: BackupInfo[] = [];
       for (const name of entries) {
@@ -657,7 +683,7 @@ export function createFsProjectRepository(deps: FsProjectRepositoryDeps): Projec
       if (!isSafeOpaqueId(scriptId)) {
         return err(invalidPath(traceId, '剧本 ID 不合法'));
       }
-      if (!isManualVersionFileName(versionFileName)) {
+      if (!isSafeBackupFileName(versionFileName)) {
         return err(invalidInput(traceId, '版本文件名不合法'));
       }
       const backupDir = join(resolved.value, BACKUP_DIR_NAME, scriptId);
@@ -665,13 +691,16 @@ export function createFsProjectRepository(deps: FsProjectRepositoryDeps): Projec
       if (target === null) {
         return err(invalidPath(traceId, '版本文件名越界'));
       }
-      const metaPath = join(backupDir, `${versionFileName}${MANUAL_VERSION_META_SUFFIX}`);
       try {
         await rm(target, { force: false });
       } catch (error) {
         return err(mapReadError(error, traceId));
       }
-      await rm(metaPath, { force: true }).catch(() => undefined);
+      // 仅手动版本带 sidecar；删除自动版本快照时只删快照本身。
+      if (isManualVersionFileName(versionFileName)) {
+        const metaPath = join(backupDir, `${versionFileName}${MANUAL_VERSION_META_SUFFIX}`);
+        await rm(metaPath, { force: true }).catch(() => undefined);
+      }
       return ok(null);
     },
   };

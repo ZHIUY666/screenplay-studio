@@ -12,7 +12,6 @@ import { paginate, US_FEATURE_PRESET, type LayoutDocument } from '@core/layout';
 import { isCommandId, COMMAND_CATALOG, type CommandId } from '@shared/command-catalog';
 import { matchesShortcut } from '@shared/shortcut';
 import { isSafeScriptFileName } from '@shared/file-name';
-import { MANUAL_VERSION_PREFIX } from '@shared/constants';
 import {
   err,
   type BackupInfo,
@@ -262,7 +261,7 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
         },
       });
       autosaveRef.current = controller;
-      if (outcome.idAssigned) controller.markDirty(outcome.screenplay);
+      // 仅真实编辑才触发自动保存：打开旧文件即使内存补齐了缺失 id，也不标脏、不写盘（保持 saved，下次编辑随保存写回）。
     },
     [
       disposeAutosave,
@@ -607,6 +606,9 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
         setVersionsActionError(result.error);
         return;
       }
+      // 恢复文本与当前文档文本相同 → 不标脏、不触发自动保存（无真实修改），仅提示已切换。
+      const currentScreenplay = latestScreenplayRef.current ?? current.initialScreenplay;
+      const unchanged = result.value.text === serializeScreenplay(currentScreenplay);
       const restored: ActiveDocument = {
         ...current,
         documentKey: `${current.fileName}#${++nonceRef.current}`,
@@ -616,9 +618,13 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
       setScreenplay(result.value.screenplay);
       dispatch({ type: 'SET_ACTIVE', active: restored });
       autosaveRef.current?.reset();
-      autosaveRef.current?.markDirty(result.value.screenplay);
       dispatch({ type: 'SET_DIALOG', dialog: 'none' });
-      pushToast('已切换到该版本，将自动保存', 'info');
+      if (unchanged) {
+        pushToast('已切换到该版本', 'info');
+      } else {
+        autosaveRef.current?.markDirty(result.value.screenplay);
+        pushToast('已切换到该版本，将自动保存', 'info');
+      }
     },
     [prepareToLeaveCurrent, services, dir, dispatch, pushToast],
   );
@@ -627,7 +633,6 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     async (fileName: string) => {
       const current = activeRef.current;
       if (current === null || current.scriptId === '') return;
-      if (!fileName.startsWith(MANUAL_VERSION_PREFIX)) return;
       setVersionsActionError(null);
       setVersionDeleting(true);
       const result = await services.useCases.deleteScriptVersion({
