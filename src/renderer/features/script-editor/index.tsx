@@ -38,7 +38,8 @@ export interface ScriptEditorProps {
   /**
    * 初始/当前领域模型。编辑器是文档的编辑运行时：
    * 仅在 `documentKey` 变化（加载/重载/切换文件）时用新的 screenplay 重建内部状态；
-   * 其余时候忽略该 prop 的后续变化，由编辑器通过 onChange 向外发出最新模型。
+   * `documentKey` 不变时忽略该 prop 的 `elements` 变化（文档内容由编辑器通过 onChange 向外发出），
+   * 但会同步文档级元数据 `id`/`meta`/`schemaVersion`（如重命名剧本后标题更新），不重建视图、不清撤销历史。
    */
   readonly screenplay: Screenplay;
   /** 文档标识：切换剧本、重新加载磁盘版本、恢复备份时更换该 key 以重建编辑器。 */

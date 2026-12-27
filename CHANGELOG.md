@@ -2,6 +2,21 @@
 
 本项目变更记录面向用户。格式参考 Keep a Changelog；版本号遵循语义化版本。
 
+## [Unreleased] - Round 8：修复含空格标题被叠加引号与重命名后标题回退
+
+### Fixed
+
+- **含空格/特殊字符标题每次保存被叠加引号与反斜杠**：`%title` / `%author` 序列化按属性值引号规则写为 `%title "第1集 前情轮回·天台篇"`，但解析端此前直接取整行不还原引号，导致首次解析标题带外层引号、再次保存继续转义，逐次叠加成 `"\"\\\"第1集 前情轮回·天台篇\\\"\""`。现在 `src/core/screenplay-format/escape.ts` 新增 `unquoteAttributeValue`（完整合法双引号值按逆规则还原 `\"`→`"`、`\\`→`\`，其他反斜杠序列字面保留；未闭合/不完整引号值原样返回）与 `unquoteHeaderValue`（对纯引号包裹值递归解码至稳定，上限 16 层，兼容历史重复转义损坏）；`parser.ts` 的 `%title` / `%author` 使用解码后的值（`%title ""` 为空串，`%author ""` 视为未提供），`%id` 与错误诊断规则不变。序列化保持 `quoteAttributeValue`，往返稳定；黄金样例 `%title 夜班` / `%author 林默` 保持原样。
+- **重命名剧本后继续编辑导致标题回退旧标题**：`workspace-page.tsx` 的 `handleRenameScript` 成功分支此前只更新 active 的 `fileName/title/stamp`，未同步 `initialScreenplay`、`latestScreenplayRef` 与 `screenplay`，且 `EditorSurface` 仅在 `documentKey` 变化时才写入 `baseRef.meta`，后续自动保存仍用旧 `meta.title` 序列化并把旧标题写回新文件。现在重命名成功时用 `renameScript` 返回的 `screenplay`（含新 `meta.title`，保留 author）同步 `initialScreenplay`、`latestScreenplayRef.current`、`screenplay` 状态与 active；`EditorSurface` 新增文档级元数据同步 effect（`documentKey` 不变时只更新 `id/meta/schemaVersion`，不重建视图、不清撤销历史）；重命名后编辑按新标题、新文件名保存，侧边栏/面包屑/顶栏状态不再回退旧标题。
+
+### Tests
+
+- 新增/更新：`tests/unit/core/screenplay-format/parser.test.ts`（含空格标题往返稳定、引号/反斜杠/等号/花括号/逗号往返可逆、历史多重转义恢复干净标题、裸写/不完整引号/空引号边界）、`serializer.test.ts`（title/author 引号规则）；`tests/unit/application/project/rename-script.test.ts`（含空格新标题）；`tests/component/script-editor/editor-surface.test.tsx`（meta 更新不重建视图、保留元素/撤销历史）；`tests/component/app/workspace-navigation.test.tsx`（重命名后 props.screenplay 与自动保存 meta 为新标题、UI 标题不回退）；`tests/integration/fs-project-repository.test.ts`（含空格标题写盘/读取/摘要闭环）；新增 E2E `tests/e2e/rename-title.spec.ts`（新建、重命名后编辑、历史损坏种子文件归一三个场景）。
+
+### Docs
+
+- 同步 `docs/spec/screenplay-format.md`（§2 头部指令引号与转义、历史兼容与往返稳定；§3.2、§5）、`docs/development/implementation-parts.md`、`docs/product/scope-and-acceptance.md`、`README.md`。
+
 ## [Unreleased] - Round 7：自动保存优化
 
 ### Added

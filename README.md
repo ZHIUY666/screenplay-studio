@@ -108,6 +108,7 @@ npm run pack:win   # 先构建，再组装便携版到 release/剧本管理-win3
 - Round 5 版本管理：`script:version-create` / `script:version-delete` IPC、`createVersion` / `deleteVersion` 仓库端口、`createScriptVersion` / `deleteScriptVersion` 用例；手动版本 `v-*.screenplay` + `.meta.json` sidecar，与自动版本混合时间线；手动版本永久保留。
 - Round 5 稿纸修复：长剧本稿纸随内容自动增高（`flex: 0 0 auto; height: auto; min-height: 11in`），纵向滚动由编辑区容器承担，文字不再溢出稿纸外。
 - Round 7 自动保存优化：打开旧文件 `idAssigned` 不标脏；保存幂等 no-op；每次真实保存先原子写唯一自动快照 `autosave.screenplay`（内容 = 当前修改后的最新版本，不再 20 份 / 7 天轮转），`listBackups` 读取前迁移清理历史多余自动备份；自动版本可删除；切换版本内容相同不写盘、不同才自动保存。
+- Round 8 标题稳定性修复：`%title` / `%author` 引号与转义序列化/解析互逆，含空格等特殊字符的标题反复保存不再叠加引号/反斜杠；兼容历史重复转义损坏文件（打开即恢复干净标题）；重命名剧本后继续编辑保存按新标题写盘，侧边栏/顶栏/状态栏标题不回退。
 
 未纳入一期（非目标）：实时协作、云同步、账号体系、修订模式、批注、行内富文本、插件系统、`.fdx` / `.fountain` 直编、严格分页的可编辑富文本、SQLite 等数据库（项目数据管理采用 JSON 注册表，见 ADR-0005）。
 

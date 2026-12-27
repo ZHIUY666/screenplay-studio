@@ -596,6 +596,69 @@ describe('FsProjectRepository', () => {
     if (!stale.ok) expect(stale.error.code).toBe('SAVE_CONFLICT');
   });
 
+  it('含空格标题经仓库写盘：读回与 openProject 摘要均为干净标题，再保存不叠加引号/反斜杠', async () => {
+    const h = await harness();
+    const projectDir = await createSampleProject(h);
+    const title = '第1集 前情轮回·天台篇';
+    const source: Screenplay = {
+      schemaVersion: 1,
+      id: 'sp_title_1',
+      meta: { title, author: '林默' },
+      elements: [{ kind: 'action', id: 'a1', text: '正文' }],
+    };
+    const written = serializeScreenplay(source);
+    expect(written).toContain(`%title "${title}"`);
+
+    const created = await h.repo.createScript({
+      dir: projectDir,
+      fileName: 'ep1.screenplay',
+      text: written,
+      traceId: 'tr-title',
+    });
+    expect(created.ok).toBe(true);
+
+    const read1 = await h.repo.readScript({
+      dir: projectDir,
+      fileName: 'ep1.screenplay',
+      traceId: 'tr-title',
+    });
+    expect(read1.ok).toBe(true);
+    if (!read1.ok) return;
+    const parsed1 = parseScreenplay(read1.value.text);
+    expect(parsed1.ok).toBe(true);
+    if (!parsed1.ok) return;
+    expect(parsed1.screenplay.meta.title).toBe(title);
+
+    const opened1 = await h.repo.openProject({ dir: projectDir, traceId: 'tr-title' });
+    expect(opened1.ok).toBe(true);
+    if (!opened1.ok) return;
+    const summary1 = opened1.value.scripts.find((s) => s.fileName === 'ep1.screenplay');
+    expect(summary1?.parseOk).toBe(true);
+    expect(summary1?.scriptId).toBe('sp_title_1');
+    expect(summary1?.title).toBe(title);
+
+    // 再保存（同内容幂等 no-op）并重开：标题仍干净、文件中不出现叠加转义。
+    const saved = await h.repo.saveScript({
+      dir: projectDir,
+      fileName: 'ep1.screenplay',
+      scriptId: source.id,
+      text: serializeScreenplay(parsed1.screenplay),
+      expectedStamp: read1.value.stamp,
+      allowOverwrite: false,
+      traceId: 'tr-title',
+    });
+    expect(saved.ok).toBe(true);
+    const raw = await readFile(path.join(projectDir, SCRIPTS_DIR_NAME, 'ep1.screenplay'), 'utf8');
+    expect(raw).toContain(`%title "${title}"`);
+    expect(raw).not.toContain('\\"');
+    expect(raw).not.toContain('\\\\');
+
+    const opened2 = await h.repo.openProject({ dir: projectDir, traceId: 'tr-title' });
+    expect(opened2.ok).toBe(true);
+    if (!opened2.ok) return;
+    expect(opened2.value.scripts.find((s) => s.fileName === 'ep1.screenplay')?.title).toBe(title);
+  });
+
   it('deleteScript：移入 .trash 且内容保留；再次删除 → FS_NOT_FOUND', async () => {
     const h = await harness();
     const projectDir = await createSampleProject(h);

@@ -8,8 +8,33 @@ beforeEach(() => {
   if (typeof document.elementFromPoint !== 'function') {
     document.elementFromPoint = () => null;
   }
+  // jsdom 的 Range 不实现布局矩形；PM 撤销后 scrollToSelection 会调用 getClientRects/getBoundingClientRect。
+  if (typeof Range !== 'undefined') {
+    if (typeof Range.prototype.getClientRects !== 'function') {
+      Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+    }
+    if (typeof Range.prototype.getBoundingClientRect !== 'function') {
+      Range.prototype.getBoundingClientRect = () =>
+        ({
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          width: 0,
+          height: 0,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }) as DOMRect;
+    }
+  }
 });
-import { ELEMENT_KINDS, ELEMENT_KIND_LABELS, type ElementKind, type ScriptElement } from '@core/model/element';
+import {
+  ELEMENT_KINDS,
+  ELEMENT_KIND_LABELS,
+  type ElementKind,
+  type ScriptElement,
+} from '@core/model/element';
 import { validateScreenplayInvariants } from '@core/model/invariants';
 import type { Screenplay } from '@core/model/screenplay';
 import { ScriptEditor, type ScriptEditorHandle } from '@renderer/features/script-editor';
@@ -288,6 +313,51 @@ describe('ScriptEditor 表面', () => {
     expect(model?.elements[0]?.text).toBe('one');
   });
 
+  it('documentKey 不变、仅 screenplay.meta 更新（重命名）：同步新 meta、保留元素与撤销历史且不重建视图', () => {
+    const ref = createRef<ScriptEditorHandle>();
+    const onChange = vi.fn();
+    const initial: Screenplay = {
+      schemaVersion: 1,
+      id: 'doc-1',
+      meta: { title: '旧标题', author: '林默' },
+      elements: [el('e1', 'action', 'one')],
+    };
+    const { container, rerender } = render(
+      <ScriptEditor ref={ref} screenplay={initial} documentKey="k1" onChange={onChange} />,
+    );
+    const blockBefore = container.querySelector('.sp-block');
+    expect(blockBefore).not.toBeNull();
+
+    // 重命名后父层传入新 meta（元素仍是旧 props，编辑器不应据此重建文档）。
+    const renamed: Screenplay = {
+      ...initial,
+      meta: { title: '第1集 前情轮回·天台篇', author: '林默' },
+    };
+    rerender(<ScriptEditor ref={ref} screenplay={renamed} documentKey="k1" onChange={onChange} />);
+
+    // 视图未重建：块节点仍是同一 DOM 节点。
+    expect(container.querySelector('.sp-block')).toBe(blockBefore);
+    // 尚未编辑：getScreenplay 已带新 meta，保留当前文档元素。
+    const synced = ref.current?.getScreenplay();
+    expect(synced?.meta).toEqual({ title: '第1集 前情轮回·天台篇', author: '林默' });
+    expect(synced?.id).toBe('doc-1');
+    expect(synced?.elements.map((e) => e.text)).toEqual(['one']);
+
+    // 重命名后继续编辑：onChange 回传新标题且保留 author，元素正常新增。
+    const inserted = ref.current?.insertElementAt(1, 'dialogue');
+    expect(inserted).toBe(true);
+    const latest = onChange.mock.calls.at(-1)?.[0] as Screenplay;
+    expect(latest.meta).toEqual({ title: '第1集 前情轮回·天台篇', author: '林默' });
+    expect(latest.elements.map((e) => e.kind)).toEqual(['action', 'dialogue']);
+
+    // 撤销历史未被重置：撤销后回到重命名前的首个元素（仍带新 meta）。
+    const undone = ref.current?.executeCommand('edit.undo');
+    expect(undone).toBe(true);
+    const afterUndo = onChange.mock.calls.at(-1)?.[0] as Screenplay;
+    expect(afterUndo.elements.map((e) => e.kind)).toEqual(['action']);
+    expect(afterUndo.meta.title).toBe('第1集 前情轮回·天台篇');
+  });
+
   it('首次挂载不触发 onChange；场景标题悬挂编号按手写值与顺序号显示', () => {
     const onChange = vi.fn();
     const { container } = render(
@@ -352,12 +422,7 @@ describe('ScriptEditor 表面', () => {
       '3',
     ]);
     const blocks = [...container.querySelectorAll('.sp-block')] as HTMLElement[];
-    expect(blocks.map((b) => b.getAttribute('data-scene-number'))).toEqual([
-      '1',
-      null,
-      '2',
-      '3',
-    ]);
+    expect(blocks.map((b) => b.getAttribute('data-scene-number'))).toEqual(['1', null, '2', '3']);
     expect(onChange).toHaveBeenCalled();
   });
 

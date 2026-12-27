@@ -10,12 +10,17 @@ import { createFakeServices, TEST_SCREENPLAY } from '../../fixtures/fake-service
 import { EMPTY_PROJECT } from '../../fixtures/fake-bridge';
 
 let capturedOnChange: ((screenplay: typeof TEST_SCREENPLAY) => void) | null = null;
+let capturedScreenplay: typeof TEST_SCREENPLAY | null = null;
 
 vi.mock('@renderer/features/script-editor', () => ({
-  // 在渲染期同步记录 onChange：异步 openScript 驱动的挂载在 DOM 可见时 passive effect 可能尚未执行，
+  // 在渲染期同步记录 onChange / screenplay：异步 openScript 驱动的挂载在 DOM 可见时 passive effect 可能尚未执行，
   // 若放到 useEffect 里，测试会在 capturedOnChange 仍指向旧实例时标记脏数据（偶发漏保存）。
-  ScriptEditor: (props: { readonly screenplay: typeof TEST_SCREENPLAY; readonly onChange?: (s: typeof TEST_SCREENPLAY) => void }) => {
+  ScriptEditor: (props: {
+    readonly screenplay: typeof TEST_SCREENPLAY;
+    readonly onChange?: (s: typeof TEST_SCREENPLAY) => void;
+  }) => {
     capturedOnChange = props.onChange ?? null;
+    capturedScreenplay = props.screenplay;
     return <div data-testid="editor-surface" />;
   },
 }));
@@ -67,6 +72,7 @@ function item(fileName: string): HTMLElement {
 
 beforeEach(() => {
   capturedOnChange = null;
+  capturedScreenplay = null;
 });
 
 describe('工作区列表切换保护', () => {
@@ -74,7 +80,12 @@ describe('工作区列表切换保护', () => {
     const loadScript = vi.fn().mockResolvedValue({ ok: true, value: makeLoaded() });
     const saveScript = vi.fn().mockResolvedValue({
       ok: true,
-      value: { fileName: 'a.screenplay', stamp: { mtimeMs: 2, size: 2 }, backupFileName: null, savedAtMs: 0 },
+      value: {
+        fileName: 'a.screenplay',
+        stamp: { mtimeMs: 2, size: 2 },
+        backupFileName: null,
+        savedAtMs: 0,
+      },
     });
     const { services } = createFakeServices({ useCases: { loadScript, saveScript } });
 
@@ -91,7 +102,11 @@ describe('工作区列表切换保护', () => {
     expect(loadScript).toHaveBeenCalledWith(expect.objectContaining({ fileName: 'a.screenplay' }));
 
     fireEvent.click(item('b.screenplay'));
-    await vi.waitFor(() => expect(loadScript).toHaveBeenCalledWith(expect.objectContaining({ fileName: 'b.screenplay' })));
+    await vi.waitFor(() =>
+      expect(loadScript).toHaveBeenCalledWith(
+        expect.objectContaining({ fileName: 'b.screenplay' }),
+      ),
+    );
     expect(saveScript).not.toHaveBeenCalled();
   });
 
@@ -99,7 +114,12 @@ describe('工作区列表切换保护', () => {
     const loadScript = vi.fn().mockResolvedValue({ ok: true, value: makeLoaded() });
     const saveScript = vi.fn().mockResolvedValue({
       ok: false,
-      error: { code: 'SAVE_CONFLICT', message: '文件已被外部修改', traceId: 'tr_x', retryable: true },
+      error: {
+        code: 'SAVE_CONFLICT',
+        message: '文件已被外部修改',
+        traceId: 'tr_x',
+        retryable: true,
+      },
     });
     const { services } = createFakeServices({ useCases: { loadScript, saveScript } });
 
@@ -154,23 +174,52 @@ describe('工作区列表切换保护', () => {
   });
 });
 
-describe('重命名后自动保存使用新文件名', () => {
-  it('重命名成功后再编辑：autosave 保存到新 fileName，scriptId 保留', async () => {
+describe('重命名后自动保存使用新文件名与新标题', () => {
+  it('重命名成功后再编辑：编辑器同步新标题、autosave 保存到新 fileName 且 meta.title 为新标题（不回退旧标题），scriptId 保留', async () => {
+    const newTitle = '第1集 前情轮回·天台篇';
+    const newFileName = `${newTitle}.screenplay`;
+    const renamedScreenplay = {
+      ...TEST_SCREENPLAY,
+      meta: { title: newTitle, author: '林默' },
+    };
+    const renamedSummary: ScriptSummary = {
+      fileName: newFileName,
+      scriptId: 'sp_a',
+      title: newTitle,
+      sizeBytes: 1,
+      modifiedAtMs: 0,
+      createdAtMs: 0,
+      parseOk: true,
+    };
     const loadScript = vi.fn().mockResolvedValue({ ok: true, value: makeLoaded() });
     const saveScript = vi.fn().mockResolvedValue({
       ok: true,
-      value: { fileName: '甲.screenplay', stamp: { mtimeMs: 3, size: 3 }, backupFileName: null, savedAtMs: 0 },
-    });
-    const renameScript = vi.fn().mockResolvedValue({
-      ok: true,
       value: {
-        summary: { fileName: '甲.screenplay', scriptId: 'sp_a', title: '甲', sizeBytes: 1, modifiedAtMs: 0, createdAtMs: 0, parseOk: true },
-        screenplay: TEST_SCREENPLAY,
-        text: '',
-        stamp: { mtimeMs: 2, size: 2 },
+        fileName: newFileName,
+        stamp: { mtimeMs: 3, size: 3 },
+        backupFileName: null,
+        savedAtMs: 0,
       },
     });
-    const { services } = createFakeServices({ useCases: { loadScript, saveScript, renameScript } });
+    const listScripts = vi
+      .fn()
+      .mockImplementation(async () =>
+        renameScript.mock.calls.length > 0
+          ? { ok: true, value: [renamedSummary, SUMMARY_B] }
+          : { ok: true, value: [SUMMARY_A, SUMMARY_B] },
+      );
+    const renameScript = vi.fn().mockImplementation(async () => ({
+      ok: true,
+      value: {
+        summary: renamedSummary,
+        screenplay: renamedScreenplay,
+        text: `%screenplay 1\n%id sp_a\n%title "${newTitle}"\n%author 林默\n`,
+        stamp: { mtimeMs: 2, size: 2 },
+      },
+    }));
+    const { services } = createFakeServices({
+      useCases: { loadScript, saveScript, renameScript, listScripts },
+    });
 
     render(
       <ServicesContext.Provider value={services}>
@@ -186,22 +235,51 @@ describe('重命名后自动保存使用新文件名', () => {
     fireEvent.click(screen.getByTestId('more-menu-button'));
     fireEvent.click(await screen.findByTestId('rename-script-button'));
     await screen.findByTestId('rename-script-dialog');
-    fireEvent.change(screen.getByTestId('rename-script-input'), { target: { value: '甲' } });
+    fireEvent.change(screen.getByTestId('rename-script-input'), { target: { value: newTitle } });
     fireEvent.click(screen.getByTestId('rename-script-confirm'));
     await vi.waitFor(() => expect(renameScript).toHaveBeenCalledTimes(1));
-    // 等重命名完成（对话框关闭、activeRef 已切到新文件名）后再编辑。
+    // 等重命名完成（对话框关闭、activeRef 已切到新文件名）后再检查。
     await vi.waitFor(() => expect(screen.queryByTestId('rename-script-dialog')).toBeNull());
 
-    // 重命名后再触发一次编辑，等待防抖后的自动保存落到新文件名（autosaveMs 1200）。
+    // 传给编辑器的 screenplay 已同步新标题与 author。
+    await vi.waitFor(() => expect(capturedScreenplay?.meta.title).toBe(newTitle));
+    expect(capturedScreenplay?.meta.author).toBe('林默');
+
+    // 顶栏面包屑、顶栏状态区、侧边栏列表均显示新标题，不回退旧标题。
+    await vi.waitFor(() =>
+      expect(document.querySelector('.ws-breadcrumb-current')?.textContent).toBe(newTitle),
+    );
+    expect(document.querySelector('[data-testid="save-status"]')?.textContent).toContain(newTitle);
+    await vi.waitFor(() => expect(item(newFileName).textContent).toContain(newTitle));
+    expect(document.querySelector('[data-script-file="a.screenplay"]')).toBeNull();
+    expect(screen.getByTestId('project-workspace').textContent).not.toContain('测试剧本');
+
+    // 模拟编辑器重命名后的下一次真实编辑（与 EditorSurface 一样以最新 meta 构造模型）。
+    const edited = {
+      ...capturedScreenplay!,
+      elements: [
+        ...capturedScreenplay!.elements,
+        { kind: 'action' as const, id: 'a_new', text: '重命名后新增' },
+      ],
+    };
     act(() => {
-      capturedOnChange?.(TEST_SCREENPLAY);
+      capturedOnChange?.(edited);
     });
     await vi.waitFor(
       () =>
         expect(saveScript).toHaveBeenCalledWith(
-          expect.objectContaining({ fileName: '甲.screenplay', scriptId: TEST_SCREENPLAY.id }),
+          expect.objectContaining({
+            fileName: newFileName,
+            scriptId: TEST_SCREENPLAY.id,
+            screenplay: expect.objectContaining({
+              meta: { title: newTitle, author: '林默' },
+            }),
+          }),
         ),
       { timeout: 3000 },
     );
+    // 保存后刷新列表仍为新标题。
+    await vi.waitFor(() => expect(item(newFileName).textContent).toContain(newTitle));
+    expect(document.querySelector('.ws-breadcrumb-current')?.textContent).toBe(newTitle);
   });
 });

@@ -3,7 +3,10 @@ import { serializeScreenplay } from '@core/screenplay-format/serializer';
 import type { ScriptElement } from '@core/model/element';
 import type { Screenplay } from '@core/model/screenplay';
 
-function makeDoc(elements: readonly ScriptElement[], meta: { title?: string; author?: string } = {}): Screenplay {
+function makeDoc(
+  elements: readonly ScriptElement[],
+  meta: { title?: string; author?: string } = {},
+): Screenplay {
   return {
     schemaVersion: 1,
     id: 'sp_serial',
@@ -18,9 +21,7 @@ function makeDoc(elements: readonly ScriptElement[], meta: { title?: string; aut
 describe('serializeScreenplay 确定性写回', () => {
   it('头部固定顺序：版本、id、title、author', () => {
     const doc = makeDoc([], { title: '题', author: '甲' });
-    expect(serializeScreenplay(doc)).toBe(
-      '%screenplay 1\n%id sp_serial\n%title 题\n%author 甲\n',
-    );
+    expect(serializeScreenplay(doc)).toBe('%screenplay 1\n%id sp_serial\n%title 题\n%author 甲\n');
   });
 
   it('title 为空与 author 缺省时省略对应头部行', () => {
@@ -49,10 +50,23 @@ describe('serializeScreenplay 确定性写回', () => {
   });
 
   it('含空格/特殊字符的属性值加引号并转义反斜杠与引号', () => {
-    const doc = makeDoc([
-      { kind: 'sceneHeading', id: 'h1', text: '场', number: '1 "A"\\B' },
-    ]);
+    const doc = makeDoc([{ kind: 'sceneHeading', id: 'h1', text: '场', number: '1 "A"\\B' }]);
     expect(serializeScreenplay(doc)).toContain('number="1 \\"A\\"\\\\B"');
+  });
+
+  it('title / author 含空格或需引号字符时按属性值规则加引号并转义', () => {
+    expect(serializeScreenplay(makeDoc([], { title: '第1集 前情轮回·天台篇' }))).toContain(
+      '%title "第1集 前情轮回·天台篇"',
+    );
+    expect(serializeScreenplay(makeDoc([], { title: '他说"你好"', author: 'A\\ B' }))).toContain(
+      '%title "他说\\"你好\\""\n%author "A\\\\ B"',
+    );
+    // 不含引号触发字符但含反斜杠：可裸写，解析原样保留。
+    expect(serializeScreenplay(makeDoc([], { author: 'A\\B' }))).toContain('%author A\\B');
+    // 不含需引号字符的标题/作者保持裸写（黄金样例形式不变）。
+    expect(serializeScreenplay(makeDoc([], { title: '夜班', author: '林默' }))).toContain(
+      '%title 夜班\n%author 林默',
+    );
   });
 
   it('零元素剧本不在头部后追加空行', () => {

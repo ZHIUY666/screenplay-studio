@@ -1,4 +1,11 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type CSSProperties } from 'react';
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import type { ElementKind } from '@core/model/element';
 import type { Screenplay } from '@core/model/screenplay';
 import { US_FEATURE_PRESET } from '@core/layout';
@@ -24,19 +31,12 @@ import {
   type InsertMenuState,
 } from '../editor/plugins';
 import { currentBlockPlugin } from '../editor/current-block';
-import {
-  sceneNumberAutoFillPlugin,
-  sceneNumberDecorationsPlugin,
-} from '../editor/scene-number';
+import { sceneNumberAutoFillPlugin, sceneNumberDecorationsPlugin } from '../editor/scene-number';
 import { editorKeymapPlugin } from '../shortcuts/keymap';
 import { convertBlockById } from '../commands/convert-kind';
 import { executeEditorCommand } from '../commands/registry';
 import { computeGapBelowCurrent, insertElementAt } from '../commands/insert-between';
-import type {
-  EditorSelectionInfo,
-  ScriptEditorHandle,
-  ScriptEditorProps,
-} from '../index';
+import type { EditorSelectionInfo, ScriptEditorHandle, ScriptEditorProps } from '../index';
 import { InsertGapMenu } from './InsertGapMenu';
 import { ElementConvertMenu } from './ElementConvertMenu';
 import '../editor.css';
@@ -93,7 +93,9 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
       onSelectionChangeRef.current?.(info);
       const menu = insertMenuPluginKey.getState(view.state) as InsertMenuState | null;
       setMenuState(menu);
-      const convert = blockConvertMenuPluginKey.getState(view.state) as BlockConvertMenuState | null;
+      const convert = blockConvertMenuPluginKey.getState(
+        view.state,
+      ) as BlockConvertMenuState | null;
       setConvertMenuState(convert);
     };
 
@@ -210,6 +212,23 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [props.documentKey]);
 
+    // documentKey 不变但文档级元数据更新（如重命名剧本）：同步 base / latest 的 id/meta/schemaVersion，
+    // 保留当前文档元素与撤销历史，不重建 EditorView；下一次 docToScreenplay / getScreenplay 即带新 meta。
+    useEffect(() => {
+      const documentBase: DocBase = {
+        id: props.screenplay.id,
+        meta: props.screenplay.meta,
+        schemaVersion: props.screenplay.schemaVersion,
+      };
+      baseRef.current = documentBase;
+      latestRef.current = {
+        ...latestRef.current,
+        id: documentBase.id,
+        meta: documentBase.meta,
+        schemaVersion: documentBase.schemaVersion,
+      };
+    }, [props.screenplay.id, props.screenplay.meta, props.screenplay.schemaVersion]);
+
     useEffect(() => {
       readOnlyRef.current = props.readOnly === true;
       viewRef.current?.setProps({ editable: () => !readOnlyRef.current });
@@ -269,7 +288,9 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
         {isEmpty && (
           <div className="sp-editor-empty-hint" data-testid="editor-empty-hint">
             {guideDismissed ? (
-              <span className="sp-editor-empty-shallow">右键两段之间可插入元素 · 右键元素可更改类型</span>
+              <span className="sp-editor-empty-shallow">
+                右键两段之间可插入元素 · 右键元素可更改类型
+              </span>
             ) : (
               <div className="sp-editor-empty-guide">
                 <h3 className="sp-editor-empty-title">开始写第一场</h3>

@@ -76,7 +76,11 @@ describe('头部指令错误', () => {
     const result = parse('');
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.diagnostics[0]).toMatchObject({ code: 'FORMAT_MISSING_VERSION', line: 1, column: 1 });
+    expect(result.diagnostics[0]).toMatchObject({
+      code: 'FORMAT_MISSING_VERSION',
+      line: 1,
+      column: 1,
+    });
   });
 
   it('高版本 → FORMAT_UNSUPPORTED_VERSION', () => {
@@ -152,8 +156,103 @@ describe('头部指令错误', () => {
   });
 });
 
+describe('头部指令 %title / %author 引号与转义', () => {
+  const title = '第1集 前情轮回·天台篇';
+
+  function titleOf(source: string): string {
+    const result = parse(`%screenplay 1\n${source}\n`);
+    if (!result.ok) throw new Error(`应解析成功：${JSON.stringify(result.diagnostics)}`);
+    return result.screenplay.meta.title;
+  }
+
+  it('标题含空格：序列化加双引号，解析读回干净标题，连续往返不叠加引号', () => {
+    let current: Screenplay = {
+      schemaVersion: 1,
+      id: 'sp_t1',
+      meta: { title, author: '林默' },
+      elements: [{ kind: 'action', id: 'a1', text: '正文' }],
+    };
+    const first = serializeScreenplay(current);
+    expect(first).toContain(`%title "${title}"`);
+    expect(first).toContain('%author 林默');
+    for (let i = 0; i < 4; i += 1) {
+      const parsed = parse(current ? serializeScreenplay(current) : first);
+      if (!parsed.ok) throw new Error('应解析成功');
+      expect(parsed.screenplay.meta.title).toBe(title);
+      expect(parsed.screenplay.meta.author).toBe('林默');
+      expect(serializeScreenplay(parsed.screenplay)).toBe(first);
+      current = parsed.screenplay;
+    }
+  });
+
+  it.each([
+    { name: '内含双引号', value: '他说"你好"' },
+    { name: '含反斜杠', value: 'A\\B' },
+    { name: '含等号', value: '标题=1' },
+    { name: '含花括号', value: '标题{a}' },
+    { name: '含逗号', value: '甲,乙' },
+    { name: '引号与反斜杠组合', value: '第1集 "天台"\\篇' },
+  ])('标题/作者 $name 往返可逆且稳定', ({ value }) => {
+    const source: Screenplay = {
+      schemaVersion: 1,
+      id: 'sp_t2',
+      meta: { title: value, author: value },
+      elements: [],
+    };
+    const text = serializeScreenplay(source);
+    const back = parse(text);
+    expect(back.ok).toBe(true);
+    if (!back.ok) return;
+    expect(back.screenplay.meta).toEqual({ title: value, author: value });
+    expect(serializeScreenplay(back.screenplay)).toBe(text);
+  });
+
+  it('历史多重转义文件打开即恢复干净标题，再序列化为规范形式', () => {
+    const corrupted = parse(
+      `%screenplay 1\n%id sp_t3\n%title "\\"\\\\\\"${title}\\\\\\"\\""\n%author 林默\n`,
+    );
+    expect(corrupted.ok).toBe(true);
+    if (!corrupted.ok) return;
+    expect(corrupted.screenplay.meta.title).toBe(title);
+    const rewritten = serializeScreenplay(corrupted.screenplay);
+    expect(rewritten).toContain(`%title "${title}"`);
+    expect(rewritten).not.toContain('\\"');
+    expect(rewritten).not.toContain('\\\\');
+    const again = parse(rewritten);
+    expect(again.ok).toBe(true);
+    if (again.ok) expect(again.screenplay.meta.title).toBe(title);
+  });
+
+  it('历史一层引号包裹的标题（%title "第1集 …"）解析为干净标题', () => {
+    expect(titleOf(`%title "${title}"`)).toBe(title);
+  });
+
+  it('裸写整行标题仍解析为干净标题（不含空格也可裸写）', () => {
+    expect(titleOf(`%title ${title}`)).toBe(title);
+    expect(titleOf('%title 夜班')).toBe('夜班');
+  });
+
+  it('未闭合/不完整引号值原样保留，不被误吞', () => {
+    expect(titleOf('%title "未闭合')).toBe('"未闭合');
+    expect(titleOf('%title "中间"还有"')).toBe('"中间"还有"');
+    expect(titleOf('%title "结尾被转义\\"')).toBe('"结尾被转义\\"');
+  });
+
+  it('空引号边界：%title "" 为空串，%author "" 视为未提供', () => {
+    const result = parse('%screenplay 1\n%title ""\n%author ""\n');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.screenplay.meta).toEqual({ title: '' });
+    expect(result.screenplay.meta.author).toBeUndefined();
+  });
+});
+
 describe('元素标签与属性错误', () => {
-  const cases: ReadonlyArray<{ readonly name: string; readonly text: string; readonly code: string }> = [
+  const cases: ReadonlyArray<{
+    readonly name: string;
+    readonly text: string;
+    readonly code: string;
+  }> = [
     { name: '未知标签', text: '@foo{id=x}\n', code: 'FORMAT_UNKNOWN_TAG' },
     { name: '缺少 }', text: '@action{id=a1\n', code: 'FORMAT_INVALID_ATTRIBUTE' },
     { name: '缺少 =', text: '@action{id a1}\n', code: 'FORMAT_INVALID_ATTRIBUTE' },
@@ -323,12 +422,37 @@ function mulberry32(seed: number): () => number {
 }
 
 const ID_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789_.:-';
-const TEXT_CHARS = ['a', 'B', '1', '中', '文', '🎉', ' ', '@', '%', '\\', '{', '}', '=', '"', '，', '！', '·'];
+const TEXT_CHARS = [
+  'a',
+  'B',
+  '1',
+  '中',
+  '文',
+  '🎉',
+  ' ',
+  '@',
+  '%',
+  '\\',
+  '{',
+  '}',
+  '=',
+  '"',
+  '，',
+  '！',
+  '·',
+];
 
 describe('随机往返（≥300 组）', () => {
   it('parse(serialize(doc)) 深度相等且无警告', () => {
     const random = mulberry32(20261226);
-    const kinds = ['sceneHeading', 'action', 'character', 'parenthetical', 'dialogue', 'transition'] as const;
+    const kinds = [
+      'sceneHeading',
+      'action',
+      'character',
+      'parenthetical',
+      'dialogue',
+      'transition',
+    ] as const;
     let roundTrips = 0;
 
     for (let trial = 0; trial < 300; trial += 1) {
@@ -337,12 +461,14 @@ describe('随机往返（≥300 组）', () => {
       const usedIds = new Set<string>();
       for (let i = 0; i < elementCount; i += 1) {
         const kind = kinds[Math.floor(random() * kinds.length)] ?? 'action';
-        let id = Array.from({ length: 3 + Math.floor(random() * 5) }, () =>
-          ID_CHARS[Math.floor(random() * ID_CHARS.length)],
+        let id = Array.from(
+          { length: 3 + Math.floor(random() * 5) },
+          () => ID_CHARS[Math.floor(random() * ID_CHARS.length)],
         ).join('');
         while (usedIds.has(id)) {
-          id = Array.from({ length: 3 + Math.floor(random() * 5) }, () =>
-            ID_CHARS[Math.floor(random() * ID_CHARS.length)],
+          id = Array.from(
+            { length: 3 + Math.floor(random() * 5) },
+            () => ID_CHARS[Math.floor(random() * ID_CHARS.length)],
           ).join('');
         }
         usedIds.add(id);
@@ -350,19 +476,20 @@ describe('随机往返（≥300 组）', () => {
         const lines: string[] = [];
         for (let line = 0; line < lineCount; line += 1) {
           const length = Math.floor(random() * 12);
-          const text = Array.from({ length }, () =>
-            TEXT_CHARS[Math.floor(random() * TEXT_CHARS.length)],
+          const text = Array.from(
+            { length },
+            () => TEXT_CHARS[Math.floor(random() * TEXT_CHARS.length)],
           ).join('');
           lines.push(text);
         }
         // 解析器会去掉末尾空行，生成文本先做同样归一化以保证深度相等。
         while (lines.length > 0 && (lines[lines.length - 1] ?? '').trim() === '') lines.pop();
         const text = lines.join('\n');
-      elements.push(
-        kind === 'sceneHeading'
-          ? { kind, id, text, ...(random() > 0.5 ? { number: '1' } : {}) }
-          : { kind, id, text },
-      );
+        elements.push(
+          kind === 'sceneHeading'
+            ? { kind, id, text, ...(random() > 0.5 ? { number: '1' } : {}) }
+            : { kind, id, text },
+        );
       }
       const source: Screenplay = {
         schemaVersion: 1,

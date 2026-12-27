@@ -435,14 +435,20 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
       });
       setBusy(false);
       if (result.ok) {
+        const renamedScreenplay = result.value.screenplay;
+        const renamedFileName = result.value.summary.fileName;
         stampRef.current = result.value.stamp;
         dispatch({ type: 'SET_DIALOG', dialog: 'none' });
+        // 同步运行时文档与编辑器 base（documentKey 不变，由编辑器同步 meta），避免后续自动保存写回旧标题。
         const renamed: ActiveDocument = {
           ...current,
-          fileName: result.value.summary.fileName,
-          title: newTitle,
+          fileName: renamedFileName,
+          title: renamedScreenplay.meta.title || stripScriptExtension(renamedFileName),
           stamp: result.value.stamp,
+          initialScreenplay: renamedScreenplay,
         };
+        latestScreenplayRef.current = renamedScreenplay;
+        setScreenplay(renamedScreenplay);
         activeRef.current = renamed;
         dispatch({ type: 'SET_ACTIVE', active: renamed });
         await refreshScripts();

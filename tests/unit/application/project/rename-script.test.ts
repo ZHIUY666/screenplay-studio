@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renameScript } from '@application/use-cases/project/rename-script';
+import { parseScreenplay } from '@core/screenplay-format/parser';
+import { serializeScreenplay } from '@core/screenplay-format/serializer';
 import {
   FixedClock,
   FakeProjectRepository,
@@ -69,8 +71,46 @@ describe('renameScript', () => {
     expect(renameInput.text).toBe(result.ok ? result.value.text : '');
 
     expect(logger.records).toEqual([
-      expect.objectContaining({ level: 'info', event: 'script.renamed', traceId: TRACE_ID, scriptId: 'sp_01' }),
+      expect.objectContaining({
+        level: 'info',
+        event: 'script.renamed',
+        traceId: TRACE_ID,
+        scriptId: 'sp_01',
+      }),
     ]);
+  });
+
+  it('新标题含空格：按属性值规则加双引号写入 %title，解析回读为干净标题且保留 author', async () => {
+    const { projects, deps } = makeDeps();
+    projects.scriptText = VALID_TEXT;
+    const newTitle = '第1集 前情轮回·天台篇';
+
+    const result = await renameScript(
+      {
+        dir: 'D:/projects/夜班',
+        fileName: 'episode-01.screenplay',
+        newFileName: 'episode-02.screenplay',
+        newTitle,
+        expectedStamp: makeStamp(100, 42),
+        traceId: TRACE_ID,
+      },
+      deps,
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.screenplay.meta.title).toBe(newTitle);
+    expect(result.value.screenplay.meta.author).toBe('林默');
+    expect(result.value.text).toContain(`%title "${newTitle}"`);
+    expect(result.value.text).toContain('%author 林默');
+
+    const reparsed = parseScreenplay(result.value.text);
+    expect(reparsed.ok).toBe(true);
+    if (!reparsed.ok) return;
+    expect(reparsed.screenplay.meta.title).toBe(newTitle);
+    expect(reparsed.screenplay.meta.author).toBe('林默');
+    // 再次序列化不叠加引号/反斜杠。
+    expect(serializeScreenplay(reparsed.screenplay)).toBe(result.value.text);
   });
 
   it('新标题为空：回退为新文件名去掉扩展名', async () => {
@@ -117,7 +157,11 @@ describe('renameScript', () => {
     }
     expect(projects.callCount('renameScript')).toBe(0);
     expect(logger.records).toEqual([
-      expect.objectContaining({ level: 'warn', event: 'script.rename_failed', errorCode: 'FORMAT_INVALID_SCREENPLAY' }),
+      expect.objectContaining({
+        level: 'warn',
+        event: 'script.rename_failed',
+        errorCode: 'FORMAT_INVALID_SCREENPLAY',
+      }),
     ]);
   });
 
@@ -162,7 +206,11 @@ describe('renameScript', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toBe(repoError);
     expect(logger.records).toEqual([
-      expect.objectContaining({ level: 'error', event: 'script.rename_failed', errorCode: 'FS_NOT_FOUND' }),
+      expect.objectContaining({
+        level: 'error',
+        event: 'script.rename_failed',
+        errorCode: 'FS_NOT_FOUND',
+      }),
     ]);
   });
 
@@ -187,7 +235,11 @@ describe('renameScript', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toBe(repoError);
     expect(logger.records).toEqual([
-      expect.objectContaining({ level: 'warn', event: 'script.rename_failed', errorCode: 'SAVE_CONFLICT' }),
+      expect.objectContaining({
+        level: 'warn',
+        event: 'script.rename_failed',
+        errorCode: 'SAVE_CONFLICT',
+      }),
     ]);
   });
 

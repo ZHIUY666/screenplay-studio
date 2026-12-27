@@ -5,7 +5,7 @@ import type { FormatTag } from './grammar';
 import { errorDiagnostic, warningDiagnostic } from './diagnostics';
 import type { Diagnostic, ParseResult } from './diagnostics';
 import { parseAttributeBlock } from './attributes';
-import { unescapeContentLine } from './escape';
+import { unescapeContentLine, unquoteHeaderValue } from './escape';
 import { createDeterministicIdSource } from './auto-ids';
 import { normalizeScreenplayText } from './text';
 
@@ -54,11 +54,15 @@ function parseDirective(line: string, lineNumber: number, state: ParseState): vo
   const rest = match?.[2] ?? '';
 
   if (name !== 'screenplay' && name !== 'id' && name !== 'title' && name !== 'author') {
-    state.errors.push(errorDiagnostic('FORMAT_UNKNOWN_DIRECTIVE', `未知指令 %${name}`, lineNumber, 1));
+    state.errors.push(
+      errorDiagnostic('FORMAT_UNKNOWN_DIRECTIVE', `未知指令 %${name}`, lineNumber, 1),
+    );
     return;
   }
   if (state.seenDirectives.has(name)) {
-    state.errors.push(errorDiagnostic('FORMAT_INVALID_DIRECTIVE', `指令 %${name} 重复`, lineNumber, 1));
+    state.errors.push(
+      errorDiagnostic('FORMAT_INVALID_DIRECTIVE', `指令 %${name} 重复`, lineNumber, 1),
+    );
     return;
   }
   state.seenDirectives.add(name);
@@ -67,16 +71,37 @@ function parseDirective(line: string, lineNumber: number, state: ParseState): vo
     const trimmed = rest.trim();
     const versionMatch = /^(\d+)$/.exec(trimmed);
     if (!versionMatch) {
-      state.errors.push(errorDiagnostic('FORMAT_INVALID_DIRECTIVE', '%screenplay 缺少合法正整数版本号', lineNumber, 1));
+      state.errors.push(
+        errorDiagnostic(
+          'FORMAT_INVALID_DIRECTIVE',
+          '%screenplay 缺少合法正整数版本号',
+          lineNumber,
+          1,
+        ),
+      );
       return;
     }
     const version = Number(versionMatch[1]);
     if (version <= 0) {
-      state.errors.push(errorDiagnostic('FORMAT_INVALID_DIRECTIVE', '%screenplay 版本号必须为正整数', lineNumber, 1));
+      state.errors.push(
+        errorDiagnostic(
+          'FORMAT_INVALID_DIRECTIVE',
+          '%screenplay 版本号必须为正整数',
+          lineNumber,
+          1,
+        ),
+      );
       return;
     }
     if (version !== FORMAT_VERSION) {
-      state.errors.push(errorDiagnostic('FORMAT_UNSUPPORTED_VERSION', '格式版本高于当前应用支持版本', lineNumber, 1));
+      state.errors.push(
+        errorDiagnostic(
+          'FORMAT_UNSUPPORTED_VERSION',
+          '格式版本高于当前应用支持版本',
+          lineNumber,
+          1,
+        ),
+      );
       return;
     }
     state.hasVersion = true;
@@ -86,7 +111,9 @@ function parseDirective(line: string, lineNumber: number, state: ParseState): vo
 
   if (name === 'id') {
     if (rest === '' || /\s/.test(rest)) {
-      state.errors.push(errorDiagnostic('FORMAT_INVALID_DIRECTIVE', '%id 值必须非空且不含空白', lineNumber, 1));
+      state.errors.push(
+        errorDiagnostic('FORMAT_INVALID_DIRECTIVE', '%id 值必须非空且不含空白', lineNumber, 1),
+      );
       return;
     }
     state.scriptId = rest;
@@ -94,16 +121,20 @@ function parseDirective(line: string, lineNumber: number, state: ParseState): vo
     return;
   }
 
-  // `%title` / `%author`：必须有空格分隔；值为空格后整行（允许空串）。
+  // `%title` / `%author`：必须有空格分隔；值可裸写整行，或按 §3.2 的属性值引号规则用双引号包裹并转义。
+  // 解析兼容裸写、引号值及历史重复转义值（unquoteHeaderValue 递归还原至稳定）。
   const hasSeparator = /^%[A-Za-z0-9_-]*[ \t]/.test(line);
   if (!hasSeparator) {
-    state.errors.push(errorDiagnostic('FORMAT_INVALID_DIRECTIVE', `%${name} 后缺少空格与值`, lineNumber, 1));
+    state.errors.push(
+      errorDiagnostic('FORMAT_INVALID_DIRECTIVE', `%${name} 后缺少空格与值`, lineNumber, 1),
+    );
     return;
   }
+  const decoded = unquoteHeaderValue(rest);
   if (name === 'title') {
-    state.metaTitle = rest;
-  } else if (rest !== '') {
-    state.metaAuthor = rest;
+    state.metaTitle = decoded;
+  } else if (decoded !== '') {
+    state.metaAuthor = decoded;
   }
 }
 
@@ -127,7 +158,9 @@ function parseElement(
   state.elementsStarted = true;
 
   if (braceIndex === -1) {
-    state.errors.push(errorDiagnostic('FORMAT_INVALID_ATTRIBUTE', '缺少属性块 {...}', lineNumber, 1));
+    state.errors.push(
+      errorDiagnostic('FORMAT_INVALID_ATTRIBUTE', '缺少属性块 {...}', lineNumber, 1),
+    );
     return lineIndex + 1;
   }
 
@@ -138,7 +171,12 @@ function parseElement(
   const afterBlock = line.slice(block.closeBraceIndex + 1);
   if (afterBlock !== '' && afterBlock[0] !== ' ') {
     state.errors.push(
-      errorDiagnostic('FORMAT_INVALID_ATTRIBUTE', '属性块后应是单个空格或行尾', lineNumber, block.closeBraceIndex + 2),
+      errorDiagnostic(
+        'FORMAT_INVALID_ATTRIBUTE',
+        '属性块后应是单个空格或行尾',
+        lineNumber,
+        block.closeBraceIndex + 2,
+      ),
     );
     return lineIndex + 1;
   }
@@ -149,20 +187,28 @@ function parseElement(
   for (const attr of block.attributes) {
     if (attr.key === 'id') {
       if (!ID_PATTERN.test(attr.value)) {
-        state.errors.push(errorDiagnostic('FORMAT_INVALID_ATTRIBUTE', 'id 格式非法', lineNumber, 1));
+        state.errors.push(
+          errorDiagnostic('FORMAT_INVALID_ATTRIBUTE', 'id 格式非法', lineNumber, 1),
+        );
       } else {
         id = attr.value;
       }
     } else if (attr.key === 'number') {
       if (kind !== 'sceneHeading') {
-        state.errors.push(errorDiagnostic('FORMAT_UNKNOWN_ATTRIBUTE', 'number 仅允许用于场景标题', lineNumber, 1));
+        state.errors.push(
+          errorDiagnostic('FORMAT_UNKNOWN_ATTRIBUTE', 'number 仅允许用于场景标题', lineNumber, 1),
+        );
       } else if (attr.value === '') {
-        state.errors.push(errorDiagnostic('FORMAT_INVALID_ATTRIBUTE', 'number 不能为空', lineNumber, 1));
+        state.errors.push(
+          errorDiagnostic('FORMAT_INVALID_ATTRIBUTE', 'number 不能为空', lineNumber, 1),
+        );
       } else {
         number = attr.value;
       }
     } else {
-      state.errors.push(errorDiagnostic('FORMAT_UNKNOWN_ATTRIBUTE', `未知属性 ${attr.key}`, lineNumber, 1));
+      state.errors.push(
+        errorDiagnostic('FORMAT_UNKNOWN_ATTRIBUTE', `未知属性 ${attr.key}`, lineNumber, 1),
+      );
     }
   }
 
@@ -172,7 +218,9 @@ function parseElement(
     noteAssignment(state, lineNumber);
   }
   if (state.seenIds.has(elementId)) {
-    state.errors.push(errorDiagnostic('FORMAT_DUPLICATE_ID', `元素 id 重复：${elementId}`, lineNumber, 1));
+    state.errors.push(
+      errorDiagnostic('FORMAT_DUPLICATE_ID', `元素 id 重复：${elementId}`, lineNumber, 1),
+    );
   } else {
     state.seenIds.add(elementId);
   }
@@ -256,7 +304,9 @@ export function parseScreenplay(text: string, options?: ParseOptions): ParseResu
       cursor = parseElement(line, cursor, lines, state, source);
       continue;
     }
-    state.errors.push(errorDiagnostic('FORMAT_UNKNOWN_TAG', '元素之前出现无法识别的内容', cursor + 1, 1));
+    state.errors.push(
+      errorDiagnostic('FORMAT_UNKNOWN_TAG', '元素之前出现无法识别的内容', cursor + 1, 1),
+    );
     cursor += 1;
   }
 
