@@ -103,6 +103,7 @@ const rawSchemas: Record<IpcInvokeChannel, z.ZodType<unknown>> = {
     traceId,
   }),
   'dialog:choose-directory': z.strictObject({ title: z.string().min(1).max(100), traceId }),
+  'draft:pick': z.strictObject({ traceId }),
 };
 
 /** 编译期覆盖全部 invoke 通道；Zod 可选字段的输出类型与 exactOptional 目标类型存在方差差异，这里统一收敛。 */

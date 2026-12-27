@@ -36,13 +36,15 @@ shared：IPC 线类型、Result 形状、纯常量
 | `src/core/model` | 领域模型：`Screenplay`、`ScriptElement`、`Project`；场次/对白组派生；不变量校验 | `element.ts`、`screenplay.ts`、`project.ts`、`derive-scenes.ts`、`invariants.ts` |
 | `src/core/screenplay-format` | `.screenplay` 语法、解析、序列化、属性/转义、自动 id、迁移链 | `parser.ts`、`serializer.ts`、`grammar.ts`、`migrations/index.ts` |
 | `src/core/layout` | 排版预设、文本换行、对白组、分页与 keep 规则 | `presets/us-feature.ts`、`paginate.ts`、`speech-groups.ts`、`wrap-text.ts` |
+| `src/core/import` | 粗稿纯文本启发式解析：格式推断、Markdown 清理、六类元素识别、置信度分级、issues 与统计；纯函数、无 IO、无网络 | `index.ts`、`draft-types.ts`、`heuristic-parser.ts`、`normalize.ts`、`build-result.ts` |
 | `src/application/ports` | 端口接口（只建在会替换的边界） | 见 §4 |
-| `src/application/use-cases` | 用例编排：项目、剧本、备份、导出；返回 `Result`，不抛异常 | `project/`、`script/`、`export/` |
+| `src/application/use-cases` | 用例编排：项目、剧本、备份、导出、粗稿选择与导入；返回 `Result`，不抛异常 | `project/`（含 `pick-draft.ts`、`import-draft.ts`）、`script/`、`export/` |
 | `src/application/errors` | `AppError`、错误码、面向用户文案映射 | `errors.ts`、`user-messages.ts` |
-| `src/main` | 主进程组合根、IPC handler、仓库适配器、项目目录注册表、原子写、备份轮转、日志、菜单、崩溃兜底 | `main.ts`、`ipc/`、`persistence/`、`project-registry/`、`logging/`、`export/` |
+| `src/main` | 主进程组合根、IPC handler、仓库适配器、项目目录注册表、原子写、备份轮转、日志、菜单、崩溃兜底 | `main.ts`、`ipc/`、`persistence/`、`project-registry/`、`logging/`、`export/`、`import/` |
+| `src/main/import` | 粗稿文件解码与 DOCX 提取：扩展名白名单、大小上限、编码探测、NUL/二进制拦截、DOCX 解压取正文；`MainDraftPicker` 系统对话框适配 | `draft-file.ts`、`main-draft-picker.ts` |
 | `src/preload` | `contextBridge` 暴露 `window.screenplay` 命名 API | `preload.ts` |
 | `src/renderer` | 页面、特性组件、编辑器适配、组合根、状态与 UI 原语 | `app/`、`pages/`、`features/`、`services/`、`stores/`、`ui/` |
-| `src/shared` | IPC 通道与载荷类型、命令目录、快捷键模型、错误码、纯常量 | `ipc.ts`、`command-catalog.ts`、`shortcut.ts`、`errors.ts`、`constants.ts` |
+| `src/shared` | IPC 通道与载荷类型、命令目录、快捷键模型、错误码、文件名规则、纯常量 | `ipc.ts`、`command-catalog.ts`、`shortcut.ts`、`errors.ts`、`file-name.ts`、`constants.ts` |
 
 ## 3. 编辑与保存数据流
 
@@ -68,12 +70,13 @@ dirty → 自动保存 / 手动保存用例 → IPC → 主进程原子写盘 �
 
 ## 4. 端口与适配器
 
-端口共 7 个，只建在真的会替换实现的边界；测试替身见 `tests/fixtures/`。
+端口只建在真的会替换实现的边界；测试替身见 `tests/fixtures/`。
 
 | 端口 | 职责 | 生产适配器 | 测试替身 |
 | --- | --- | --- | --- |
 | `ProjectRepository` | 项目/剧本的创建、读取、保存、删除、重命名、备份列表与读取 | 渲染进程 `IpcProjectRepository` → IPC → 主进程 `FsProjectRepository` | 内存仓库 / 临时目录仓库 |
 | `ProjectCatalog` | 项目目录注册表：列出、注册、重命名、移入回收站、在文件管理器中显示 | 主进程 `FsProjectCatalog`（JSON 注册表 + 目录扫描）；渲染进程 `IpcProjectCatalog` → IPC | 内存替身 `FakeProjectCatalog` |
+| `DraftPicker` | 选择并读取粗稿文件（txt/md/docx），返回不含绝对路径的内容载荷；用户取消返回 `null`（取消不是错误） | 主进程 `MainDraftPicker`（系统对话框 + 本地读取 + 文件层解析）；渲染进程 `IpcDraftPicker` → IPC `draft:pick` | 内存假端口 |
 | `Logger` | 提交结构化日志事件（不携带正文、标题、作者、绝对路径） | 渲染进程 `IpcLogger` → IPC `log:append` → 主进程 `FileLogger` | 内存 logger |
 | `ErrorReporter` | 未捕获异常/崩溃/重试后仍失败的上报；一期无真实后端 | 渲染进程 `RendererErrorReporter`（开启后写本地 `error_report.queued`） | 记录型 reporter |
 | `PdfExporter` | 由打印 HTML 生成 PDF 文件 | 主进程 `PrintPdfExporter`（隐藏窗口加载 HTML → `printToPDF`） | 假导出器 |
@@ -115,6 +118,7 @@ dirty → 自动保存 / 手动保存用例 → IPC → 主进程原子写盘 �
 | `settings:get` | 空对象 | `AppSettings` |
 | `settings:update` | 设置补丁、`traceId` | `AppSettings` |
 | `dialog:choose-directory` | 对话框标题、`traceId` | `{ path: string \| null }` |
+| `draft:pick` | `{ traceId }` | `DraftFilePayload \| null`；用户取消为 `null`；仅回传基础文件名/格式/文本/字节数/编码，不回传绝对路径；E2E 经环境变量 `SCREENPLAY_E2E_PICK_DRAFT` 注入文件路径绕过原生对话框 |
 
 ### 5.2 事件通道（main → renderer）
 
@@ -135,15 +139,16 @@ dirty → 自动保存 / 手动保存用例 → IPC → 主进程原子写盘 �
 - 覆盖已有文件前先把旧版本复制到 `.backup/<scriptId>/`；备份失败则不覆盖原文件。
 - 应用菜单由 `buildAppMenu` 生成，菜单项与命令 ID 从命令目录读取；菜单命令经 `menu:command` 下发。
 - 崩溃兜底：主进程 `uncaughtException` / `unhandledRejection`、渲染进程 `render-process-gone` 均记录结构化 error 日志；不退出进程。
+- 粗稿文件选择/读取收口在主进程 `MainDraftPicker`：弹系统对话框（或 E2E 环境变量 `SCREENPLAY_E2E_PICK_DRAFT` 注入路径），读取字节后经纯函数 `parseDraftFile` 做扩展名白名单、大小上限、编码探测、NUL/二进制拦截与 DOCX 提取；只回传基础文件名与文本内容，不暴露绝对路径。
 - 窗口关闭保护：有待保存内容或保存失败/冲突时，`beforeunload` 阻止卸载并弹出确认。
 
 ## 7. 测试分层
 
 | 层级 | 工具 | 重点 | 位置 |
 | --- | --- | --- | --- |
-| 单元：core | Vitest | 格式黄金样例、错误样例、随机往返；迁移；派生场景/对白组；固定测量表分页快照与 keep 规则 | `tests/unit/core/` |
+| 单元：core | Vitest | 格式黄金样例、错误样例、随机往返；迁移；派生场景/对白组；固定测量表分页快照与 keep 规则；粗稿启发式解析与置信度分级 | `tests/unit/core/`（含 `import/`） |
 | 命令：无头编辑器 | Vitest + ProseMirror `EditorState` | 类型转换保留 id/文本、一步撤销；Enter 下一类型表；块内拆分；上下移动；索引 0/中间/末尾插入 | `tests/unit/editor/` |
-| 单元：application / shared | Vitest | 用例编排、错误码文案、命令目录、快捷键模型、文件名校验 | `tests/unit/application/`、`tests/unit/shared/` |
+| 单元：application / shared | Vitest | 用例编排、错误码文案、命令目录、快捷键模型、文件名校验；粗稿选择/导入用例与重名副本 | `tests/unit/application/`、`tests/unit/shared/` |
 | 集成 | Vitest + 临时目录 | 项目创建与扫描、原子写、备份轮转、读写失败映射、冲突、IPC 契约、日志与诊断包 | `tests/integration/` |
 | 组件 | React Testing Library | 保存状态机、间隙右键插入、块右键转换元素、两菜单互斥、只读不拦截、快捷键提示来自注册表、错误边界与对话框 | `tests/component/` |
 | E2E | Playwright `_electron` | 建项目 → 建剧本 → 输入六类元素 → 转换 → 间隙插入 → 撤销/移动 → 保存重开一致 → 导出 PDF | `tests/e2e/` |

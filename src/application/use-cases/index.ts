@@ -9,6 +9,8 @@ export * from './project/list-scripts';
 export * from './project/create-script';
 export * from './project/delete-script';
 export * from './project/rename-script';
+export * from './project/pick-draft';
+export * from './project/import-draft';
 export * from './script/load-script';
 export * from './script/save-script';
 export * from './script/recover-backup';

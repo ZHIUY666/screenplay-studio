@@ -1,7 +1,7 @@
 import type { ElementKind, ScriptElement } from '@core/model/element';
 import type { Screenplay } from '@core/model/screenplay';
 import { history } from 'prosemirror-history';
-import { EditorState, TextSelection, type Transaction } from 'prosemirror-state';
+import { EditorState, TextSelection, type Plugin, type Transaction } from 'prosemirror-state';
 import { screenplayToDoc } from '@renderer/features/script-editor/editor/mapping';
 import { editorSchema } from '@renderer/features/script-editor/editor/schema';
 
@@ -33,6 +33,22 @@ export function stateFrom(
         ? TextSelection.atStart(doc)
         : new TextSelection(doc.resolve(selection), doc.resolve(selection));
   return EditorState.create({ doc, selection: sel, plugins: [history()] });
+}
+
+/** 按给定插件构造状态（含 appendTransaction 插件链路，便于模拟真实视图）。 */
+export function stateWithPlugins(
+  elements: ScriptElement[],
+  plugins: readonly Plugin[],
+  selection: 'start' | 'end' | number = 'start',
+): EditorState {
+  const doc = screenplayToDoc(makeScreenplay(elements), editorSchema);
+  const sel =
+    selection === 'end'
+      ? TextSelection.atEnd(doc)
+      : selection === 'start'
+        ? TextSelection.atStart(doc)
+        : new TextSelection(doc.resolve(selection), doc.resolve(selection));
+  return EditorState.create({ doc, selection: sel, plugins: [...plugins] });
 }
 
 export interface AppliedCommand {

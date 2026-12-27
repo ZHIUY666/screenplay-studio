@@ -248,6 +248,9 @@
 }
 
 .ws-sidebar-footer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
   padding-top: var(--ui-space-2);
   border-top: 1px solid var(--ui-color-border);
 }
@@ -286,6 +289,11 @@
   border-left: 1px solid var(--ui-color-border);
   padding: var(--ui-space-3);
   background: var(--ui-color-panel);
+}
+
+/* 预览中场景标题粗体：纯渲染层样式，不进入排版测量与分页计算。 */
+.sp-line-preview.sp-kind-sceneHeading {
+  font-weight: 700;
 }
 
 /* ---- 空态 ---- */

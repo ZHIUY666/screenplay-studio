@@ -460,3 +460,78 @@
   - 工具栏：`[data-testid="editor-toolbar"]`、`.sp-toolbar`、`.editor-toolbar` 计数均为 0，`.ws-editor-area button` 为 0；顶栏导出 PDF / 更多 / 侧栏开关仍在；`scrollWidth === innerWidth === 1440` 无横向溢出。
   - 转换菜单：右键第二块（选区停在第一块）弹出 `convert-menu`，标题「转换元素」，六项 01–06，当前项（动作）带「当前」徽标与高亮，Esc 后焦点回到 `.sp-editor`（`ProseMirror-focused`）。
 - 未执行 `pack:win`（由主控另行打包）；未改 `tests/剧本/测试1`；未引入新依赖。
+
+---
+
+## Round 4 实施记录（2026-12-27）｜编辑页观感、场号自动排列与粗稿导入
+
+> 本轮由并行 subagent 分片实施；文档整合者只改 Own 文档。预览 UI（Part 2c）由并行代理落地，组件/E2E 测试与最终计数以集成验收记录为准。
+
+### A. Part 1 编辑页观感与场号（N3）
+
+- **当前元素选择框**：`currentBlockPlugin` + `.sp-block.sp-block-current` 浅色高亮（`--ui-color-current-block-bg`）与块左缘外侧 8px 的 `::after` 2px 朱砂竖线（`position: relative; left: -8px; top: 0; bottom: 0; width: 2px; pointer-events: none`）；`.sp-editor:focus,:focus-visible{outline:none}`，删除 `.sp-block:focus`；高亮与竖线跟随光标、右键菜单、IME 输入、撤销/重做与只读状态，同时只标一个块，不引起布局跳动。
+- **场景标题粗体**：编辑区、分页预览与打印/PDF 纯 CSS `font-weight: 700`；不改排版测量、分页规则与黄金样例数值。
+- **场号自动排列**：`sceneNumberAutoFillPlugin` 空号按出现顺序补齐、保留手写值；`sceneNumberDecorationsPlugin` 给标题块写 `data-scene-number`，编辑区左侧悬挂显示 `1.`，不进入正文与复制；命令 `element.renumberScenes`（「重排场号」）按出现顺序覆盖为 1..N、整次重排一步可撤销；入口为编辑页「更多」菜单（`renumber-scenes-button`）与应用菜单「元素」子菜单；`COMMAND_CATALOG` 新增该命令（`editor` 作用域、`menuVisible: true`、`toolbarVisible: false`、无快捷键）。
+- Part 1 相关规范文档已由其代理更新：`docs/spec/editor-and-shortcuts.md`、`docs/spec/screenplay-format.md`、`docs/spec/us-feature-layout.md`、`docs/ui/ui-design-system.md`，本轮不重复修改。
+- 测试覆盖：无头编辑器/组件测试与 E2E `tests/e2e/editor-current-block-scene.spec.ts`（3 用例，本轮未执行）；具体计数以最终验收记录为准。
+
+### B. Part 2a core 粗稿解析器
+
+- `src/core/import/**`：`parseRoughDraft` 与 `draft-types.ts`（`DraftSourceFormat` / `DraftElement` / `DraftParseIssue` / `DraftParseStats` / `DraftParseResult` / `DraftParseOptions` / `DraftEnhancer`）、`heuristic-parser.ts`、`normalize.ts`、`build-result.ts`、`index.ts`；纯函数、离线、无 IO、无时间与随机数、无新依赖。
+- `DraftEnhancer` 为可选增强器扩展点：默认离线链路不调用；后续接入可选 AI / 规则增强须由调用方显式注入，并在用户明确开启后才允许联网；实现方自行负责隐私告知、输出校验与错误处理。
+- 测试：`tests/unit/core/import/` 共 **39 用例**（`parse-rough-draft.test.ts`、`markdown.test.ts`、`edge-cases.test.ts`）。
+
+### C. Part 2b IPC / 端口 / 用例
+
+- 共享类型 `DraftFilePayload`（`@shared/types`）：基础文件名、`format`、`text`、`sizeBytes`、`encoding`；不回传绝对路径。
+- IPC 通道 `draft:pick`：请求 `{ traceId }`，响应 `DraftFilePayload | null`；用户取消返回 `null`（取消不是错误）；Zod 契约 `src/main/ipc/contract.ts`，主进程 handler `src/main/ipc/handlers.ts`；E2E 经环境变量 `SCREENPLAY_E2E_PICK_DRAFT` 注入文件路径，绕过原生文件对话框。
+- 端口 `src/application/ports/draft-picker.ts`（`DraftPicker`）；渲染进程 `src/renderer/services/draft-picker.ts`（`IpcDraftPicker`）；主进程 `src/main/import/{draft-file.ts,main-draft-picker.ts}`（扩展名白名单、大小上限、编码探测、NUL/二进制拦截、DOCX 提取）。
+- 用例：`src/application/use-cases/project/pick-draft.ts`（取消不记错误日志；端口失败记 `draft.pick_failed` warn，仅 `traceId` / `errorCode`）；`import-draft.ts`（标题 ≤200 字符、元素 ≤5000、单元素文本 ≤20000、总文本 ≤2,000,000；类型合法性校验；场景标题按出现顺序编号 1..N；不变量校验；重名自动 -2 / -3；并发 `FS_ALREADY_EXISTS` 重新列表并重算文件名重试一次；成功记 `script.imported`）。
+- 新错误码 5 个 `IMPORT_*`（`src/shared/errors.ts`、`src/application/errors/user-messages.ts`）；新日志事件 4 个（`draft.pick_failed`、`script.import_rejected`、`script.import_failed`、`script.imported`，字段与级别见 `docs/ops/observability.md` §2.2 / §2.3）；`uniqueScriptFileName` 下沉 `src/shared/file-name.ts`（renderer `file-name-utils.ts` 保留 re-export）。
+- 测试替身：`tests/fixtures/application-fakes.ts` `FakeDraftPicker`；用例测试 `tests/unit/application/project/pick-draft.test.ts`、`import-draft.test.ts`；文件名校验 `tests/unit/shared/file-name.test.ts`。
+
+### D. Part 2c 导入预览 UI（产品层设计，以最终集成为准）
+
+- 入口：编辑页侧栏「导入剧本…」次按钮（`import-draft-button`，位于 `new-script-button` 下方）与顶栏「更多」菜单项（`import-draft-menu-item`）。
+- 对话框 `src/renderer/features/project/import-draft-dialog.tsx`：标题「导入粗稿」；来源文件名/格式/统计、剧本标题输入、目标文件名预览（`uniqueScriptFileName`）、可滚动元素列表（序号、六类类型下拉可改、文本、置信度高/中/低、低置信高亮、删除按钮）、issues 提示、取消/「导入并打开」。
+- 流程：`pickDraft()` → 取消无动作 → `parseRoughDraft` → 无元素 toast 报错 → 打开预览 → 确认：先 flush 当前文档并做冲突/错误保护 → `importDraft` → 成功刷新列表 → `openScript(newFileName)` 自动打开 → toast「已导入剧本」；失败保留对话框可重试、不切走当前文档；取消不产生文件。
+- 组件测试 `tests/component/app/import-draft-dialog.test.tsx`（15 用例）、`workspace-import-draft.test.tsx`（7 用例）；E2E `tests/e2e/import-draft.spec.ts`（3 用例，本轮未执行，由集成验收跑通）。
+
+### 验证结果（本轮）
+
+- `npx vitest run tests/unit/docs` 全绿（4 文件 14 测试；observability 补 4 个事件与 5 个 `IMPORT_*` 错误码）。
+- 未运行 typecheck / lint / build / E2E，未执行 `pack:win`；未改源码、测试与 `package.json`，未新增 npm 依赖，未改 `tests/剧本/测试1`。最终全量验证与打包由主控在集成验收阶段执行。
+
+### 集成验收记录（协调方，2026-12-27）
+
+- `npm run verify` 通过（exit 0）：tsc 0 错误、eslint 0 问题、vitest **82 文件 / 597 用例**全绿（Round 3 基线 72 / 477；新增 10 个测试文件：`tests/unit/core/import/` 3 个、`tests/unit/main/draft-file.test.ts`、`tests/unit/application/project/{import-draft,pick-draft}.test.ts`、`tests/unit/editor/{current-block,scene-number}.test.ts`、`tests/component/app/{import-draft-dialog,workspace-import-draft}.test.tsx`）。
+- `npm run test:e2e` 通过（exit 0）：**15 用例**全过（Round 3 基线 9 + `editor-current-block-scene.spec.ts` 3 + `import-draft.spec.ts` 3），退出后残留 Electron 进程为 0。
+- 集成期修正：① `editor.css` 的 `.sp-editor:focus, :focus-visible` 补 `outline-width: 0`（`outline: none` 只把 style 置为 none，计算宽度仍为 2.4px），实测 `outlineStyle=none`、`outlineWidth=0px`；② `tests/e2e/import-draft.spec.ts` 目标文件名断言由 `toHaveText` 改为 `toContainText`（DOM 文本含「将保存为：」前缀）。
+- 真机行为与视觉复核（Playwright Electron，视口 1346×798）：编辑区根无整列 outline；`.sp-block-current` 唯一且与光标块一致（`box-shadow: rgb(168, 68, 46) 2px 0 0 0 inset`）；三个场景标题 `font-weight: 700`，`data-scene-number` 依次为 `1` / `12A` / `2`（空号回落顺序号、手写值保留），伪元素 `"1."` 宽 19.21px、`margin-right` 9.6px，悬在标题左侧（落点 x≈500.4，位于 `.ws-editor-area` 左界 272 之内、不被裁剪），`scrollWidth === innerWidth === 1346`；打开后未编辑时磁盘文件字节不变（不静默写回场号）；分页预览 3 行场景标题权重均为 700、无横向滚动；导入对话框 520×581.6 位于视口内，6 行（场景标题/动作/角色名/对白/表演提示/动作），置信度 高/中/高/高/高/中，元素列表 `clientHeight 280 / scrollHeight 338` 可滚动，标题默认取自文件名「粗稿」，目标文件名预览「将保存为：粗稿.screenplay」；侧栏可见「新建剧本」「导入剧本…」。
+- 清理与边界：已删除 Playwright `test-results/` 与临时目录；`git status` 仅包含本轮预期源码/测试/文档改动，无临时文件；未改 `tests/剧本/测试1`；未执行 `pack:win`（由主控统一打包）。复核截图位于 `C:\Users\19612\AppData\Local\Temp\sp-r5-visual\`（`r5-editor-current-block.png`、`r5-preview.png`、`r5-import-dialog.png`）。
+
+### 验收后 UI 调整（R5.1）
+
+**背景**：Round 4 真机复核发现，当前块朱砂竖线原以 `.sp-block.sp-block-current { box-shadow: inset 2px 0 0 var(--ui-color-accent) }` 贴在块左缘，与首字视觉重叠；验收后按用户反馈把竖线移到块外，并补一层轻量浅色高亮。
+
+**改动与最终方案**：
+
+- 新增 token `--ui-color-current-block-bg: rgba(168, 68, 46, 0.06)`（`src/renderer/ui/tokens.css`，位于 accent/selection 一组；一期 light 单主题，暗色为 [P2] 预留）。
+- `src/renderer/features/script-editor/editor.css`：删除原 inset `box-shadow`；`.sp-block.sp-block-current` 设 `position: relative`、`background: var(--ui-color-current-block-bg)`、`border-radius: 2px`；`::after` 绝对定位绘制竖线：`left: -8px; top: 0; bottom: 0; width: 2px; background: var(--ui-color-accent); border-radius: 1px; pointer-events: none`。未加 border/padding/margin/位移/额外 DOM，不改变文字位置、宽、缩进、行高、间隙与布局。
+- 场景标题既有 `::before` 悬挂场号规则（`right: 100%; margin-right: 0.6em`）保持不变；竖线用 `::after`，二者互不冲突。
+- 几何计算：竖线占块左缘 `[-8, -6]px`；场号右缘 = 块左缘 − 0.6em ≈ 块左缘 − 9.6px（12pt = 16px），`-9.6 ≤ -8`，无重叠。未采用 `-10px`（竖线区间 `[-10, -8]` 会与场号右缘 `-9.6` 碰撞 0.4px）。
+- 插件逻辑未改：`currentBlockPlugin` 的 Decoration（唯一当前块、跨块只标起始块、空文档无装饰、只读同样指示）保持原样；`.sp-gap::after` 只作用于间隙挂件，与当前块 `::after` 选择器不冲突。
+- 涉及文件：`src/renderer/ui/tokens.css`、`src/renderer/features/script-editor/editor.css`、`tests/e2e/editor-current-block-scene.spec.ts`；文档同步 `docs/ui/ui-design-system.md`、`docs/spec/editor-and-shortcuts.md`、`docs/spec/us-feature-layout.md`、`docs/product/scope-and-acceptance.md`、`README.md`、`CHANGELOG.md`、本文件。
+- E2E 断言更新：`boxShadow === 'none'`、背景色精确匹配 `rgba(168, 68, 46, 0.06)`、`::after` 为 absolute / 宽 2px / 底色 `rgb(168, 68, 46)` / `left -8px` / `top`、`bottom` 0px / `pointer-events: none`；首字左缘 ≥ 竖线右缘；标题块 `::before` 场号右缘 ≤ 竖线左缘；点击前后编辑区几何不变、动作块宽 6in（576px）、无横向滚动。
+- 验证结果（实施者）：本轮仅执行 `tsc --noEmit`、ESLint、Vitest（`tests/unit/editor`、`tests/component/script-editor`、`tests/unit/docs`，15 文件 / 101 用例）与 prettier 检查；最终全量验证与真机复核由协调方执行。
+
+**协调方验收记录（2026-12-27）**：
+
+- `npm run verify` 通过（exit 0）：tsc 0 错误、eslint 0 问题、vitest **82 文件 / 597 用例**全绿（与 Round 4 集成验收基线一致，本轮未增删用例，仅改写 `tests/e2e/editor-current-block-scene.spec.ts` 首条用例断言）。
+- `npm run test:e2e` 通过（exit 0）：**15 passed**（含「当前块浅色高亮与块外竖线跟随光标、编辑区无全局 outline、场景标题粗体与悬挂场号」），退出后残留 Electron 进程为 0；已删除 `test-results/` 与临时目录。
+- 真机复核（Playwright Electron，视口 1346×798，`C:\Users\19612\AppData\Local\Temp\sp-r6-visual\`）：
+  - 动作块为当前块：`.sp-block-current` 唯一（`sp-block sp-kind-action sp-block-current`），`box-shadow: none`、`background-color: rgba(168, 68, 46, 0.06)`、`border-radius: 2px`、`position: relative`；`::after` 计算值 `content ""`、`position: absolute`、`left: -8px`、`top/bottom: 0px`、`width: 2px`、`height: 16px`（= 块高）、`background-color: rgb(168, 68, 46)`、`border-radius: 1px`、`pointer-events: none`；块 `rect.left = 529.2`，竖线占 `[521.2, 523.2]`（块外左侧 8px），首字「白」左缘 529.2 ≥ 竖线右缘 523.2（间距 6px），无重叠。
+  - 场景标题为当前块：`data-scene-number = "1"`、`::before` 内容 `"1."`、宽 19.21px、`margin-right: 9.6px`，场号占 `[500.39, 519.6]`，竖线占 `[521.2, 523.2]`，场号右缘 519.6 ≤ 竖线左缘 521.2（间隙 1.6px），无碰撞；首字「I」左缘 529.2。
+  - 对白块为当前块：块 `left = 740.4`、宽 336px（3.5in），竖线占 `[732.4, 734.4]`，高亮仅覆盖对白元素块自身范围。
+  - 编辑区根 `outline-style: none`、`outline-width: 0px`；`scrollWidth === innerWidth === 1346`；点击切换块前后所有 `.sp-block` 的 `left/top/width/height` 完全一致（布局零位移）；跨块扩选时 `.sp-block-current` 仍唯一且为起始块；打开后未编辑磁盘文件不变。
+  - 截图：`r6-action-current.png`（动作块当前：块外竖线 + 浅色高亮）、`r6-sceneheading-current.png` / `r6-sceneheading-zoom.png`（场景标题当前：场号「1.」、“|”竖线、粗体标题，互不碰撞）、`r6-dialogue-current.png`（对白块当前）。

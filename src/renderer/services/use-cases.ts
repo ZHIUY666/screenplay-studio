@@ -8,6 +8,9 @@ import { listScripts as listScriptsUseCase } from '@application/use-cases/projec
 import { createScript as createScriptUseCase } from '@application/use-cases/project/create-script';
 import { deleteScript as deleteScriptUseCase } from '@application/use-cases/project/delete-script';
 import { renameScript as renameScriptUseCase } from '@application/use-cases/project/rename-script';
+import { pickDraft as pickDraftUseCase } from '@application/use-cases/project/pick-draft';
+import { importDraft as importDraftUseCase } from '@application/use-cases/project/import-draft';
+import type { ImportDraftElement, ImportDraftOutcome } from '@application/use-cases/project/import-draft';
 import { loadScript as loadScriptUseCase } from '@application/use-cases/script/load-script';
 import { saveScript as saveScriptUseCase } from '@application/use-cases/script/save-script';
 import { recoverBackup as recoverBackupUseCase } from '@application/use-cases/script/recover-backup';
@@ -20,6 +23,7 @@ import type { RecoverBackupOutcome } from '@application/use-cases/script/recover
 import type {
   Clock,
   DiagnosticsExporter,
+  DraftPicker,
   IdGenerator,
   Logger,
   PdfExporter,
@@ -29,6 +33,7 @@ import type {
 import type { Screenplay } from '@core/model/screenplay';
 import type {
   DiagnosticsExportPayload,
+  DraftFilePayload,
   FileStamp,
   ManagedProjectSummary,
   OpenedProject,
@@ -75,12 +80,19 @@ export interface UseCases {
     scriptId: string;
     backupFileName: string;
   }): Promise<Result<RecoverBackupOutcome>>;
+  pickDraft(): Promise<Result<DraftFilePayload | null>>;
+  importDraft(input: {
+    dir: string;
+    title: string;
+    elements: readonly ImportDraftElement[];
+  }): Promise<Result<ImportDraftOutcome>>;
   exportPdf(input: { html: string; suggestedFileName: string }): Promise<Result<PdfExportPayload>>;
   exportDiagnostics(): Promise<Result<DiagnosticsExportPayload>>;
 }
 
 export interface UseCaseDeps {
   readonly projects: ProjectRepository;
+  readonly draftPicker: DraftPicker;
   readonly logger: Logger;
   readonly ids: IdGenerator;
   readonly clock: Clock;
@@ -91,7 +103,7 @@ export interface UseCaseDeps {
 
 /** 绑定应用层用例到渲染进程依赖；traceId 由这里统一生成。 */
 export function bindUseCases(deps: UseCaseDeps): UseCases {
-  const { projects, logger, ids, clock, pdfExporter, diagnosticsExporter, catalog } = deps;
+  const { projects, draftPicker, logger, ids, clock, pdfExporter, diagnosticsExporter, catalog } = deps;
   const projectDeps = { projects, logger, ...(catalog !== undefined ? { catalog } : {}) };
   return {
     async createProject({ parentDir, name }) {
@@ -164,6 +176,14 @@ export function bindUseCases(deps: UseCaseDeps): UseCases {
       const traceId = ids.nextTraceId();
       return recoverBackupUseCase({ dir, scriptId, backupFileName, traceId }, { projects, logger, ids, clock });
     },
+    async pickDraft() {
+      const traceId = ids.nextTraceId();
+      return pickDraftUseCase({ traceId }, { draftPicker, logger });
+    },
+    async importDraft({ dir, title, elements }) {
+      const traceId = ids.nextTraceId();
+      return importDraftUseCase({ dir, title, elements, traceId }, { projects, logger, ids, clock });
+    },
     async exportPdf({ html, suggestedFileName }) {
       const traceId = ids.nextTraceId();
       return exportPdfUseCase({ html, suggestedFileName, traceId }, { pdfExporter, logger });
@@ -174,3 +194,5 @@ export function bindUseCases(deps: UseCaseDeps): UseCases {
     },
   };
 }
+
+export type { ImportDraftElement, ImportDraftOutcome } from '@application/use-cases/project/import-draft';

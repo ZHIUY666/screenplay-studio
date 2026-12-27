@@ -5,6 +5,7 @@ import type {
   AppSettings,
   BackupInfo,
   DiagnosticsExportPayload,
+  DraftFilePayload,
   LogRecord,
   ManagedProjectSummary,
   OpenedProject,
@@ -144,6 +145,9 @@ export interface FakeBridgeOverrides {
     readonly title: string;
     readonly traceId: string;
   }) => IpcResponse<{ path: string | null }> | Promise<IpcResponse<{ path: string | null }>>;
+  readonly draftPick?: (input: {
+    readonly traceId: string;
+  }) => IpcResponse<DraftFilePayload | null> | Promise<IpcResponse<DraftFilePayload | null>>;
   readonly exportPdf?: (input: {
     readonly html: string;
     readonly suggestedFileName: string;
@@ -283,6 +287,12 @@ export function createFakeBridge(overrides: FakeBridgeOverrides = {}): {
       chooseDirectory: async (input) => {
         record('dialog.chooseDirectory', input);
         return overrides.chooseDirectory ? overrides.chooseDirectory(input) : OK({ path: '/tmp/picked' });
+      },
+    },
+    draft: {
+      pick: async (input) => {
+        record('draft.pick', input);
+        return overrides.draftPick ? overrides.draftPick(input) : OK(null);
       },
     },
     events: {

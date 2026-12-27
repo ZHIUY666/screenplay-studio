@@ -35,6 +35,14 @@
   caret-color: var(--ui-color-accent);
 }
 
+/* 全局 :focus-visible 焦点环不套在编辑区根节点上（焦点态由当前块高亮与竖线指示）。 */
+.sp-editor:focus,
+.sp-editor:focus-visible {
+  outline: none;
+  outline-width: 0;
+  outline-offset: 0;
+}
+
 .sp-editor ::selection {
   background: var(--ui-color-selection);
 }
@@ -45,12 +53,42 @@
   width: 6in;
 }
 
-/* 当前块：左侧 2px 朱砂竖线，不改变文字布局 / 行高 / 缩进。 */
-.sp-block:focus {
-  box-shadow: inset 2px 0 0 var(--ui-color-accent);
+/* 当前块：块外左侧 2px 朱砂竖线 + 轻微浅色高亮；不改变文字位置 / 行高 / 缩进 / 盒宽与布局。 */
+.sp-block.sp-block-current {
+  position: relative;
+  background: var(--ui-color-current-block-bg);
+  border-radius: 2px;
 }
 
-.sp-kind-sceneHeading { margin-left: 0; }
+.sp-block.sp-block-current::after {
+  content: '';
+  position: absolute;
+  left: -8px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--ui-color-accent);
+  border-radius: 1px;
+  pointer-events: none;
+}
+
+/* 场景标题：粗体；场号以悬挂伪元素落在稿纸左留白区，不进模型 / 复制文本 / 行盒宽度。 */
+.sp-kind-sceneHeading {
+  position: relative;
+  margin-left: 0;
+  font-weight: 700;
+}
+
+.sp-kind-sceneHeading[data-scene-number]::before {
+  content: attr(data-scene-number) ".";
+  position: absolute;
+  right: 100%;
+  top: 0;
+  margin-right: 0.6em;
+  white-space: nowrap;
+  font-weight: 700;
+  pointer-events: none;
+}
 .sp-kind-action { margin-left: 0; }
 .sp-kind-character { margin-left: 2.2in; width: 2.3in; }
 .sp-kind-parenthetical { margin-left: 1.6in; width: 1.2in; }

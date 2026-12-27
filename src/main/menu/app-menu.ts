@@ -64,6 +64,8 @@ export function buildAppMenu(deps: AppMenuDeps): Menu {
         commandItem('element.insertBetween', deps),
         commandItem('element.moveUp', deps),
         commandItem('element.moveDown', deps),
+        { type: 'separator' },
+        commandItem('element.renumberScenes', deps),
       ],
     },
     {

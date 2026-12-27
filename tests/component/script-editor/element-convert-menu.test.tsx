@@ -97,7 +97,7 @@ describe('右键元素转换菜单', () => {
     expect(latest.elements[0]?.id).toBe('e1');
   });
 
-  it('sceneHeading 的 number 转换后清空，转回 sceneHeading 不保留 number', () => {
+  it('sceneHeading 的 number 转换后清空；转回 sceneHeading 由自动补齐获得顺序号', () => {
     const onChange = vi.fn();
     const { container } = render(
       <ScriptEditor
@@ -119,7 +119,8 @@ describe('右键元素转换菜单', () => {
     latest = onChange.mock.calls.at(-1)?.[0] as Screenplay;
     const firstHeading = latest.elements[0] as ScriptElement & { number?: string };
     expect(firstHeading.kind).toBe('sceneHeading');
-    expect(firstHeading.number).toBeUndefined();
+    // 自动补齐：空标题按出现顺序获得序号。
+    expect(firstHeading.number).toBe('1');
   });
 
   it('一步撤销回到原类型与原 id/文本', () => {

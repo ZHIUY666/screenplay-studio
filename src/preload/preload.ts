@@ -44,6 +44,9 @@ const bridge: ScreenplayBridge = {
   dialog: {
     chooseDirectory: (input) => ipcRenderer.invoke(IPC_CHANNELS.dialogChooseDirectory, input),
   },
+  draft: {
+    pick: (input) => ipcRenderer.invoke(IPC_CHANNELS.draftPick, input),
+  },
   events: {
     onMenuCommand: (listener) => {
       const handler = (_event: IpcRendererEvent, commandId: unknown): void => {

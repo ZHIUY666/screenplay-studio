@@ -79,6 +79,18 @@ export interface SaveScriptPayload {
   readonly savedAtMs: number;
 }
 
+/** 粗稿文件选择/读取结果（主进程读取用户经系统对话框选中的文件后回传内容，不回传绝对路径）。 */
+export interface DraftFilePayload {
+  /** 仅基础文件名（不含目录）。 */
+  readonly fileName: string;
+  readonly format: 'txt' | 'md' | 'docx';
+  /** 文本内容（docx 为主进程提取后的纯文本；text 格式为解码后的文本）。 */
+  readonly text: string;
+  /** 原始文件字节数。 */
+  readonly sizeBytes: number;
+  readonly encoding: 'utf-8' | 'gb18030' | 'utf-16le' | 'utf-16be' | 'docx';
+}
+
 /** `script:rename` 的响应值。 */
 export interface RenameScriptPayload {
   readonly summary: ScriptSummary;

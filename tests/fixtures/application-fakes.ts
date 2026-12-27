@@ -1,5 +1,6 @@
 import type { Clock } from '@application/ports/clock';
 import type { DiagnosticsExporter } from '@application/ports/diagnostics-exporter';
+import type { DraftPicker } from '@application/ports/draft-picker';
 import type { IdGenerator } from '@application/ports/id-generator';
 import type { Logger } from '@application/ports/logger';
 import type { PdfExporter } from '@application/ports/pdf-exporter';
@@ -21,6 +22,7 @@ import { createAppError } from '@application/errors/app-error';
 import type { AppError, ErrorCode } from '@shared/errors';
 import type {
   DiagnosticsExportPayload,
+  DraftFilePayload,
   FileStamp,
   LogEventInput,
   ManagedProjectSummary,
@@ -346,5 +348,16 @@ export class FakeProjectCatalog implements ProjectCatalog {
   async revealProject(input: { readonly dir: string; readonly traceId: string }): Promise<Result<null>> {
     this.track('revealProject', input);
     return this.revealProjectResult;
+  }
+}
+
+/** 假粗稿文件选择端口：记录调用，可定制成功 / 取消 / 失败结果。 */
+export class FakeDraftPicker implements DraftPicker {
+  readonly calls: Array<{ readonly traceId: string }> = [];
+  result: Result<DraftFilePayload | null> = ok(null);
+
+  async pickDraft(input: { readonly traceId: string }): Promise<Result<DraftFilePayload | null>> {
+    this.calls.push({ traceId: input.traceId });
+    return this.result;
   }
 }

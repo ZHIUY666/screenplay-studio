@@ -1,4 +1,5 @@
 import type { Logger } from '@application/ports/logger';
+import { createAppError } from '@application/errors';
 import type { Screenplay } from '@core/model/screenplay';
 import { createEmptyScreenplay } from '@core/model/screenplay';
 import { ok, err, type Result, type ScriptSummary } from '@shared/types';
@@ -88,6 +89,12 @@ function defaultUseCases(bridge: ScreenplayBridge): UseCases {
     },
     async recoverBackup() {
       return ok({ screenplay: TEST_SCREENPLAY, text: '', backupFileName: 'backup.screenplay', warnings: [] });
+    },
+    async pickDraft() {
+      return ok(null);
+    },
+    async importDraft() {
+      return err(createAppError({ code: 'SYSTEM_INVALID_INPUT', traceId: TRACE }));
     },
     async exportPdf() {
       return ok({ filePath: null });

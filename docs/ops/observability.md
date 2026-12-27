@@ -70,15 +70,26 @@
 | `script.backup_recovered` | info | 备份恢复成功 |
 | `script.backup_failed` | error | 备份读取/恢复失败 |
 | `script.list_failed` | error | 扫描剧本目录失败 |
+| `script.import_rejected` | warn | 粗稿导入被输入校验拒绝（标题/元素/类型/长度不合法，`errorCode` 为 `SYSTEM_INVALID_INPUT`）；不产生文件 |
+| `script.import_failed` | error / 按仓库错误级别 | 粗稿导入构造、校验或落盘失败；带 `scriptId` 与 `errorCode`，不变量校验失败为 `error`，文件系统失败按 `levelForRepoError` 映射 |
+| `script.imported` | info | 粗稿导入成功（带 `scriptId`、`durationMs`） |
 
-### 2.3 格式
+### 2.3 粗稿导入
+
+| 事件名 | 级别 | 含义 |
+| --- | --- | --- |
+| `draft.pick_failed` | warn | 粗稿文件选择/读取失败（对话框外的端口错误、文件读取/解码/格式校验失败）；仅记 `traceId` 与 `errorCode`，不记文件名、路径与正文 |
+
+> 粗稿导入链路的安全边界：用户取消选择不记错误日志；`draft.pick_failed` 不带文件名、路径、正文；`script.imported` 只带 `scriptId` 与 `durationMs`；导入失败/拒绝事件不带标题、文件名、目录与正文。
+
+### 2.4 格式
 
 | 事件名 | 级别 | 含义 |
 | --- | --- | --- |
 | `format.parse_failed` | warn | 剧本解析失败（带 `errorCode`），进入只读修复视图 |
 | `format.ids_assigned` | info | 缺失的 `id` 已由应用补齐 |
 
-### 2.4 导出
+### 2.5 导出
 
 | 事件名 | 级别 | 含义 |
 | --- | --- | --- |
@@ -91,7 +102,7 @@
 | `export.diagnostics_failed` | error | 诊断包导出用例失败 |
 | `export.diagnostics_host_failed` | error | 诊断包宿主打包失败 |
 
-### 2.5 进程边界与界面
+### 2.6 进程边界与界面
 
 | 事件名 | 级别 | 含义 |
 | --- | --- | --- |
@@ -114,7 +125,16 @@
 | `SAVE_*` | `SAVE_CONFLICT`、`SAVE_FAILED`、`SAVE_BACKUP_FAILED` |
 | `EXPORT_*` | `EXPORT_PDF_FAILED`、`EXPORT_DIAGNOSTICS_FAILED` |
 | `IPC_*` | `IPC_INVALID_PAYLOAD`、`IPC_HANDLER_FAILED`、`IPC_UNAVAILABLE` |
+| `IMPORT_*` | `IMPORT_FILE_TOO_LARGE`、`IMPORT_UNSUPPORTED_FORMAT`、`IMPORT_EMPTY_FILE`、`IMPORT_INVALID_DOCX`、`IMPORT_READ_FAILED` |
 | `SYSTEM_*` | `SYSTEM_INVALID_INPUT`、`SYSTEM_PROJECT_INVALID`、`SYSTEM_UNEXPECTED` |
+
+`IMPORT_*` 触发场景：
+
+- `IMPORT_FILE_TOO_LARGE`：文本类粗稿超过 2 MB，或 DOCX 超过 10 MB。
+- `IMPORT_UNSUPPORTED_FORMAT`：扩展名不在 `.txt` / `.md` / `.markdown` / `.docx` 白名单。
+- `IMPORT_EMPTY_FILE`：文件为空、解码后无有效文本，或 DOCX 未提取到任何正文。
+- `IMPORT_INVALID_DOCX`：DOCX 解压失败、缺少 `word/document.xml` 或结构损坏无法识别。
+- `IMPORT_READ_FAILED`：本地文件读取失败、编码解码均失败，或解码后文本含 NUL / 二进制特征。
 
 ## 4. `traceId` 关联
 
@@ -126,7 +146,7 @@
 
 日志、错误上报、诊断包与 UI 提示中：
 
-- 禁止记录剧本正文、标题、作者、角色名汇总等可识别内容；
+- 禁止记录剧本正文、标题、作者、角色名汇总等可识别内容；粗稿导入的来源文件名、目录路径、粗稿正文与新剧本标题同样禁止记录；
 - 禁止记录绝对路径、密钥、令牌；
 - 原始堆栈只进本地日志，不跨 IPC 传输，不展示给用户；
 - 错误码与不透明 ID（`projectId`、`scriptId`）可以记录。

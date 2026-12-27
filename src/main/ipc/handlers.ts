@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Logger } from '@application/ports/logger';
 import type { ProjectRepository } from '@application/ports/project-repository';
+import type { DraftPicker } from '@application/ports/draft-picker';
 import type { ProjectCatalog } from '@application/ports/project-catalog';
 import type { PdfExporter } from '@application/ports/pdf-exporter';
 import type { DiagnosticsExporter } from '@application/ports/diagnostics-exporter';
@@ -37,6 +38,7 @@ export interface IpcDispatcherDeps {
   readonly pdfExporter: PdfExporter;
   readonly diagnosticsExporter: DiagnosticsExporter;
   readonly chooseDirectory: (title: string) => Promise<{ readonly path: string | null }>;
+  readonly draftPicker: DraftPicker;
   readonly appVersion: string;
   readonly logsDir: string;
   readonly userDataDir: string;
@@ -154,6 +156,8 @@ export function createIpcDispatcher(deps: IpcDispatcherDeps) {
           ok: true,
           value: await deps.chooseDirectory((req as IpcRequestMap['dialog:choose-directory']).title),
         };
+      case 'draft:pick':
+        return deps.draftPicker.pickDraft({ traceId: (req as IpcRequestMap['draft:pick']).traceId });
       default:
         return assertNever(channel);
     }

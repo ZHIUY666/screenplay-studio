@@ -1,5 +1,6 @@
 export * from './clock';
 export * from './diagnostics-exporter';
+export * from './draft-picker';
 export * from './error-reporter';
 export * from './id-generator';
 export * from './logger';

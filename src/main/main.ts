@@ -14,6 +14,7 @@ import { createSettingsStore } from './settings/settings-store';
 import { createPrintPdfExporter } from './export/print-pdf-exporter';
 import { createDiagnosticsExporter } from './export/diagnostics-exporter';
 import { registerIpcHandlers, type IpcDispatcherDeps } from './ipc/handlers';
+import { createMainDraftPicker } from './import/main-draft-picker';
 import { buildAppMenu } from './menu/app-menu';
 
 /**
@@ -155,6 +156,7 @@ async function bootstrap(): Promise<void> {
     pdfExporter,
     diagnosticsExporter,
     chooseDirectory,
+    draftPicker: createMainDraftPicker({ dialog, getMainWindow: () => mainWindow }),
     appVersion: app.getVersion(),
     logsDir,
     userDataDir,

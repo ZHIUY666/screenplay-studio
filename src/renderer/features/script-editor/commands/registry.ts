@@ -11,6 +11,7 @@ import { insertMenuPluginKey } from '../editor/plugins';
 import { cycleBlockKind, convertBlockKind } from './convert-kind';
 import { computeGapBelowCurrent, insertActionBelow, insertElementAt } from './insert-between';
 import { moveBlock } from './move-block';
+import { renumberScenes } from './renumber-scenes';
 import { smartNew, softBreak } from './smart-enter';
 
 /** 打开插入菜单：记录当前块下方间隙；无 view 的无头场景仅计算可执行性。 */
@@ -39,6 +40,7 @@ editorCommands['element.insertActionBelow'] = insertActionBelow;
 editorCommands['element.insertBetween'] = openInsertMenu;
 editorCommands['element.moveUp'] = (state, dispatch) => moveBlock(state, dispatch, -1);
 editorCommands['element.moveDown'] = (state, dispatch) => moveBlock(state, dispatch, 1);
+editorCommands['element.renumberScenes'] = renumberScenes;
 editorCommands['edit.undo'] = undo;
 editorCommands['edit.redo'] = redo;
 

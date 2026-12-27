@@ -29,6 +29,7 @@
   --ui-color-border-strong: #c9c0b1; /* 悬停描边、滚动条滑块 */
   --ui-color-focus: #a8442e; /* 键盘焦点环 */
   --ui-color-selection: rgba(168, 68, 46, 0.16); /* 稿纸文字选区底色 */
+  --ui-color-current-block-bg: rgba(168, 68, 46, 0.06); /* 当前光标所在块浅色高亮底色（轻量叠加，不铺大面积背景） */
   --ui-color-overlay: rgba(32, 30, 26, 0.32); /* 弹窗遮罩 */
 
   /* 状态色：前景 / 浅底 */

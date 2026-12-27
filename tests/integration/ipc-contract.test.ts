@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Logger } from '@application/ports/logger';
 import type { ProjectRepository } from '@application/ports/project-repository';
 import type { ProjectCatalog } from '@application/ports/project-catalog';
+import type { DraftPicker } from '@application/ports/draft-picker';
 import type { PdfExporter } from '@application/ports/pdf-exporter';
 import type { DiagnosticsExporter } from '@application/ports/diagnostics-exporter';
 import { createAppError } from '@application/errors/app-error';
@@ -67,18 +68,21 @@ const VALID_PAYLOADS: { [K in IpcInvokeChannel]: IpcRequestMap[K] } = {
   'settings:get': {},
   'settings:update': { patch: { debugLoggingEnabled: true }, traceId: TRACE },
   'dialog:choose-directory': { title: '选择目录', traceId: TRACE },
+  'draft:pick': { traceId: TRACE },
 };
 
 interface FakeContext {
   deps: Parameters<typeof createIpcDispatcher>[0];
   repoCalls: Record<string, unknown[]>;
   catalogCalls: Record<string, unknown[]>;
+  draftCalls: Array<{ traceId: string }>;
   loggerRecords: LogEventInput[];
   appended: LogRecord[][];
 }
 
 function makeContext(): FakeContext {
   const repoCalls: Record<string, unknown[]> = {};
+  const draftCalls: Array<{ traceId: string }> = [];
   const handler = (name: string) => async (input: unknown) => {
     repoCalls[name] = [input];
     return ok({ marker: name });
@@ -133,6 +137,13 @@ function makeContext(): FakeContext {
     exportDiagnostics: async () => ok({ filePath: null }),
   } as unknown as DiagnosticsExporter;
 
+  const draftPicker: DraftPicker = {
+    pickDraft: async (input) => {
+      draftCalls.push({ traceId: input.traceId });
+      return ok({ fileName: '粗稿.txt', format: 'txt', text: '内容', sizeBytes: 2, encoding: 'utf-8' });
+    },
+  };
+
   const deps = {
     projects,
     catalog,
@@ -142,11 +153,12 @@ function makeContext(): FakeContext {
     pdfExporter,
     diagnosticsExporter,
     chooseDirectory: async () => ({ path: '/picked/dir' }),
+    draftPicker,
     appVersion: '0.1.0',
     logsDir: '/tmp/logs',
     userDataDir: '/tmp/userdata',
   };
-  return { deps, repoCalls, catalogCalls, loggerRecords, appended };
+  return { deps, repoCalls, catalogCalls, draftCalls, loggerRecords, appended };
 }
 
 describe('IPC contract / dispatcher', () => {
@@ -209,6 +221,8 @@ describe('IPC contract / dispatcher', () => {
       ['export:pdf', { html: 123, suggestedFileName: 'x.pdf', traceId: 't' }, 'html 非字符串'],
       ['settings:update', { patch: { debugLoggingEnabled: 'yes' }, traceId: 't' }, 'patch 非布尔'],
       ['dialog:choose-directory', { title: '', traceId: 't' }, '空标题'],
+      ['draft:pick', {}, '缺 traceId'],
+      ['draft:pick', { traceId: 't', extra: 1 }, '未知字段'],
     ];
     for (const [channel, payload, label] of invalidCases) {
       const response = await dispatcher.dispatch(channel, payload);
@@ -329,6 +343,44 @@ describe('IPC contract / dispatcher', () => {
         error: expect.objectContaining({ code: 'IPC_INVALID_PAYLOAD' }),
       }),
     );
+  });
+
+  it('draft:pick 路由：把 traceId 交给 draftPicker 并回传载荷', async () => {
+    const ctx = makeContext();
+    const dispatcher = createIpcDispatcher(ctx.deps);
+    const response = await dispatcher.dispatch('draft:pick', VALID_PAYLOADS['draft:pick']);
+    expect(response.ok).toBe(true);
+    if (response.ok) {
+      expect(response.value).toEqual({ fileName: '粗稿.txt', format: 'txt', text: '内容', sizeBytes: 2, encoding: 'utf-8' });
+      expect(ctx.draftCalls[0]).toEqual({ traceId: TRACE });
+    }
+  });
+
+  it('draft:pick 用户取消：返回 ok null（取消不是错误）', async () => {
+    const ctx = makeContext();
+    const dispatcher = createIpcDispatcher({
+      ...ctx.deps,
+      draftPicker: { pickDraft: async () => ok(null) },
+    });
+    const response = await dispatcher.dispatch('draft:pick', VALID_PAYLOADS['draft:pick']);
+    expect(response.ok).toBe(true);
+    if (response.ok) expect(response.value).toBeNull();
+  });
+
+  it('draft:pick 端口错误：封套透传 code / traceId / retryable', async () => {
+    const ctx = makeContext();
+    const draftError = createAppError({ code: 'IMPORT_READ_FAILED', traceId: 'tr-draft', message: '读取失败', retryable: true });
+    const dispatcher = createIpcDispatcher({
+      ...ctx.deps,
+      draftPicker: { pickDraft: async () => err(draftError) },
+    });
+    const response = await dispatcher.dispatch('draft:pick', VALID_PAYLOADS['draft:pick']);
+    expect(response.ok).toBe(false);
+    if (!response.ok) {
+      expect(response.error.code).toBe('IMPORT_READ_FAILED');
+      expect(response.error.traceId).toBe('tr-draft');
+      expect(response.error.retryable).toBe(true);
+    }
   });
 
   it('stamp：非整数 mtimeMs 被接受；负数 / NaN 被拒绝', () => {

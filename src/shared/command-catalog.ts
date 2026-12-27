@@ -23,6 +23,7 @@ export const COMMAND_IDS = [
   'element.insertBetween',
   'element.moveUp',
   'element.moveDown',
+  'element.renumberScenes',
   'edit.undo',
   'edit.redo',
   // 应用级命令（由渲染壳层分发）
@@ -178,6 +179,16 @@ export const COMMAND_CATALOG: readonly CommandMeta[] = [
     scope: 'editor',
     shortcuts: [{ key: 'ArrowDown', alt: true }],
     toolbarVisible: true,
+    menuVisible: true,
+  },
+  {
+    id: 'element.renumberScenes',
+    title: '重排场号',
+    description: '按场景标题出现顺序把场号重排为 1..N，覆盖手写编号；整次重排为一步可撤销操作。',
+    category: 'element',
+    scope: 'editor',
+    shortcuts: [],
+    toolbarVisible: false,
     menuVisible: true,
   },
   {

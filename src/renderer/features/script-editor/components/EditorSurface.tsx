@@ -23,6 +23,11 @@ import {
   type BlockConvertMenuState,
   type InsertMenuState,
 } from '../editor/plugins';
+import { currentBlockPlugin } from '../editor/current-block';
+import {
+  sceneNumberAutoFillPlugin,
+  sceneNumberDecorationsPlugin,
+} from '../editor/scene-number';
 import { editorKeymapPlugin } from '../shortcuts/keymap';
 import { convertBlockById } from '../commands/convert-kind';
 import { executeEditorCommand } from '../commands/registry';
@@ -137,6 +142,9 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
           gapDecorationPlugin,
           clipboardPlugin,
           elementIntegrityPlugin,
+          currentBlockPlugin,
+          sceneNumberDecorationsPlugin,
+          sceneNumberAutoFillPlugin,
           editorKeymapPlugin(),
         ],
       });

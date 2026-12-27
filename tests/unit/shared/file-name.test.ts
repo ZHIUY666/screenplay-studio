@@ -4,6 +4,7 @@ import {
   isSafeOpaqueId,
   isSafeScriptFileName,
   slugifyScriptBaseName,
+  uniqueScriptFileName,
 } from '@shared/file-name';
 
 describe('isSafeScriptFileName', () => {
@@ -65,5 +66,29 @@ describe('slugifyScriptBaseName', () => {
     expect(slugifyScriptBaseName('abc 123')).toBe('abc-123');
     expect(slugifyScriptBaseName('a/b')).toBe('ab');
     expect(slugifyScriptBaseName('   ')).toBe('untitled');
+  });
+});
+
+describe('uniqueScriptFileName', () => {
+  it('无重名时生成基础文件名', () => {
+    expect(uniqueScriptFileName('夜班剧场', [])).toBe('夜班剧场.screenplay');
+  });
+
+  it('基础名已存在时追加 -2', () => {
+    expect(uniqueScriptFileName('夜班剧场', ['夜班剧场.screenplay'])).toBe('夜班剧场-2.screenplay');
+  });
+
+  it('-2 也被占用时继续递增到 -3', () => {
+    expect(
+      uniqueScriptFileName('夜班剧场', ['夜班剧场.screenplay', '夜班剧场-2.screenplay']),
+    ).toBe('夜班剧场-3.screenplay');
+  });
+
+  it('只按完整文件名比对，不影响其它剧本', () => {
+    expect(uniqueScriptFileName('夜班剧场', ['另一部.screenplay'])).toBe('夜班剧场.screenplay');
+  });
+
+  it('空白标题回退 untitled 并重名递增', () => {
+    expect(uniqueScriptFileName('   ', ['untitled.screenplay'])).toBe('untitled-2.screenplay');
   });
 });

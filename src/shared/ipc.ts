@@ -4,6 +4,7 @@ import type {
   AppSettings,
   BackupInfo,
   DiagnosticsExportPayload,
+  DraftFilePayload,
   FileStamp,
   LogRecord,
   ManagedProjectSummary,
@@ -43,6 +44,8 @@ export const IPC_CHANNELS = {
   settingsGet: 'settings:get',
   settingsUpdate: 'settings:update',
   dialogChooseDirectory: 'dialog:choose-directory',
+  /** 选择并读取粗稿文件（txt/md/docx）；用户取消返回 null。 */
+  draftPick: 'draft:pick',
   /** 主进程 → 渲染进程：应用菜单/快捷键触发命令。payload 为 CommandId 字符串。 */
   menuCommand: 'menu:command',
 } as const;
@@ -98,6 +101,7 @@ export interface IpcRequestMap {
   'settings:get': Record<string, never>;
   'settings:update': { readonly patch: Readonly<Partial<AppSettings>>; readonly traceId: string };
   'dialog:choose-directory': { readonly title: string; readonly traceId: string };
+  'draft:pick': { readonly traceId: string };
 }
 
 export interface IpcResponseMap {
@@ -123,6 +127,7 @@ export interface IpcResponseMap {
   'settings:get': AppSettings;
   'settings:update': AppSettings;
   'dialog:choose-directory': { readonly path: string | null };
+  'draft:pick': DraftFilePayload | null;
 }
 
 /** 统一响应封套：成功带 value，失败带结构化 error（不含堆栈）。 */
@@ -156,6 +161,10 @@ export interface IpcContractMap {
   [IPC_CHANNELS.dialogChooseDirectory]: {
     req: IpcRequestMap['dialog:choose-directory'];
     res: IpcResponseMap['dialog:choose-directory'];
+  };
+  [IPC_CHANNELS.draftPick]: {
+    req: IpcRequestMap['draft:pick'];
+    res: IpcResponseMap['draft:pick'];
   };
 }
 

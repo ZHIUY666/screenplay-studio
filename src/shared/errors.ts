@@ -1,6 +1,6 @@
 /**
  * 错误码与 AppError —— 唯一权威定义。
- * 命名空间：FORMAT_ / FS_ / SAVE_ / EXPORT_ / IPC_ / SYSTEM_。
+ * 命名空间：FORMAT_ / FS_ / SAVE_ / EXPORT_ / IPC_ / SYSTEM_ / IMPORT_。
  * 面向用户的文案与重试语义在 `application/errors/user-messages.ts` 中按此表穷尽映射。
  */
 
@@ -36,6 +36,12 @@ export const ERROR_CODES = [
   'IPC_INVALID_PAYLOAD',
   'IPC_HANDLER_FAILED',
   'IPC_UNAVAILABLE',
+  // IMPORT_* —— 粗稿文件选择 / 读取 / 解析
+  'IMPORT_FILE_TOO_LARGE',
+  'IMPORT_UNSUPPORTED_FORMAT',
+  'IMPORT_EMPTY_FILE',
+  'IMPORT_INVALID_DOCX',
+  'IMPORT_READ_FAILED',
   // SYSTEM_* —— 输入校验与意外异常
   'SYSTEM_INVALID_INPUT',
   'SYSTEM_PROJECT_INVALID',

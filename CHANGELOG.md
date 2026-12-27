@@ -2,6 +2,36 @@
 
 本项目变更记录面向用户。格式参考 Keep a Changelog；版本号遵循语义化版本。
 
+## [Unreleased] - Round 4：编辑页观感、场号自动排列与粗稿导入
+
+### Added
+
+- **当前元素选择框**：光标所在顶层块浅色高亮 + 块外左侧 2px 朱砂竖线（`sp-block-current`）；编辑区根节点不再套全局焦点环，焦点态由当前块高亮与竖线承担；竖线跟随光标、右键菜单、IME 输入、撤销/重做与只读状态，同时只标记一个块，不引起布局跳动。
+- **场景标题粗体**：场景标题在编辑区、分页预览与打印/PDF 渲染层均为粗体（`font-weight: 700`）；纯渲染层样式，不改排版测量、分页规则与黄金样例数值。
+- **场号自动排列（N3）**：空号按场景标题出现顺序补齐 1..N 并保留手写编号；标题块写 `data-scene-number`，编辑区左侧悬挂显示 `1.` 且不进入正文与复制；新增命令 `element.renumberScenes`（「重排场号」）按出现顺序覆盖为 1..N、整次重排一步可撤销；入口为编辑页「更多」菜单（`renumber-scenes-button`）与应用菜单「元素」子菜单；该命令为 `editor` 作用域、无默认快捷键、`toolbarVisible: false`、`menuVisible: true`。
+- **粗稿解析器（core 纯函数）**：`src/core/import/**` 提供 `parseRoughDraft` 与 `DraftSourceFormat` / `DraftElement` / `DraftParseIssue` / `DraftParseStats` / `DraftParseResult` 类型；支持 txt / md / docx 提取出的纯文本，启发式识别六类元素并输出置信度、issues 与统计；纯函数、离线、无 IO、无时间与随机数、无新依赖；预留可选 `DraftEnhancer` 扩展点（默认离线链路不调用）。
+- **粗稿选择与导入链路**：`DraftFilePayload` 共享类型；IPC 通道 `draft:pick`（请求 `{ traceId }`，响应 `DraftFilePayload | null`，用户取消返回 `null`，不回传绝对路径；E2E 经环境变量 `SCREENPLAY_E2E_PICK_DRAFT` 注入路径绕过原生对话框）；`DraftPicker` 端口、渲染进程 `IpcDraftPicker` 与主进程 `MainDraftPicker`（`src/main/import/`）；用例 `pickDraft` 与 `importDraft`：标题/元素/类型/长度校验、场景标题按出现顺序自动编号 1..N、重名自动追加 -2 / -3 不覆盖、并发 `FS_ALREADY_EXISTS` 重新列表并重算文件名重试一次、不变量校验后序列化落盘。
+- **粗稿导入预览对话框**：入口为编辑页侧栏「导入剧本…」按钮（`import-draft-button`）与顶栏「更多」菜单项（`import-draft-menu-item`）；预览展示来源文件名/格式/统计、剧本标题输入、目标文件名预览与可滚动元素列表（序号、六类类型下拉可改、文本、置信度高/中/低、低置信高亮、删除按钮）与 issues 提示；流程：选择文件 → 取消无动作 → 解析无元素时 toast 报错 → 确认导入前先 flush 当前文档并做冲突/错误保护 → 落盘成功后刷新列表并自动打开新剧本、提示「已导入剧本」；失败保留对话框可重试、不切走当前文档；取消不产生文件。
+- 新错误码：`IMPORT_FILE_TOO_LARGE`、`IMPORT_UNSUPPORTED_FORMAT`、`IMPORT_EMPTY_FILE`、`IMPORT_INVALID_DOCX`、`IMPORT_READ_FAILED`（含触发场景与面向用户文案映射）。
+- 新日志事件：`draft.pick_failed`（warn，仅 `traceId` / `errorCode`）、`script.import_rejected`（warn，`SYSTEM_INVALID_INPUT`）、`script.import_failed`（级别按仓库错误映射，`scriptId` / `errorCode`）、`script.imported`（info，`scriptId` / `durationMs`）；日志不记录粗稿正文、标题、文件名、目录与绝对路径。
+
+### Changed
+
+- **当前块指示调整（验收后 UI 调整 R5.1）**：竖线由块内 inset `box-shadow` 改为块左缘外侧 8px 的 `::after` 绝对定位 2px 朱砂竖线（`left: -8px; top: 0; bottom: 0; width: 2px; pointer-events: none`），并叠加一层新 token `--ui-color-current-block-bg`（`rgba(168, 68, 46, 0.06)`）浅色高亮；不改变文字位置、行高、盒宽与布局，不遮挡首字与场景标题悬挂场号。
+- `uniqueScriptFileName` 文件名重名规则下沉到 `src/shared/file-name.ts`（renderer `file-name-utils.ts` 保留 re-export），主进程校验与 application 用例共用同一规则。
+- 粗稿文件层：扩展名白名单 `.txt` / `.md` / `.markdown` / `.docx`；文本上限 2 MB、DOCX 上限 10 MB；编码 BOM 优先 → UTF-8 fatal → GB18030 回退（UTF-16LE / UTF-16BE BOM 识别）；含 NUL / 二进制特征拦截；DOCX 经 `fflate` 解压读取 `word/document.xml`，`<w:br/>` 换行、`<w:tab/>` 转制表符，忽略表格/批注/修订/图片。
+
+### Tests
+
+- core 粗稿解析器单元测试 `tests/unit/core/import/`（39 用例）；粗稿选择/导入用例测试 `tests/unit/application/project/`（`pick-draft`、`import-draft`）；组件测试 `tests/component/app/import-draft-dialog.test.tsx`、`workspace-import-draft.test.tsx`；E2E `tests/e2e/import-draft.spec.ts`；文档一致性测试 `tests/unit/docs/`。
+- 最终全量验证（typecheck / lint / Vitest / E2E）与打包由主控在集成验收阶段执行；本轮未执行 `pack:win`，E2E 用例未在本轮跑通。
+
+### Docs
+
+- 新增规范 `docs/spec/draft-import.md`；同步架构总览、可观测性、产品验收清单、README 与实施记录。
+
+> 本轮未改动 `tests/剧本/测试1`，未引入新的 npm 依赖；预览对话框的组件/E2E 测试计数以最终集成验收记录为准。
+
 ## [Unreleased] - Round 3：编辑页体验优化
 
 ### Added

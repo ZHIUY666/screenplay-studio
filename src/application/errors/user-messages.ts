@@ -134,6 +134,31 @@ export const USER_MESSAGES: Readonly<Record<ErrorCode, UserMessageSpec>> = {
     hint: '请确认目标位置可写后重试。',
     retryable: true,
   },
+  IMPORT_FILE_TOO_LARGE: {
+    title: '粗稿文件过大',
+    hint: '文本文件不能超过 2MB，Word 文件不能超过 10MB。请拆分或换用更小的文件后再导入。',
+    retryable: false,
+  },
+  IMPORT_UNSUPPORTED_FORMAT: {
+    title: '文件格式不受支持',
+    hint: '仅支持 .txt、.md、.markdown 与 .docx 粗稿文件，请选择其它格式后重试。',
+    retryable: false,
+  },
+  IMPORT_EMPTY_FILE: {
+    title: '粗稿文件没有可用内容',
+    hint: '文件为空或未提取到任何文字。请打开文件确认有内容后再导入。',
+    retryable: false,
+  },
+  IMPORT_INVALID_DOCX: {
+    title: 'Word 文件损坏或无法识别',
+    hint: '文件不是有效的 Word 文档（缺少正文或已损坏）。请用 Word 打开另存为 .docx 后再导入。',
+    retryable: false,
+  },
+  IMPORT_READ_FAILED: {
+    title: '读取粗稿文件失败',
+    hint: '文件可能被占用、权限不足或并非文本。请关闭占用程序并确认文件可读后重试。',
+    retryable: true,
+  },
   IPC_INVALID_PAYLOAD: {
     title: '请求参数不合法',
     hint: '这是程序内部错误，请重试；若持续出现请导出诊断包反馈。',

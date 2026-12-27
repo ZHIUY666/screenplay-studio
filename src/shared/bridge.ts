@@ -4,6 +4,7 @@ import type {
   AppSettings,
   BackupInfo,
   DiagnosticsExportPayload,
+  DraftFilePayload,
   LogRecord,
   ManagedProjectSummary,
   OpenedProject,
@@ -86,6 +87,10 @@ export interface ScreenplayBridge {
   };
   readonly dialog: {
     chooseDirectory(input: { title: string; traceId: string }): Promise<IpcResponse<{ path: string | null }>>;
+  };
+  readonly draft: {
+    /** 选择并读取粗稿文件；用户取消返回 null（取消不是错误）。 */
+    pick(input: { traceId: string }): Promise<IpcResponse<DraftFilePayload | null>>;
   };
   readonly events: {
     /** 订阅应用菜单/全局快捷键触发的命令 ID；返回取消订阅函数。 */

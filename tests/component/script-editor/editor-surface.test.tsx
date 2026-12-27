@@ -22,7 +22,8 @@ function gapItem(kind: ElementKind): HTMLElement {
   ) as HTMLElement;
 }
 
-const el = (id: string, kind: ElementKind, text: string): ScriptElement => ({ id, kind, text });
+const el = (id: string, kind: ElementKind, text: string, number?: string): ScriptElement =>
+  number === undefined ? { id, kind, text } : { id, kind, text, number };
 const sp = (elements: ScriptElement[]): Screenplay => ({
   schemaVersion: 1,
   id: 'doc-1',
@@ -285,5 +286,92 @@ describe('ScriptEditor 表面', () => {
     const model = ref.current?.getScreenplay();
     expect(model?.elements).toHaveLength(1);
     expect(model?.elements[0]?.text).toBe('one');
+  });
+
+  it('首次挂载不触发 onChange；场景标题悬挂编号按手写值与顺序号显示', () => {
+    const onChange = vi.fn();
+    const { container } = render(
+      <ScriptEditor
+        screenplay={sp([
+          el('h1', 'sceneHeading', '场一', '3'),
+          el('a1', 'action', '动作'),
+          el('h2', 'sceneHeading', '场二'),
+        ])}
+        documentKey="k1"
+        onChange={onChange}
+      />,
+    );
+    expect(onChange).not.toHaveBeenCalled();
+    const blocks = [...container.querySelectorAll('.sp-block')] as HTMLElement[];
+    const heading1 = blocks[0]!;
+    const heading2 = blocks[2]!;
+    expect(heading1.getAttribute('data-scene-number')).toBe('3');
+    expect(heading2.getAttribute('data-scene-number')).toBe('2');
+    expect(heading1.classList.contains('sp-kind-sceneHeading')).toBe(true);
+  });
+
+  it('当前块指示唯一，落在默认选区所在首块；只读视图同样指示', () => {
+    const { container } = render(
+      <ScriptEditor
+        screenplay={sp([el('e1', 'action', '一'), el('e2', 'character', '二')])}
+        documentKey="k1"
+      />,
+    );
+    const blocks = [...container.querySelectorAll('.sp-block')] as HTMLElement[];
+    expect(blocks).toHaveLength(2);
+    const current = [...container.querySelectorAll('.sp-block-current')] as HTMLElement[];
+    expect(current).toHaveLength(1);
+    expect(current[0]).toBe(blocks[0]);
+    expect(current[0]!.classList.contains('sp-block-current')).toBe(true);
+  });
+
+  it('转换为场景标题后自动补齐顺序号，重排命令通过 ref 一步覆盖手写编号', () => {
+    const ref = createRef<ScriptEditorHandle>();
+    const onChange = vi.fn();
+    const { container } = render(
+      <ScriptEditor
+        ref={ref}
+        screenplay={sp([
+          el('h1', 'sceneHeading', 'A', 'x'),
+          el('a1', 'action', '动作'),
+          el('h2', 'sceneHeading', 'B'),
+          el('h3', 'sceneHeading', 'C', '20'),
+        ])}
+        documentKey="k1"
+        onChange={onChange}
+      />,
+    );
+
+    const ok = ref.current?.executeCommand('element.renumberScenes');
+    expect(ok).toBe(true);
+    const model = ref.current?.getScreenplay();
+    expect(model?.elements.map((e) => (e as { number?: string }).number)).toEqual([
+      '1',
+      undefined,
+      '2',
+      '3',
+    ]);
+    const blocks = [...container.querySelectorAll('.sp-block')] as HTMLElement[];
+    expect(blocks.map((b) => b.getAttribute('data-scene-number'))).toEqual([
+      '1',
+      null,
+      '2',
+      '3',
+    ]);
+    expect(onChange).toHaveBeenCalled();
+  });
+
+  it('readOnly 下当前块指示仍随选区渲染，命令被拒绝', () => {
+    const ref = createRef<ScriptEditorHandle>();
+    const { container } = render(
+      <ScriptEditor
+        ref={ref}
+        readOnly
+        screenplay={sp([el('e1', 'action', '一')])}
+        documentKey="k1"
+      />,
+    );
+    expect(ref.current?.executeCommand('element.renumberScenes')).toBe(false);
+    expect(container.querySelectorAll('.sp-block-current')).toHaveLength(1);
   });
 });

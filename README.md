@@ -14,6 +14,8 @@
 - 六类元素的新增、修改、删除、类型转换、上下移动、撤销/重做。
 - 美式电影剧本排版：编辑区按预设缩进与字体显示；分页预览与 PDF 导出消费同一份排版结果。
 - 基础快捷键；任意两个元素块之间（含首块前、末块后）右键插入新元素；右键元素块可转换为任意其他类型（保留 id/文本、一步撤销）。
+- **编辑页观感与场号（Round 4）**：当前元素块浅色高亮与块外左侧 2px 朱砂竖线指示；场景标题在编辑区/预览/PDF 为粗体；场号按出现顺序自动排列并保留手写编号，支持「重排场号」一步撤销，编辑区左侧悬挂显示场号。
+- **粗稿导入（Round 4）**：从 txt / md / docx 粗稿文件解析六类元素，预览核对类型、删行、改标题后落盘；重名自动追加 -2 / -3 不覆盖，导入成功后自动打开新剧本；默认离线，不发起网络请求。
 - 自动保存、手动保存、原子写入、覆盖前备份；格式解析失败或版本不兼容时不覆盖原文件。
 - 本地 JSONL 日志、错误边界、诊断包导出；远程错误上报默认关闭，用户显式开启后才启用。
 
@@ -99,7 +101,9 @@ npm run pack:win   # 先构建，再组装便携版到 release/剧本管理-win3
 - 自动保存状态机、外部修改冲突处理、解析失败只读修复视图；
 - 结构化日志、错误边界、诊断包导出、远程上报开关；
 - Round 2 项目数据管理：`ProjectCatalog` 端口/用例/IPC（`project:list/register/rename/trash/reveal`）、项目注册表与 `.trash` 回收、剧本字数统计；
-- Round 2 UI：项目首页（我的项目 / 剧本文件区 / 空态 / 骨架 / 错误重试）、编辑页新壳层（顶栏、可折叠侧栏、项目切换菜单、稿纸、间隙插入菜单、底部状态栏）与统一 UI 原语。
+- Round 2 UI：项目首页（我的项目 / 剧本文件区 / 空态 / 骨架 / 错误重试）、编辑页新壳层（顶栏、可折叠侧栏、项目切换菜单、稿纸、间隙插入菜单、底部状态栏）与统一 UI 原语；
+- Round 4 编辑页观感：当前块浅色高亮与块外左侧 2px 朱砂竖线、场景标题粗体、场号自动排列与「重排场号」命令；
+- Round 4 粗稿导入：core 粗稿解析器、`draft:pick` IPC、`DraftPicker` 端口、`pickDraft` / `importDraft` 用例与预览对话框入口（DOCX 提取、编码回退、大小上限、脱敏日志）。
 
 未纳入一期（非目标）：实时协作、云同步、账号体系、修订模式、批注、行内富文本、插件系统、`.fdx` / `.fountain` 直编、严格分页的可编辑富文本、SQLite 等数据库（项目数据管理采用 JSON 注册表，见 ADR-0005）。
 
@@ -113,6 +117,7 @@ npm run pack:win   # 先构建，再组装便携版到 release/剧本管理-win3
 - 格式规范：[`docs/spec/screenplay-format.md`](docs/spec/screenplay-format.md)
 - 版式规范：[`docs/spec/us-feature-layout.md`](docs/spec/us-feature-layout.md)
 - 交互与快捷键规范：[`docs/spec/editor-and-shortcuts.md`](docs/spec/editor-and-shortcuts.md)
+- 粗稿导入规范：[`docs/spec/draft-import.md`](docs/spec/draft-import.md)
 - 可观测性：[`docs/ops/observability.md`](docs/ops/observability.md)
 - 开发指南：[`docs/development/contributing.md`](docs/development/contributing.md)
 - 变更记录：[`CHANGELOG.md`](CHANGELOG.md)

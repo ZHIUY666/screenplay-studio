@@ -1,6 +1,7 @@
 import type {
   Clock,
   DiagnosticsExporter,
+  DraftPicker,
   ErrorReporter,
   IdGenerator,
   Logger,
@@ -20,6 +21,7 @@ import { RendererIdGenerator } from './id-generator';
 import { IpcLogger } from './logger';
 import { IpcProjectRepository } from './project-repository';
 import { IpcProjectCatalog } from './project-catalog';
+import { IpcDraftPicker } from './draft-picker';
 import { IpcDiagnosticsExporter, IpcPdfExporter } from './exporters';
 import { RendererErrorReporter } from './error-reporter';
 import { createCanvasTextMeasurer } from './text-measurer';
@@ -30,6 +32,7 @@ export interface Services {
   readonly bridge: ScreenplayBridge | null;
   readonly logger: Logger;
   readonly projects: ProjectRepository;
+  readonly draftPicker: DraftPicker;
   readonly catalog: ProjectCatalog;
   readonly pdfExporter: PdfExporter;
   readonly diagnosticsExporter: DiagnosticsExporter;
@@ -46,6 +49,7 @@ export interface CreateServicesInput {
   readonly appVersion?: string;
   readonly platform?: string;
   readonly getSettings?: () => AppSettings;
+  readonly draftPicker?: DraftPicker;
 }
 
 /** 构建默认服务集合；测试可逐项注入替身（见 services-context 与各组件测试）。 */
@@ -56,6 +60,7 @@ export function createServices(input: CreateServicesInput = {}): Services {
   const appVersion = input.appVersion ?? '0.0.0';
   const logger = new IpcLogger(bridge, appVersion, clock);
   const projects = new IpcProjectRepository(bridge);
+  const draftPicker = input.draftPicker ?? new IpcDraftPicker(bridge);
   const catalog = new IpcProjectCatalog(bridge);
   const pdfExporter = new IpcPdfExporter(bridge);
   const diagnosticsExporter = new IpcDiagnosticsExporter(bridge);
@@ -66,7 +71,7 @@ export function createServices(input: CreateServicesInput = {}): Services {
     appVersion,
     platform: input.platform ?? 'unknown',
   });
-  const useCases = bindUseCases({ projects, logger, ids, clock, pdfExporter, diagnosticsExporter, catalog });
+  const useCases = bindUseCases({ projects, draftPicker, logger, ids, clock, pdfExporter, diagnosticsExporter, catalog });
 
   const chooseDirectory: Services['chooseDirectory'] = (title) => {
     const traceId = ids.nextTraceId();
@@ -82,6 +87,7 @@ export function createServices(input: CreateServicesInput = {}): Services {
     bridge,
     logger,
     projects,
+    draftPicker,
     catalog,
     pdfExporter,
     diagnosticsExporter,

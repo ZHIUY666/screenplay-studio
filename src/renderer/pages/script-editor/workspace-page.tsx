@@ -1,38 +1,49 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createAppError } from '@application/errors';
-import { createAutosaveController, type AutosaveController } from '@application/use-cases/script/autosave-script';
+import {
+  createAutosaveController,
+  type AutosaveController,
+} from '@application/use-cases/script/autosave-script';
 import { createEmptyScreenplay, type Screenplay } from '@core/model/screenplay';
+import { parseRoughDraft, type DraftParseResult } from '@core/import';
 import { serializeScreenplay } from '@core/screenplay-format';
 import { deriveScenes } from '@core/model/derive-scenes';
 import { paginate, US_FEATURE_PRESET, type LayoutDocument } from '@core/layout';
 import { isCommandId, COMMAND_CATALOG, type CommandId } from '@shared/command-catalog';
 import { matchesShortcut } from '@shared/shortcut';
 import { isSafeScriptFileName } from '@shared/file-name';
-import { err, type BackupInfo, type FileStamp, type ManagedProjectSummary, type ScriptSummary } from '@shared/types';
+import {
+  err,
+  type BackupInfo,
+  type DraftFilePayload,
+  type FileStamp,
+  type ManagedProjectSummary,
+  type ScriptSummary,
+} from '@shared/types';
 import type { AppError } from '@shared/errors';
 import { useAppStore, type ActiveDocument } from '@renderer/stores/app-store';
 import { useServices } from '@renderer/services/services-context';
+import type { ImportDraftElement } from '@renderer/services/use-cases';
 import { Button } from '@renderer/ui/button';
 import { IconButton } from '@renderer/ui/icon-button';
 import { Menu, type MenuEntry } from '@renderer/ui/menu';
-import {
-  ChevronDownIcon,
-  MoreHorizontalIcon,
-  PanelLeftIcon,
-  PlusIcon,
-} from '@renderer/ui/icons';
+import { ChevronDownIcon, MoreHorizontalIcon, PanelLeftIcon, PlusIcon } from '@renderer/ui/icons';
 import { StatusBar } from '@renderer/ui/status-bar';
 import { EditorStatusBar } from '@renderer/pages/script-editor/editor-status-bar';
 import { ToastQueue, type ToastItem } from '@renderer/ui/toast';
 import { RepairView } from '@renderer/pages/script-editor/repair-view';
 import { EditorErrorBoundary } from '@renderer/pages/script-editor/editor-error-boundary';
 import { NewScriptDialog } from '@renderer/features/project/new-script-dialog';
+import { ImportDraftDialog } from '@renderer/features/project/import-draft-dialog';
 import { RenameScriptDialog } from '@renderer/features/project/rename-script-dialog';
 import { DeleteConfirmDialog } from '@renderer/features/project/delete-confirm-dialog';
 import { ConflictDialog } from '@renderer/features/project/conflict-dialog';
 import { BackupsDialog } from '@renderer/features/project/backups-dialog';
 import { ShortcutsDialog } from '@renderer/features/project/shortcuts-dialog';
-import { DiagnosticsDialog, type DiagnosticsSettingKey } from '@renderer/features/project/diagnostics-dialog';
+import {
+  DiagnosticsDialog,
+  type DiagnosticsSettingKey,
+} from '@renderer/features/project/diagnostics-dialog';
 import { PaginatedPreview } from '@renderer/features/export/paginated-preview/PaginatedPreview';
 import { renderPrintHtml } from '@renderer/features/export/print-view';
 import { stripScriptExtension } from '@renderer/features/project/file-name-utils';
@@ -92,6 +103,12 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
   const [exporting, setExporting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [screenplay, setScreenplay] = useState<Screenplay | null>(null);
+  const [importPreview, setImportPreview] = useState<{
+    draft: DraftParseResult;
+    file: DraftFilePayload;
+  } | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<AppError | null>(null);
 
   const [projectSummaries, setProjectSummaries] = useState<readonly ManagedProjectSummary[]>([]);
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
@@ -108,12 +125,15 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
 
   const active = state.active;
 
-  const pushToast = useCallback((message: string, kind: ToastItem['kind'] = 'info') => {
-    const id = services.ids.nextTraceId();
-    dispatch({ type: 'PUSH_TOAST', toast: { id, kind, message } });
-    const delay = kind === 'error' ? 8000 : 4000;
-    setTimeout(() => dispatch({ type: 'DISMISS_TOAST', id }), delay);
-  }, [dispatch, services.ids]);
+  const pushToast = useCallback(
+    (message: string, kind: ToastItem['kind'] = 'info') => {
+      const id = services.ids.nextTraceId();
+      dispatch({ type: 'PUSH_TOAST', toast: { id, kind, message } });
+      const delay = kind === 'error' ? 8000 : 4000;
+      setTimeout(() => dispatch({ type: 'DISMISS_TOAST', id }), delay);
+    },
+    [dispatch, services.ids],
+  );
 
   const refreshScripts = useCallback(async () => {
     const result = await services.useCases.listScripts(dir);
@@ -125,91 +145,97 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     autosaveRef.current = null;
   }, []);
 
-  const runSave = useCallback(async (screenplay: Screenplay) => {
-    const traceId = services.ids.nextTraceId();
-    const current = activeRef.current;
-    if (autosaveRef.current === null || current === null) {
-      return err(createAppError({ code: 'SYSTEM_UNEXPECTED', traceId }));
-    }
-    if (stampRef.current === null) {
-      return err(createAppError({ code: 'SYSTEM_UNEXPECTED', traceId }));
-    }
-    const expectedStamp = stampRef.current;
-    const result = await services.useCases.saveScript({
-      dir,
-      fileName: current.fileName,
-      scriptId: current.scriptId,
-      screenplay,
-      expectedStamp,
-      allowOverwrite: false,
-      projectId,
-    });
-    if (result.ok) {
-      stampRef.current = result.value.stamp;
-      void refreshScripts();
-    }
-    return result;
-  }, [services, dir, projectId, refreshScripts]);
+  const runSave = useCallback(
+    async (screenplay: Screenplay) => {
+      const traceId = services.ids.nextTraceId();
+      const current = activeRef.current;
+      if (autosaveRef.current === null || current === null) {
+        return err(createAppError({ code: 'SYSTEM_UNEXPECTED', traceId }));
+      }
+      if (stampRef.current === null) {
+        return err(createAppError({ code: 'SYSTEM_UNEXPECTED', traceId }));
+      }
+      const expectedStamp = stampRef.current;
+      const result = await services.useCases.saveScript({
+        dir,
+        fileName: current.fileName,
+        scriptId: current.scriptId,
+        screenplay,
+        expectedStamp,
+        allowOverwrite: false,
+        projectId,
+      });
+      if (result.ok) {
+        stampRef.current = result.value.stamp;
+        void refreshScripts();
+      }
+      return result;
+    },
+    [services, dir, projectId, refreshScripts],
+  );
 
-  const openScript = useCallback(async (fileName: string) => {
-    disposeAutosave();
-    dispatch({ type: 'SET_LOADING', loading: true });
-    const result = await services.useCases.loadScript({ dir, fileName, projectId });
-    dispatch({ type: 'SET_LOADING', loading: false });
-    if (!result.ok) {
-      pushToast(result.error.message, 'error');
-      return;
-    }
-    const outcome = result.value;
+  const openScript = useCallback(
+    async (fileName: string) => {
+      disposeAutosave();
+      dispatch({ type: 'SET_LOADING', loading: true });
+      const result = await services.useCases.loadScript({ dir, fileName, projectId });
+      dispatch({ type: 'SET_LOADING', loading: false });
+      if (!result.ok) {
+        pushToast(result.error.message, 'error');
+        return;
+      }
+      const outcome = result.value;
 
-    if (outcome.status === 'parse-error') {
-      const repairDoc: ActiveDocument = {
+      if (outcome.status === 'parse-error') {
+        const repairDoc: ActiveDocument = {
+          fileName,
+          scriptId: '',
+          title: stripScriptExtension(fileName),
+          stamp: outcome.stamp,
+          documentKey: `${fileName}#${++nonceRef.current}`,
+          initialScreenplay: createEmptyScreenplay({ id: '', title: '' }),
+          repair: {
+            rawText: outcome.rawText,
+            diagnostics: outcome.diagnostics,
+            unsupportedVersion: outcome.unsupportedVersion,
+          },
+        };
+        latestScreenplayRef.current = null;
+        setScreenplay(null);
+        stampRef.current = outcome.stamp;
+        dispatch({ type: 'SET_ACTIVE', active: repairDoc });
+        dispatch({ type: 'SET_SAVE_STATUS', status: 'saved', error: null });
+        return;
+      }
+
+      const doc: ActiveDocument = {
         fileName,
-        scriptId: '',
-        title: stripScriptExtension(fileName),
+        scriptId: outcome.screenplay.id,
+        title: outcome.screenplay.meta.title || stripScriptExtension(fileName),
         stamp: outcome.stamp,
         documentKey: `${fileName}#${++nonceRef.current}`,
-        initialScreenplay: createEmptyScreenplay({ id: '', title: '' }),
-        repair: {
-          rawText: outcome.rawText,
-          diagnostics: outcome.diagnostics,
-          unsupportedVersion: outcome.unsupportedVersion,
-        },
+        initialScreenplay: outcome.screenplay,
+        repair: null,
       };
-      latestScreenplayRef.current = null;
-      setScreenplay(null);
+      latestScreenplayRef.current = outcome.screenplay;
+      setScreenplay(outcome.screenplay);
       stampRef.current = outcome.stamp;
-      dispatch({ type: 'SET_ACTIVE', active: repairDoc });
+      dispatch({ type: 'SET_ACTIVE', active: doc });
       dispatch({ type: 'SET_SAVE_STATUS', status: 'saved', error: null });
-      return;
-    }
 
-    const doc: ActiveDocument = {
-      fileName,
-      scriptId: outcome.screenplay.id,
-      title: outcome.screenplay.meta.title || stripScriptExtension(fileName),
-      stamp: outcome.stamp,
-      documentKey: `${fileName}#${++nonceRef.current}`,
-      initialScreenplay: outcome.screenplay,
-      repair: null,
-    };
-    latestScreenplayRef.current = outcome.screenplay;
-    setScreenplay(outcome.screenplay);
-    stampRef.current = outcome.stamp;
-    dispatch({ type: 'SET_ACTIVE', active: doc });
-    dispatch({ type: 'SET_SAVE_STATUS', status: 'saved', error: null });
-
-    const controller = createAutosaveController({
-      delayMs: project?.project.autosaveMs ?? 1200,
-      save: (screenplay) => runSave(screenplay),
-      onStatusChange: (status, error) => {
-        dispatch({ type: 'SET_SAVE_STATUS', status, error: error ?? null });
-        if (status === 'conflict') dispatch({ type: 'SET_DIALOG', dialog: 'conflict' });
-      },
-    });
-    autosaveRef.current = controller;
-    if (outcome.idAssigned) controller.markDirty(outcome.screenplay);
-  }, [disposeAutosave, dispatch, services, dir, projectId, project, pushToast, runSave]);
+      const controller = createAutosaveController({
+        delayMs: project?.project.autosaveMs ?? 1200,
+        save: (screenplay) => runSave(screenplay),
+        onStatusChange: (status, error) => {
+          dispatch({ type: 'SET_SAVE_STATUS', status, error: error ?? null });
+          if (status === 'conflict') dispatch({ type: 'SET_DIALOG', dialog: 'conflict' });
+        },
+      });
+      autosaveRef.current = controller;
+      if (outcome.idAssigned) controller.markDirty(outcome.screenplay);
+    },
+    [disposeAutosave, dispatch, services, dir, projectId, project, pushToast, runSave],
+  );
 
   const handleEditorChange = useCallback((next: Screenplay) => {
     latestScreenplayRef.current = next;
@@ -273,52 +299,121 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
 
   // ---- 新建 / 重命名 / 删除 ----
 
-  const handleCreateScript = useCallback(async (title: string, fileName: string) => {
-    setBusy(true);
-    const result = await services.useCases.createScript({ dir, title, fileName });
-    setBusy(false);
-    if (result.ok) {
-      dispatch({ type: 'SET_DIALOG', dialog: 'none' });
-      await refreshScripts();
-      await openScript(fileName);
-      pushToast('剧本已创建', 'info');
-    } else {
-      pushToast(result.error.message, 'error');
-    }
-  }, [services, dir, dispatch, refreshScripts, openScript, pushToast]);
+  const handleCreateScript = useCallback(
+    async (title: string, fileName: string) => {
+      setBusy(true);
+      const result = await services.useCases.createScript({ dir, title, fileName });
+      setBusy(false);
+      if (result.ok) {
+        dispatch({ type: 'SET_DIALOG', dialog: 'none' });
+        await refreshScripts();
+        await openScript(fileName);
+        pushToast('剧本已创建', 'info');
+      } else {
+        pushToast(result.error.message, 'error');
+      }
+    },
+    [services, dir, dispatch, refreshScripts, openScript, pushToast],
+  );
 
-  const handleRenameScript = useCallback(async (newTitle: string, newFileName: string) => {
-    const current = activeRef.current;
-    if (current === null) return;
-    const ready = await prepareToLeaveCurrent();
-    if (ready === 'blocked') return;
-    setBusy(true);
-    const expectedStamp = stampRef.current ?? current.stamp;
-    const result = await services.useCases.renameScript({
-      dir,
-      fileName: current.fileName,
-      newFileName,
-      newTitle,
-      expectedStamp,
-    });
-    setBusy(false);
-    if (result.ok) {
-      stampRef.current = result.value.stamp;
-      dispatch({ type: 'SET_DIALOG', dialog: 'none' });
-      const renamed: ActiveDocument = {
-        ...current,
-        fileName: result.value.summary.fileName,
-        title: newTitle,
-        stamp: result.value.stamp,
-      };
-      activeRef.current = renamed;
-      dispatch({ type: 'SET_ACTIVE', active: renamed });
-      await refreshScripts();
-      pushToast('已重命名', 'info');
-    } else {
-      pushToast(result.error.message, 'error');
+  // ---- 粗稿导入 ----
+
+  const handleStartImportDraft = useCallback(async () => {
+    if (importing) return;
+    const picked = await services.useCases.pickDraft();
+    if (!picked.ok) {
+      pushToast(picked.error.message, 'error');
+      return;
     }
-  }, [services, dir, dispatch, prepareToLeaveCurrent, refreshScripts, pushToast]);
+    const file = picked.value;
+    if (file === null) return;
+    const parsed = parseRoughDraft(file.text, { format: file.format, fileName: file.fileName });
+    if (parsed.elements.length === 0) {
+      pushToast(parsed.issues[0]?.message ?? '粗稿中没有可导入的内容', 'error');
+      return;
+    }
+    setImportError(null);
+    setImportPreview({ draft: parsed, file });
+  }, [services, importing, pushToast]);
+
+  const handleImportConfirm = useCallback(
+    async (payload: { title: string; elements: readonly ImportDraftElement[] }) => {
+      if (importing) return;
+      setImporting(true);
+      setImportError(null);
+      const ready = await prepareToLeaveCurrent();
+      if (ready === 'blocked') {
+        setImporting(false);
+        setImportError(
+          createAppError({
+            code: 'SAVE_FAILED',
+            traceId: services.ids.nextTraceId(),
+            message: '当前剧本尚未保存，请先处理后再导入',
+          }),
+        );
+        return;
+      }
+      const result = await services.useCases.importDraft({
+        dir,
+        title: payload.title,
+        elements: payload.elements,
+      });
+      if (!result.ok) {
+        setImporting(false);
+        setImportError(result.error);
+        return;
+      }
+      setImporting(false);
+      setImportPreview(null);
+      setImportError(null);
+      await refreshScripts();
+      await openScript(result.value.summary.fileName);
+      pushToast('已导入剧本', 'info');
+    },
+    [importing, prepareToLeaveCurrent, services, dir, refreshScripts, openScript, pushToast],
+  );
+
+  const handleImportCancel = useCallback(() => {
+    if (importing) return;
+    setImportPreview(null);
+    setImportError(null);
+  }, [importing]);
+
+  const handleRenameScript = useCallback(
+    async (newTitle: string, newFileName: string) => {
+      const current = activeRef.current;
+      if (current === null) return;
+      const ready = await prepareToLeaveCurrent();
+      if (ready === 'blocked') return;
+      setBusy(true);
+      const expectedStamp = stampRef.current ?? current.stamp;
+      const result = await services.useCases.renameScript({
+        dir,
+        fileName: current.fileName,
+        newFileName,
+        newTitle,
+        expectedStamp,
+      });
+      setBusy(false);
+      if (result.ok) {
+        stampRef.current = result.value.stamp;
+        dispatch({ type: 'SET_DIALOG', dialog: 'none' });
+        const renamed: ActiveDocument = {
+          ...current,
+          fileName: result.value.summary.fileName,
+          title: newTitle,
+          stamp: result.value.stamp,
+        };
+        activeRef.current = renamed;
+        dispatch({ type: 'SET_ACTIVE', active: renamed });
+        await refreshScripts();
+        pushToast('已重命名', 'info');
+      } else {
+        pushToast(result.error.message, 'error');
+      }
+    },
+    [services, dir, dispatch, prepareToLeaveCurrent, refreshScripts, pushToast],
+  );
 
   const handleDeleteScript = useCallback(async () => {
     const current = activeRef.current;
@@ -345,7 +440,11 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     const current = activeRef.current;
     if (current === null || current.scriptId === '') return;
     setBackupError(null);
-    const result = await services.projects.listBackups({ dir, scriptId: current.scriptId, traceId: services.ids.nextTraceId() });
+    const result = await services.projects.listBackups({
+      dir,
+      scriptId: current.scriptId,
+      traceId: services.ids.nextTraceId(),
+    });
     if (result.ok) setBackups(result.value);
     else {
       setBackups([]);
@@ -354,31 +453,34 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     dispatch({ type: 'SET_DIALOG', dialog: 'backups' });
   }, [services, dir, dispatch]);
 
-  const handleRestoreBackup = useCallback(async (backupFileName: string) => {
-    const current = activeRef.current;
-    if (current === null) return;
-    const result = await services.useCases.recoverBackup({
-      dir,
-      scriptId: current.scriptId,
-      backupFileName,
-    });
-    if (result.ok) {
-      const restored: ActiveDocument = {
-        ...current,
-        documentKey: `${current.fileName}#${++nonceRef.current}`,
-        initialScreenplay: result.value.screenplay,
-      };
-      latestScreenplayRef.current = result.value.screenplay;
-      setScreenplay(result.value.screenplay);
-      dispatch({ type: 'SET_ACTIVE', active: restored });
-      autosaveRef.current?.reset();
-      autosaveRef.current?.markDirty(result.value.screenplay);
-      dispatch({ type: 'SET_DIALOG', dialog: 'none' });
-      pushToast('已恢复备份，将自动保存', 'info');
-    } else {
-      setBackupError(result.error);
-    }
-  }, [services, dir, dispatch, pushToast]);
+  const handleRestoreBackup = useCallback(
+    async (backupFileName: string) => {
+      const current = activeRef.current;
+      if (current === null) return;
+      const result = await services.useCases.recoverBackup({
+        dir,
+        scriptId: current.scriptId,
+        backupFileName,
+      });
+      if (result.ok) {
+        const restored: ActiveDocument = {
+          ...current,
+          documentKey: `${current.fileName}#${++nonceRef.current}`,
+          initialScreenplay: result.value.screenplay,
+        };
+        latestScreenplayRef.current = result.value.screenplay;
+        setScreenplay(result.value.screenplay);
+        dispatch({ type: 'SET_ACTIVE', active: restored });
+        autosaveRef.current?.reset();
+        autosaveRef.current?.markDirty(result.value.screenplay);
+        dispatch({ type: 'SET_DIALOG', dialog: 'none' });
+        pushToast('已恢复备份，将自动保存', 'info');
+      } else {
+        setBackupError(result.error);
+      }
+    },
+    [services, dir, dispatch, pushToast],
+  );
 
   // ---- 冲突 ----
 
@@ -413,30 +515,33 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     }
   }, [services, dir, projectId, dispatch, pushToast]);
 
-  const handleConflictSaveCopy = useCallback(async (newFileName: string) => {
-    const current = activeRef.current;
-    const screenplay = latestScreenplayRef.current ?? current?.initialScreenplay;
-    if (current === null || screenplay === undefined) return;
-    if (!isSafeScriptFileName(newFileName)) {
-      pushToast('副本文件名不合法', 'error');
-      return;
-    }
-    const text = serializeScreenplay(screenplay);
-    const result = await services.projects.createScript({
-      dir,
-      fileName: newFileName,
-      text,
-      traceId: services.ids.nextTraceId(),
-    });
-    if (result.ok) {
-      dispatch({ type: 'SET_DIALOG', dialog: 'none' });
-      await refreshScripts();
-      await openScript(newFileName);
-      pushToast('已另存副本', 'info');
-    } else {
-      pushToast(result.error.message, 'error');
-    }
-  }, [services, dir, dispatch, refreshScripts, openScript, pushToast]);
+  const handleConflictSaveCopy = useCallback(
+    async (newFileName: string) => {
+      const current = activeRef.current;
+      const screenplay = latestScreenplayRef.current ?? current?.initialScreenplay;
+      if (current === null || screenplay === undefined) return;
+      if (!isSafeScriptFileName(newFileName)) {
+        pushToast('副本文件名不合法', 'error');
+        return;
+      }
+      const text = serializeScreenplay(screenplay);
+      const result = await services.projects.createScript({
+        dir,
+        fileName: newFileName,
+        text,
+        traceId: services.ids.nextTraceId(),
+      });
+      if (result.ok) {
+        dispatch({ type: 'SET_DIALOG', dialog: 'none' });
+        await refreshScripts();
+        await openScript(newFileName);
+        pushToast('已另存副本', 'info');
+      } else {
+        pushToast(result.error.message, 'error');
+      }
+    },
+    [services, dir, dispatch, refreshScripts, openScript, pushToast],
+  );
 
   // ---- 导出 ----
 
@@ -450,7 +555,10 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     const result = await services.useCases.exportPdf({ html, suggestedFileName });
     setExporting(false);
     if (result.ok) {
-      pushToast(result.value.filePath === null ? '已取消导出' : `已导出 PDF：${result.value.filePath}`, 'info');
+      pushToast(
+        result.value.filePath === null ? '已取消导出' : `已导出 PDF：${result.value.filePath}`,
+        'info',
+      );
     } else {
       pushToast(result.error.message, 'error');
     }
@@ -461,16 +569,22 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     const result = await services.useCases.exportDiagnostics();
     setExporting(false);
     if (result.ok) {
-      pushToast(result.value.filePath === null ? '已取消导出' : `诊断包：${result.value.filePath}`, 'info');
+      pushToast(
+        result.value.filePath === null ? '已取消导出' : `诊断包：${result.value.filePath}`,
+        'info',
+      );
     } else {
       pushToast(result.error.message, 'error');
     }
   }, [services, pushToast]);
 
-  const handleToggleSetting = useCallback((key: DiagnosticsSettingKey, value: boolean) => {
-    dispatch({ type: 'SET_SETTINGS', patch: { [key]: value } });
-    void services.bridge?.app.updateSettings({ [key]: value });
-  }, [dispatch, services.bridge]);
+  const handleToggleSetting = useCallback(
+    (key: DiagnosticsSettingKey, value: boolean) => {
+      dispatch({ type: 'SET_SETTINGS', patch: { [key]: value } });
+      void services.bridge?.app.updateSettings({ [key]: value });
+    },
+    [dispatch, services.bridge],
+  );
 
   // ---- 项目切换 / 在文件夹中显示 ----
 
@@ -506,7 +620,10 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
 
   const closeMenu = useCallback(() => setOpenMenu(null), []);
 
-  const anchorFromEvent = (event: React.MouseEvent): MenuAnchor => ({ x: event.clientX, y: event.clientY });
+  const anchorFromEvent = (event: React.MouseEvent): MenuAnchor => ({
+    x: event.clientX,
+    y: event.clientY,
+  });
 
   const handleToggleSidebar = useCallback(() => {
     setCollapsed((prev) => {
@@ -525,33 +642,36 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
 
   // ---- 命令分发 ----
 
-  const dispatchCommand = useCallback((cmd: CommandId) => {
-    const meta = COMMAND_CATALOG.find((m) => m.id === cmd);
-    if (meta === undefined) return;
-    if (meta.scope === 'editor') {
-      editorRef.current?.executeCommand(cmd);
-      return;
-    }
-    switch (cmd) {
-      case 'script.save':
-        flushNow();
-        break;
-      case 'script.new':
-        dispatch({ type: 'SET_DIALOG', dialog: 'new-script' });
-        break;
-      case 'project.open':
-        void handleOpenOtherProject();
-        break;
-      case 'file.exportPdf':
-        void handleExportPdf();
-        break;
-      case 'help.shortcuts':
-        dispatch({ type: 'SET_DIALOG', dialog: 'shortcuts' });
-        break;
-      default:
-        break;
-    }
-  }, [dispatch, flushNow, handleOpenOtherProject, handleExportPdf]);
+  const dispatchCommand = useCallback(
+    (cmd: CommandId) => {
+      const meta = COMMAND_CATALOG.find((m) => m.id === cmd);
+      if (meta === undefined) return;
+      if (meta.scope === 'editor') {
+        editorRef.current?.executeCommand(cmd);
+        return;
+      }
+      switch (cmd) {
+        case 'script.save':
+          flushNow();
+          break;
+        case 'script.new':
+          dispatch({ type: 'SET_DIALOG', dialog: 'new-script' });
+          break;
+        case 'project.open':
+          void handleOpenOtherProject();
+          break;
+        case 'file.exportPdf':
+          void handleExportPdf();
+          break;
+        case 'help.shortcuts':
+          dispatch({ type: 'SET_DIALOG', dialog: 'shortcuts' });
+          break;
+        default:
+          break;
+      }
+    },
+    [dispatch, flushNow, handleOpenOtherProject, handleExportPdf],
+  );
 
   useEffect(() => {
     const bridge = services.bridge;
@@ -582,7 +702,10 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
   useEffect(() => {
     const handler = (event: BeforeUnloadEvent) => {
       const pending = autosaveRef.current?.hasPendingChanges() ?? false;
-      if (activeRef.current !== null && (pending || state.saveStatus === 'error' || state.saveStatus === 'conflict')) {
+      if (
+        activeRef.current !== null &&
+        (pending || state.saveStatus === 'error' || state.saveStatus === 'conflict')
+      ) {
         event.preventDefault();
         event.returnValue = '';
       }
@@ -640,11 +763,18 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
       testId: 'rename-script-button',
       disabled: active === null || active.repair !== null,
     },
+    { id: 'import-draft-menu-item', label: '导入剧本…', testId: 'import-draft-menu-item' },
     { id: 'reveal-project-button', label: '在文件夹中显示', testId: 'reveal-project-button' },
     {
       id: 'toggle-preview-button',
       label: state.previewVisible ? '关闭预览' : '分页预览',
       testId: 'toggle-preview-button',
+    },
+    {
+      id: 'renumber-scenes-button',
+      label: '重排场号',
+      testId: 'renumber-scenes-button',
+      disabled: active === null || active.repair !== null,
     },
     {
       id: 'backups-button',
@@ -707,11 +837,17 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
       case 'rename-script-button':
         dispatch({ type: 'SET_DIALOG', dialog: 'rename-script' });
         break;
+      case 'import-draft-menu-item':
+        void handleStartImportDraft();
+        break;
       case 'reveal-project-button':
         void handleRevealProject();
         break;
       case 'toggle-preview-button':
         dispatch({ type: 'TOGGLE_PREVIEW' });
+        break;
+      case 'renumber-scenes-button':
+        dispatchCommand('element.renumberScenes');
         break;
       case 'backups-button':
         void openBackups();
@@ -761,7 +897,11 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
   const showDrawerOverlay = !collapsed && isNarrow && drawerOpen;
 
   return (
-    <div className="workspace" data-testid="project-workspace" data-sidebar={collapsed ? 'collapsed' : 'open'}>
+    <div
+      className="workspace"
+      data-testid="project-workspace"
+      data-sidebar={collapsed ? 'collapsed' : 'open'}
+    >
       <header className="ws-topbar" role="banner">
         <div className="ws-topbar-left">
           <IconButton
@@ -775,11 +915,15 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
           </IconButton>
           <nav className="ws-breadcrumb" aria-label="面包屑">
             <span className="ws-breadcrumb-root">剧本管理</span>
-            <span className="ws-breadcrumb-sep" aria-hidden="true">/</span>
+            <span className="ws-breadcrumb-sep" aria-hidden="true">
+              /
+            </span>
             <span className="ws-breadcrumb-project" title={project.project.name}>
               {project.project.name}
             </span>
-            <span className="ws-breadcrumb-sep" aria-hidden="true">/</span>
+            <span className="ws-breadcrumb-sep" aria-hidden="true">
+              /
+            </span>
             <span className="ws-breadcrumb-current">{active?.title ?? '未选择剧本'}</span>
           </nav>
         </div>
@@ -841,7 +985,11 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
             {state.scripts.map((script) => {
               const isActive = active?.fileName === script.fileName;
               return (
-                <div key={script.fileName} className="ws-script-row" data-active={isActive ? 'true' : 'false'}>
+                <div
+                  key={script.fileName}
+                  className="ws-script-row"
+                  data-active={isActive ? 'true' : 'false'}
+                >
                   <button
                     type="button"
                     className="ws-script-item"
@@ -879,6 +1027,15 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
             >
               <PlusIcon />
               新建剧本
+            </Button>
+            <Button
+              testId="import-draft-button"
+              size="sm"
+              className="ws-import-button"
+              disabled={importing || busy}
+              onClick={() => void handleStartImportDraft()}
+            >
+              导入剧本…
             </Button>
           </div>
         </aside>
@@ -939,7 +1096,10 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
         onOpenShortcuts={() => dispatch({ type: 'SET_DIALOG', dialog: 'shortcuts' })}
       />
 
-      <ToastQueue toasts={state.toasts} onDismiss={(id) => dispatch({ type: 'DISMISS_TOAST', id })} />
+      <ToastQueue
+        toasts={state.toasts}
+        onDismiss={(id) => dispatch({ type: 'DISMISS_TOAST', id })}
+      />
 
       {openMenu === 'more' ? (
         <Menu
@@ -980,6 +1140,19 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
           onCancel={() => dispatch({ type: 'SET_DIALOG', dialog: 'none' })}
         />
       ) : null}
+      {importPreview !== null ? (
+        <ImportDraftDialog
+          draft={importPreview.draft}
+          fileName={importPreview.file.fileName}
+          format={importPreview.file.format}
+          sizeBytes={importPreview.file.sizeBytes}
+          existingNames={existingNames}
+          busy={importing}
+          error={importError}
+          onConfirm={(payload) => void handleImportConfirm(payload)}
+          onCancel={handleImportCancel}
+        />
+      ) : null}
       {state.dialog === 'rename-script' && active !== null ? (
         <RenameScriptDialog
           currentTitle={active.title}
@@ -1010,7 +1183,9 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
       {state.dialog === 'conflict' ? (
         <ConflictDialog
           error={state.saveError}
-          suggestedCopyName={active ? `${stripScriptExtension(active.fileName)}-副本.screenplay` : '副本.screenplay'}
+          suggestedCopyName={
+            active ? `${stripScriptExtension(active.fileName)}-副本.screenplay` : '副本.screenplay'
+          }
           onReload={handleConflictReload}
           onOverwrite={handleConflictOverwrite}
           onSaveCopy={handleConflictSaveCopy}
