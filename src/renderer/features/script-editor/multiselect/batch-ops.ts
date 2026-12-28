@@ -12,7 +12,11 @@ import {
   reorderTopLevelBlocks,
 } from '../operations/block-ops';
 import { blockNodeType } from '../editor/schema';
-import { getSelectedBlockIndices } from './selection';
+import {
+  blockMultiSelectPluginKey,
+  elementIdsAtIndices,
+  getSelectedBlockIndices,
+} from './selection';
 import { MULTI_SELECT_KEEP_META } from './plugin';
 
 export type BatchDirection = 'up' | 'down';
@@ -52,8 +56,19 @@ export function moveSelectedBlocks(
 
   const tr = reorderTopLevelBlocks(state, order);
   if (tr === null) return null;
+  const ids = elementIdsAtIndices(state, indices);
   tr.setMeta(MULTI_SELECT_KEEP_META, true);
-  const focusIndex = direction === 'up' ? first - 1 : first;
+  // 跨块文本选区派生的多选没有显式集合；上移/下移后写回元素 id，
+  // 否则选区被折叠成单块，工具条消失，后续上移/下移只剩一个元素。
+  if (ids.length > 0) {
+    tr.setMeta(blockMultiSelectPluginKey, { type: 'set', ids });
+  }
+  const idSet = new Set(ids);
+  let focusIndex = -1;
+  tr.doc.forEach((node, _offset, index) => {
+    if (focusIndex < 0 && idSet.has(node.attrs.id as string)) focusIndex = index;
+  });
+  if (focusIndex < 0) focusIndex = direction === 'up' ? first - 1 : first;
   buildTextSelectionInBlock(tr, blockStartPos(tr.doc, focusIndex));
   tr.scrollIntoView();
   return tr;
@@ -118,6 +133,10 @@ export function convertSelectedBlocks(state: EditorState, kind: ElementKind): Tr
     });
   }
   closeHistory(tr);
+  const ids = elementIdsAtIndices(state, indices);
+  if (ids.length > 0) {
+    tr.setMeta(blockMultiSelectPluginKey, { type: 'set', ids });
+  }
   tr.setMeta(MULTI_SELECT_KEEP_META, true);
   return tr;
 }

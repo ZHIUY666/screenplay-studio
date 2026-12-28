@@ -163,7 +163,7 @@
 ### 5.3 多选与批量操作
 - 触发：`Shift+点击` 顶层块（锚点..目标区间）；跨 ≥2 个顶层块的文本选区自动派生为多选；`Esc` 或普通点击/取消选择/文档变化清除。
 - 选中块装饰 `.sp-block-multi-selected` / `data-multi-selected="true"`；选区 ≥2 块且非只读时显示 `batch-toolbar`：`batch-count-label`（「已选 N 个元素块」）、`batch-move-up-button`、`batch-move-down-button`、`batch-delete-button`、`batch-convert-sceneHeading` / `batch-convert-action` / `batch-convert-character` / `batch-convert-parenthetical` / `batch-convert-dialogue` / `batch-convert-transition`、`batch-clear-button`。
-- 上移/下移：选中块作为一组与紧邻未选中块整体交换一位；首/尾禁用。删除允许删到空文档。转换保留 `id` 与文本，转离 `sceneHeading` 清 `number`，转为 `sceneHeading` 时 `number` 置空后自动补号。全部单事务一步撤销；无块需要变化时不产生事务。
+- 上移/下移：选中块作为一组与紧邻未选中块整体交换一位；首/尾禁用；跨块拖选派生的多选在批量操作后仍保持整组选中（写回显式元素 id），自动补号等 appended 事务不清除多选；焦点落回首个选中块。删除允许删到空文档。转换保留 `id` 与文本，转离 `sceneHeading` 清 `number`，转为 `sceneHeading` 时 `number` 置空后自动补号。全部单事务一步撤销；无块需要变化时不产生事务。
 
 ### 5.4 粘贴智能识别
 - 只读 `text/plain`（不解析富文本）；单行或空粘贴不拦截，走默认内联粘贴。

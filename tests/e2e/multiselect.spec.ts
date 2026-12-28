@@ -132,3 +132,53 @@ test('多选：末块下移按钮在边界禁用', async () => {
   await expect(downButton).toBeDisabled();
   await waitSaved(page);
 });
+
+test('多选：跨块拖选后连续上移保持整组选中与整组移动', async () => {
+  const projectDir = await createProject({ 'night-shift.screenplay': SEED_SCREENPLAY });
+  dirs.push(projectDir);
+
+  const app = await launchApp({ projectDir });
+  apps.push(app);
+  const page = await getWorkspacePage(app);
+  await page.locator('[data-testid="script-list-item"]').first().click();
+  await expect(page.locator('.sp-block')).toHaveCount(5);
+
+  // 从第 3 块（character）拖选到第 5 块（transition），派生选中 [2, 3, 4]。
+  const blocks = page.locator('.sp-block');
+  const start = await blocks.nth(2).boundingBox();
+  const end = await blocks.nth(4).boundingBox();
+  if (!start || !end) throw new Error('无法获取元素块位置');
+  await page.mouse.move(start.x + 20, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + 20, end.y + end.height / 2, { steps: 8 });
+  await page.mouse.up();
+
+  await expect(page.locator('[data-testid="batch-count-label"]')).toHaveText('已选 3 个元素块');
+  await expect(page.locator('.sp-block-multi-selected')).toHaveCount(3);
+
+  const up = page.locator('[data-testid="batch-move-up-button"]');
+  await up.click();
+  expect(await kinds(page)).toEqual([
+    'sp-kind-sceneHeading',
+    'sp-kind-character',
+    'sp-kind-dialogue',
+    'sp-kind-transition',
+    'sp-kind-action',
+  ]);
+  await expect(page.locator('[data-testid="batch-toolbar"]')).toBeVisible();
+  await expect(page.locator('[data-testid="batch-count-label"]')).toHaveText('已选 3 个元素块');
+  await expect(page.locator('.sp-block-multi-selected')).toHaveCount(3);
+
+  // 再点一次上移：三块继续作为一组越过场景标题，仍保持整组选中。
+  await up.click();
+  expect(await kinds(page)).toEqual([
+    'sp-kind-character',
+    'sp-kind-dialogue',
+    'sp-kind-transition',
+    'sp-kind-sceneHeading',
+    'sp-kind-action',
+  ]);
+  await expect(page.locator('[data-testid="batch-count-label"]')).toHaveText('已选 3 个元素块');
+  await expect(page.locator('.sp-block-multi-selected')).toHaveCount(3);
+  await waitSaved(page);
+});

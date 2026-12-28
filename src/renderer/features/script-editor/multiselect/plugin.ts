@@ -75,7 +75,20 @@ export const blockMultiSelectPlugin = new Plugin<readonly string[] | null>({
       if (meta !== undefined) return reduceMeta(prev, meta);
       // 普通文档变化（非批量自身事务）清除显式多选；纯选区/状态变化保留。
       if (tr.docChanged && tr.getMeta(MULTI_SELECT_KEEP_META) === true) return prev;
-      if (tr.docChanged) return null;
+      if (tr.docChanged) {
+        // 自动补号等 appendTransaction 紧跟批量事务后修改 attrs（不改 id），
+        // 应沿用上一步仍有效的显式多选集合，不能把它清空。
+        if (tr.getMeta('appendedTransaction') && prev !== null && prev.length > 0) {
+          const present = new Set<string>();
+          tr.doc.forEach((node) => {
+            const id = node.attrs.id;
+            if (typeof id === 'string' && id !== '') present.add(id);
+          });
+          const kept = prev.filter((id) => present.has(id));
+          return kept.length > 0 ? kept : null;
+        }
+        return null;
+      }
       return prev;
     },
   },

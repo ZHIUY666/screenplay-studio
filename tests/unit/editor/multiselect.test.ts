@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { TextSelection, type EditorState } from 'prosemirror-state';
-import { makeElement, makeScreenplay, stateWithPlugins } from './helpers';
+import { idAt, makeElement, makeScreenplay, stateWithPlugins } from './helpers';
 import { screenplayToDoc } from '@renderer/features/script-editor/editor/mapping';
 import { editorSchema } from '@renderer/features/script-editor/editor/schema';
 import { blockStartPos } from '@renderer/features/script-editor/operations/block-ops';
-import { blockMultiSelectPlugin } from '@renderer/features/script-editor/multiselect/plugin';
+import {
+  blockMultiSelectPlugin,
+} from '@renderer/features/script-editor/multiselect/plugin';
+import { sceneNumberAutoFillPlugin } from '@renderer/features/script-editor/editor/scene-number';
 import { blockMultiSelectPluginKey } from '@renderer/features/script-editor/multiselect/selection';
 import {
   getSelectedBlockIndices,
@@ -90,6 +93,55 @@ describe('批量上移 / 下移', () => {
   it('末块不可下移，返回 null', () => {
     const next = selectExplicit(stateWithPlugins(elements, [blockMultiSelectPlugin]), ['b3']);
     expect(moveSelectedBlocks(next, 'down')).toBeNull();
+  });
+
+  it('跨块选区派生的多选上移后写回显式集合，全部选中块保持选中', () => {
+    const doc = screenplayToDoc(makeScreenplay(elements), editorSchema);
+    const state = stateWithSelection(
+      blockStartPos(doc, 1) + 1,
+      blockStartPos(doc, 3),
+    );
+    expect(getSelectedBlockIndices(state)).toEqual([1, 2]);
+    const tr = moveSelectedBlocks(state, 'up');
+    expect(tr).not.toBeNull();
+    const applied = state.apply(tr!);
+    expect([idAt(applied, 0), idAt(applied, 1), idAt(applied, 2)]).toEqual([
+      'b2',
+      'b3',
+      'b1',
+    ]);
+    expect(blockMultiSelectPluginKey.getState(applied)).toEqual(['b2', 'b3']);
+    expect(getSelectedBlockIndices(applied)).toEqual([0, 1]);
+  });
+
+  it('连续上移/下移后仍保持整组选中', () => {
+    const next = selectExplicit(stateWithPlugins(elements, [blockMultiSelectPlugin]), [
+      'b2',
+      'b3',
+    ]);
+    const up = next.apply(moveSelectedBlocks(next, 'up')!);
+    expect(getSelectedBlockIndices(up)).toEqual([0, 1]);
+    const downTr = moveSelectedBlocks(up, 'down');
+    expect(downTr).not.toBeNull();
+    const down = up.apply(downTr!);
+    expect([idAt(down, 0), idAt(down, 1), idAt(down, 2)]).toEqual(['b1', 'b2', 'b3']);
+    expect(getSelectedBlockIndices(down)).toEqual([1, 2]);
+  });
+
+  it('批量转换为场景标题触发自动补号后仍保持整组选中', () => {
+    const state = stateWithPlugins(
+      elements,
+      [sceneNumberAutoFillPlugin, blockMultiSelectPlugin],
+    );
+    const selected = selectExplicit(state, ['b1', 'b2', 'b3']);
+    const tr = convertSelectedBlocks(selected, 'sceneHeading');
+    expect(tr).not.toBeNull();
+    const applied = selected.apply(tr!);
+    expect(applied.doc.child(0).attrs.number).toBe('1');
+    expect(applied.doc.child(1).attrs.number).toBe('2');
+    expect(applied.doc.child(2).attrs.number).toBe('3');
+    expect(blockMultiSelectPluginKey.getState(applied)).toEqual(['b1', 'b2', 'b3']);
+    expect(getSelectedBlockIndices(applied)).toEqual([0, 1, 2]);
   });
 });
 
