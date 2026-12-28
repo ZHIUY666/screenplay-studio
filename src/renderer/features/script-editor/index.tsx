@@ -6,6 +6,8 @@ import type { ElementKind } from '@core/model/element';
 import type { Screenplay } from '@core/model/screenplay';
 import type { CommandId } from '@shared/command-catalog';
 import type { ForwardRefExoticComponent, RefAttributes } from 'react';
+import type { SceneDirection, SceneDropPosition } from './scene-nav/scene-ops';
+import type { EditorFontScale } from './typography';
 import { ScriptEditor as EditorSurface } from './components/EditorSurface';
 
 /** 当前选区对应的元素信息，供状态栏展示。 */
@@ -30,6 +32,22 @@ export interface ScriptEditorHandle {
   insertElementAt(gapIndex: number, kind: ElementKind): boolean;
   /** 在当前元素下方打开插入菜单（Mod+Shift+Enter 的键盘等价入口）。 */
   openInsertMenuAtCurrentGap(): void;
+  /**
+   * 整场操作：上移 / 下移指定场景（起始块索引）。成功返回 true；只读 / 越界 / 非场景标题返回 false。
+   */
+  moveScene(startIndex: number, direction: SceneDirection): boolean;
+  /** 复制指定场景（全新唯一 id，标题场号置空）；成功返回 true。 */
+  duplicateScene(startIndex: number): boolean;
+  /** 删除指定场景（标题 + 内容）；成功返回 true。 */
+  deleteScene(startIndex: number): boolean;
+  /** 拖拽重排：把源场景移动到目标场景之前 / 之后；成功返回 true。 */
+  moveSceneTo(
+    fromStartIndex: number,
+    targetStartIndex: number,
+    position: SceneDropPosition,
+  ): boolean;
+  /** 把选区定位到指定元素块并滚动可见；`focus` 为 true 时恢复编辑器焦点。未找到返回 false。 */
+  scrollToElement(elementId: string, focus?: boolean): boolean;
   /** 获取当前领域模型（最新编辑器状态转换结果）。 */
   getScreenplay(): Screenplay;
 }
@@ -49,6 +67,10 @@ export interface ScriptEditorProps {
   readonly onChange?: (screenplay: Screenplay) => void;
   readonly onSelectionChange?: (selection: EditorSelectionInfo) => void;
   readonly className?: string;
+  /** 编辑区字号缩放档位（90/100/110/120，%）；缺省 100。仅影响编辑区观感，不进分页/PDF。 */
+  readonly fontScale?: EditorFontScale | number;
+  /** 编辑器主动提示（如「已识别粘贴 N 个元素」），由壳层回传 toast。 */
+  readonly onNotify?: (message: string) => void;
 }
 
 export type ScriptEditorComponent = ForwardRefExoticComponent<

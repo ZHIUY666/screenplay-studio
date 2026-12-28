@@ -59,6 +59,7 @@
 ### 1.8 当前块与场景标题观感
 
 - 当前光标所在顶层块显示浅色高亮（`--ui-color-current-block-bg`），并在块左缘外侧 8px 处以 `::after` 绘制 2px 朱砂竖线；装饰不占布局盒、不遮挡首字与悬挂场号；选区跨块时只标起始块；空文档 / 只读视图同样按选区指示。编辑区根节点不套全局焦点环，焦点态由当前块高亮与竖线承担。
+- 编辑区行高（Round 9）：`US_FEATURE_PRESET` 保持不变（分页测量、分页预览、PDF 黄金值不受影响）；编辑器宿主行内 `--sp-line-height` 由渲染层 typography 模块的 `editorFontStyle(fontScale)` 按「预设行高 × 1.5」计算——12pt 时为 `24px`（编辑区样式表 `:root` 兜底同为 `24px`），并按字号缩放档位（90/100/110/120%）等比缩放。中文多行动作/对白、场景标题粗体与紧凑角色名-表演提示-对白组在真实 Electron 中不重叠。
 - 场景标题在编辑区、分页预览与打印/PDF 均为粗体（`font-weight: 700`），纯渲染层样式，不进入排版测量与分页计算。
 
 ## 2. 快捷键表
@@ -87,7 +88,16 @@
 | `script.new` | `Ctrl+N` | app |
 | `project.open` | `Ctrl+O` | app |
 | `file.exportPdf` | `Ctrl+Shift+E` | app |
+| `view.find` | `Ctrl+F` | editor |
+| `view.toggleFocusMode` | `Ctrl+Shift+F` | app |
+| `view.zoomIn` | `Ctrl+Alt+=` | app |
+| `view.zoomOut` | `Ctrl+Alt+-` | app |
+| `view.zoomReset` | `Ctrl+Alt+0` | app |
 | `help.shortcuts` | 无快捷键 | app |
+| `view.toggleSceneNavigator` | 无快捷键 | app |
+| `view.writingStats` | 无快捷键 | app |
+
+> 快捷键表以 `COMMAND_CATALOG` 为唯一权威；无快捷键的 `view.toggleSceneNavigator`（场景导航开关，顶栏按钮/「更多」菜单/视图菜单）与 `view.writingStats`（写作统计面板，状态栏按钮/「更多」菜单/视图菜单）也列入本表以便查阅。
 
 补充按键规则：
 
@@ -102,7 +112,7 @@
 ### 3.1 间隙挂件与行间留白
 
 1. 每两个块之间（含首块前、末块后）放置流内占位的不可编辑间隙挂件；空文档在位置 0 放一个间隙。DOM 顺序为 `gap0, block0, gap1, block1, …, blockN-1, gapN`。
-2. 间隙在流内占据真实留白：常规高度为 `calc(var(--sp-line-height) * 1.25)`（约 20px）；当下一个块为 `parenthetical` / `dialogue` 时压缩为 8px；末尾间隙与空文档间隙同样为常规高度。不再使用零高度挂件或负外边距热区。
+2. 间隙在流内占据真实留白：常规高度为 `calc(var(--sp-line-height) * 1.25)`（编辑区行高 24px 时约 30px）；当下一个块为 `parenthetical` / `dialogue` 时压缩为 10px（Round 9 由 8px 微调，24px 行高下紧凑但不挤压）；末尾间隙与空文档间隙同样为常规高度。不再使用零高度挂件或负外边距热区。
 3. 间隙挂件携带 `data-next-kind`，指向其后第一个块的类型；末尾间隙与空文档间隙无该属性。间隙中的朱砂横线与 `+` 手柄垂直居中于间隙，hover 时显示手柄。
 4. 在间隙上右键：阻止默认菜单，记录插入索引 `gapIndex`（`0..elements.length`），弹出六类元素菜单。选择类型后：生成新 `id`、插入空块、把光标放入并滚动可见、关闭菜单；整个动作是一步撤销。
 5. 菜单打开后记录的目标间隙不因文档后续变化重算；窗口失焦不关闭，回到窗口后可继续操作。
@@ -131,3 +141,38 @@
 - `editor` 作用域命令由 ProseMirror 编辑器执行；`app` 作用域命令由渲染壳层分发（保存、新建剧本、打开项目、导出 PDF、快捷键帮助）。
 - 命令 ID 命名为 domain.action 形态（域.动作），定义与元数据见 `COMMAND_CATALOG`。
 - `element.renumberScenes` 为 `editor` 作用域命令：按场景标题出现顺序重排场号为 `1..N`，覆盖手写编号，整次重排一步可撤销；无默认快捷键，由「更多」菜单与应用菜单「元素」子菜单触发。
+
+## 5. Round 9 编辑器写作效率
+
+以下特性均为纯 renderer / core 实现（无新增 IPC、不改变 `.screenplay` 格式与分页/PDF 测量）；文本工具（查找、导航、多选、统计、专注、缩放）在无真实内容变化时**不标脏、不触发自动保存**，结构类编辑全部**单事务、一步撤销**。
+
+### 5.1 查找替换（`view.find`，`Ctrl+F`）
+- 浮层 testid：`find-replace-bar`、`find-input`、`find-replace-input`、`find-count`（`当前 / 总数`）、`find-empty-hint`（查询非空且 0 匹配：「未找到匹配内容」）、`find-prev-button`、`find-next-button`、`find-case-toggle`（`aria-pressed`）、`find-replace-one-button`、`find-replace-all-button`、`find-close-button`。
+- 字面量子串匹配（非正则）、默认不区分大小写、块内匹配不跨顶层块；`Search` 装饰（`.sp-find-match` / `.sp-find-match-current`）不进入模型与复制文本。
+- 输入即时高亮；`Enter` 下一个、`Shift+Enter` 上一个；按钮循环跳转并把选区落到匹配、滚动居中；`Esc` 关闭并恢复编辑器焦点；切换剧本关闭浮层并重置查询。
+- 替换当前 / 全部替换：保留元素类型、`id`、块结构；匹配含软换行时替换移除该软换行；替换文本按字面插入（`$&` 等不解释）；原文与替换相同或 0 匹配时不产生事务；每次替换动作一步撤销（`closeHistory`）；只读时仅可查找跳转、禁用替换。
+
+### 5.2 场景导航 / 大纲与整场操作（`view.toggleSceneNavigator`）
+- 右侧停靠面板 testid：`scene-nav-panel`、`scene-nav-count`、`scene-nav-close-button`、`scene-nav-empty`（无剧本「打开剧本后显示场景」/ 无场景标题「还没有场景标题。把元素转换为「场景标题」后会在这里列出。」）、`scene-nav-list`、`scene-nav-row`（`data-scene-index`、`data-scene-number`、`data-active`、`draggable`）、`scene-nav-item`、`scene-item-move-up` / `scene-item-move-down` / `scene-item-duplicate` / `scene-item-delete`、`scene-nav-drag-handle`。
+- 入口：顶栏 `scene-nav-toggle-button`（`aria-pressed`）、「更多」菜单 `scene-nav-menu-item`、视图菜单 `view.toggleSceneNavigator`；开关为会话级状态（不持久化）。
+- 场景范围 = 场景标题到下一场景标题之前；首个场景标题前的前言块不进入任何场景范围、不参与场序与拖拽。显示场号与编辑区悬挂场号一致（手写 `number` 优先，空则顺序号）；字数口径 = 范围内全部元素非空白字符数（code point），与 `computeSceneRanges` 一致。
+- 点击项：光标定位到场景标题块开头并滚动可见、聚焦编辑器；当前光标所在场景高亮（`data-active="true"`）；光标在前言块时无高亮。
+- 整场上移/下移/复制/删除与拖拽（HTML5 DnD，MIME `application/x-screenplay-scene-index`，落点 `before | after`，反馈 `is-dragging` / `is-drop-target` / `data-drop-position`）：保持各块 `id`、文本与手写 `number`；复制产生的所有块使用全新唯一 `id` 且副本场景标题 `number` 置空（由现有自动补号在同一文档变更后补齐）；删除某场后为空文档合法；每个动作单事务一步撤销；边界（首场上移/末场下移/拖自身）不产生事务。
+- 面板操作在只读时整场命令返回 false（不产生事务）。
+
+### 5.3 多选与批量操作
+- 触发：`Shift+点击` 顶层块（锚点..目标区间）；跨 ≥2 个顶层块的文本选区自动派生为多选；`Esc` 或普通点击/取消选择/文档变化清除。
+- 选中块装饰 `.sp-block-multi-selected` / `data-multi-selected="true"`；选区 ≥2 块且非只读时显示 `batch-toolbar`：`batch-count-label`（「已选 N 个元素块」）、`batch-move-up-button`、`batch-move-down-button`、`batch-delete-button`、`batch-convert-sceneHeading` / `batch-convert-action` / `batch-convert-character` / `batch-convert-parenthetical` / `batch-convert-dialogue` / `batch-convert-transition`、`batch-clear-button`。
+- 上移/下移：选中块作为一组与紧邻未选中块整体交换一位；首/尾禁用。删除允许删到空文档。转换保留 `id` 与文本，转离 `sceneHeading` 清 `number`，转为 `sceneHeading` 时 `number` 置空后自动补号。全部单事务一步撤销；无块需要变化时不产生事务。
+
+### 5.4 粘贴智能识别
+- 只读 `text/plain`（不解析富文本）；单行或空粘贴不拦截，走默认内联粘贴。
+- 多行文本先经 `recognizePastedText`（核心在 `core/import`，复用 `parseRoughDraft` 的 `txt` 规则）：≥2 个识别元素 → 结构化替换/插入；不足 2 个则按非空行拆为 `action`（单行折行视作单个 `action`）；异常回退默认粘贴。
+- 插入规则：空文档 → 直接插入；选区覆盖整块或跨多块 → 替换这些块；当前为空块 → 替换空块；否则插入当前块之后。新元素全部使用全新唯一 `id`，`sceneHeading` 的 `number` 为空由自动补号补齐；单事务一步撤销；成功后 toast「已识别粘贴 N 个元素」。不弹预览对话框、不联网。
+
+### 5.5 写作统计 / 每日目标 / 专注模式 / 字号缩放
+- 写作统计入口：状态栏 `writing-stats-button`、视图菜单 `view.writingStats`、「更多」菜单 `writing-stats-menu-item`；面板 `writing-stats-panel`（非模态，`Esc`/关闭按钮/点击面板外关闭）：`writing-stats-total-words`、`writing-stats-scenes`、`writing-stats-pages`（与分页预览/PDF 同口径 `paginate`，无测量时显示 `—`）、`writing-stats-elements`、`writing-stats-today-words`、`writing-stats-goal-progress`、`writing-stats-goal-input`、`writing-stats-goal-save-button`、`writing-stats-goal-error`（「目标需为 50–5000 之间的整数」）、`writing-stats-scene-list`、`writing-stats-scene-item`、`writing-stats-scenes-empty`（「还没有场景标题」）、`writing-stats-empty`（「打开剧本后查看写作统计」）。
+- 每日目标：整数 50–5000，默认 500，持久化于渲染层 `localStorage`（键 screenplay.dailyWordGoal）；非法输入不保存并显示错误。
+- 今日字数：按本地日期（`YYYY-MM-DD`）与 `${projectId}:${scriptId}` 记录当日基线（当日首次打开/首次记录时的剧本总字数）；今日字数 = `max(0, 当前总字数 − 基线)`；打开旧文件不计入、撤销回退不低于 0、跨日自动重置；持久化于 localStorage 键 screenplay.dailyWriting。
+- 专注模式（`view.toggleFocusMode`，`Ctrl+Shift+F`，「更多」菜单 `focus-mode-button`）：workspace 根节点 `data-focus-mode="true"`；隐藏侧栏、面包屑、非必要顶栏按钮、底部状态栏、分页预览与场景导航面板（保留其状态，退出后恢复）；仅保留当前标题、保存状态与 `focus-mode-exit-button`（「退出专注模式」）；按钮、快捷键或 `Esc`（有模态对话框时不拦截）退出；不持久化。
+- 字号缩放（`view.zoomIn` / `view.zoomOut` / `view.zoomReset`，状态栏 `editor-zoom-button` 显示「字号 N%」点击循环）：档位 90/100/110/120%，持久化于 localStorage 键 screenplay.editorFontScale；仅按比例缩放编辑区 `--sp-font-size` / `--sp-line-height`（渲染层 typography 模块），不改变 `US_FEATURE_PRESET`、分页预览与 PDF 导出。

@@ -133,13 +133,14 @@ test('无工具栏 + 间隙留白布局 + 右键块转换落盘并重开', async
     expect(Math.abs(gap.y - (prev.y + prev.height))).toBeLessThanOrEqual(1);
     expect(Math.abs(gap.y + gap.height - next.y)).toBeLessThanOrEqual(1);
     expect(gap.nextKind).toBe(next.kind);
+    // Round 9：编辑区行高 24px → 常规间隙 = 24 × 1.25 = 30px；紧凑间隙 10px。
     const tight = gap.nextKind === 'parenthetical' || gap.nextKind === 'dialogue';
     if (tight) {
-      expect(gap.height).toBeGreaterThanOrEqual(7);
-      expect(gap.height).toBeLessThanOrEqual(9);
+      expect(gap.height).toBeGreaterThanOrEqual(9);
+      expect(gap.height).toBeLessThanOrEqual(11);
     } else {
-      expect(gap.height).toBeGreaterThanOrEqual(18);
-      expect(gap.height).toBeLessThanOrEqual(22);
+      expect(gap.height).toBeGreaterThanOrEqual(28);
+      expect(gap.height).toBeLessThanOrEqual(32);
     }
   }
   // 首块前间隙指向首块类型；末尾间隙无 data-next-kind。
@@ -204,9 +205,7 @@ test('无工具栏 + 间隙留白布局 + 右键块转换落盘并重开', async
   }
 
   // 选择「角色名」：第二块 action → character，id 与文本保留，第一块不变。
-  await page
-    .locator('[data-testid="convert-menu-item"][data-kind="character"]')
-    .click();
+  await page.locator('[data-testid="convert-menu-item"][data-kind="character"]').click();
   await expect(page.locator('[data-testid="convert-menu"]')).toHaveCount(0);
   await expect(secondBlock).toHaveClass(/sp-kind-character/);
   expect(await secondBlock.getAttribute('data-element-id')).toBe('a01');

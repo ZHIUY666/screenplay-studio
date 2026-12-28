@@ -8,7 +8,26 @@ import { createEmptyScreenplay, type Screenplay } from '@core/model/screenplay';
 import { parseRoughDraft, type DraftParseResult } from '@core/import';
 import { serializeScreenplay } from '@core/screenplay-format';
 import { deriveScenes } from '@core/model/derive-scenes';
+import { countScreenplayWords } from '@core/model/word-count';
 import { paginate, US_FEATURE_PRESET, type LayoutDocument } from '@core/layout';
+import {
+  localDateKey,
+  normalizeDailyGoal,
+  recordDailyWords,
+  type DailyWritingRecord,
+} from '@core/stats/daily-writing';
+import {
+  persistDailyWords,
+  readDailyGoal,
+  readDailyWriting,
+  readFontScale,
+  writeDailyGoal,
+  writeFontScale,
+} from '@renderer/features/script-editor/preferences';
+import {
+  nextEditorFontScale,
+  type EditorFontScale,
+} from '@renderer/features/script-editor/typography';
 import { isCommandId, COMMAND_CATALOG, type CommandId } from '@shared/command-catalog';
 import { matchesShortcut } from '@shared/shortcut';
 import { isSafeScriptFileName } from '@shared/file-name';
@@ -55,6 +74,8 @@ import {
   type ScriptEditorHandle,
   type EditorSelectionInfo,
 } from '@renderer/features/script-editor';
+import { SceneNavigator } from '@renderer/features/script-editor/components/SceneNavigator';
+import { WritingStatsPanel } from '@renderer/features/project/writing-stats-panel';
 import './workspace.css';
 
 export interface WorkspacePageProps {
@@ -128,6 +149,14 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
   const [menuAnchor, setMenuAnchor] = useState<MenuAnchor>({ x: 0, y: 0 });
   const [collapsed, setCollapsed] = useState(readInitialCollapsed);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [sceneNavOpen, setSceneNavOpen] = useState(false);
+  const [statsOpen, setStatsOpen] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [fontScale, setFontScale] = useState<EditorFontScale>(() => readFontScale());
+  const [dailyGoal, setDailyGoal] = useState<number>(() => readDailyGoal());
+  const [dailyRecord, setDailyRecord] = useState<DailyWritingRecord>(() => readDailyWriting());
+
+  const dailyRecordRef = useRef(dailyRecord);
 
   const autosaveRef = useRef<AutosaveController | null>(null);
   const latestScreenplayRef = useRef<Screenplay | null>(null);
@@ -138,6 +167,20 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
   const versionPreviewSeqRef = useRef(0);
 
   const active = state.active;
+  const dailyKey = `${projectId}:${active?.scriptId ?? ''}`;
+
+  /** 以当前字数记录当日基线 / 净增量，写回 localStorage；返回更新后的记录。 */
+  const applyDailyWords = useCallback(
+    (currentWords: number, record: DailyWritingRecord, key?: string): DailyWritingRecord => {
+      const today = localDateKey(Date.now());
+      // `key` 供打开剧本时显式传入「新剧本」的 `projectId:scriptId`（此时 active 尚未更新）。
+      const next = persistDailyWords(record, { today, key: key ?? dailyKey, currentWords });
+      dailyRecordRef.current = next.record;
+      setDailyRecord(next.record);
+      return next.record;
+    },
+    [dailyKey],
+  );
 
   const pushToast = useCallback(
     (message: string, kind: ToastItem['kind'] = 'info') => {
@@ -252,6 +295,14 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
       dispatch({ type: 'SET_ACTIVE', active: doc });
       dispatch({ type: 'SET_SAVE_STATUS', status: 'saved', error: null });
 
+      // 打开剧本：当日该 key 无基线时以当前字数建立基线（不把打开旧文件计入今日字数）。
+      // 显式传入刚打开的剧本 key（`dailyKey` 来自旧 active，异步更新前仍是上一个剧本）。
+      applyDailyWords(
+        countScreenplayWords(outcome.screenplay),
+        dailyRecordRef.current,
+        `${projectId}:${doc.scriptId}`,
+      );
+
       const controller = createAutosaveController({
         delayMs: project?.project.autosaveMs ?? 1200,
         save: (screenplay) => runSave(screenplay),
@@ -273,18 +324,61 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
       project,
       pushToast,
       runSave,
+      applyDailyWords,
     ],
   );
 
-  const handleEditorChange = useCallback((next: Screenplay) => {
-    latestScreenplayRef.current = next;
-    setScreenplay(next);
-    autosaveRef.current?.markDirty(next);
-  }, []);
+  const handleEditorChange = useCallback(
+    (next: Screenplay) => {
+      latestScreenplayRef.current = next;
+      setScreenplay(next);
+      autosaveRef.current?.markDirty(next);
+      applyDailyWords(countScreenplayWords(next), dailyRecordRef.current);
+    },
+    [applyDailyWords],
+  );
 
   const flushNow = useCallback(() => {
     void autosaveRef.current?.flushNow();
   }, []);
+
+  const zoomIn = useCallback(() => {
+    setFontScale((prev) => {
+      const next = nextEditorFontScale(prev, 1);
+      writeFontScale(next);
+      return next;
+    });
+  }, []);
+
+  const zoomOut = useCallback(() => {
+    setFontScale((prev) => {
+      const next = nextEditorFontScale(prev, -1);
+      writeFontScale(next);
+      return next;
+    });
+  }, []);
+
+  const zoomReset = useCallback(() => {
+    writeFontScale(100);
+    setFontScale(100);
+  }, []);
+
+  const cycleZoom = useCallback(() => {
+    setFontScale((prev) => {
+      const next = nextEditorFontScale(prev, 1);
+      writeFontScale(next);
+      return next;
+    });
+  }, []);
+
+  const handleSaveGoal = useCallback((goal: number) => {
+    const normalized = normalizeDailyGoal(goal);
+    setDailyGoal(normalized);
+    writeDailyGoal(normalized);
+  }, []);
+
+  const toggleFocusMode = useCallback(() => setFocusMode((prev) => !prev), []);
+  const exitFocusMode = useCallback(() => setFocusMode(false), []);
 
   const retrySave = useCallback(() => {
     void autosaveRef.current?.retry();
@@ -849,6 +943,24 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
         case 'file.exportPdf':
           void handleExportPdf();
           break;
+        case 'view.toggleSceneNavigator':
+          setSceneNavOpen((prev) => !prev);
+          break;
+        case 'view.toggleFocusMode':
+          toggleFocusMode();
+          break;
+        case 'view.writingStats':
+          setStatsOpen((prev) => !prev);
+          break;
+        case 'view.zoomIn':
+          zoomIn();
+          break;
+        case 'view.zoomOut':
+          zoomOut();
+          break;
+        case 'view.zoomReset':
+          zoomReset();
+          break;
         case 'help.shortcuts':
           dispatch({ type: 'SET_DIALOG', dialog: 'shortcuts' });
           break;
@@ -856,7 +968,16 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
           break;
       }
     },
-    [dispatch, flushNow, handleOpenOtherProject, handleExportPdf],
+    [
+      dispatch,
+      flushNow,
+      handleOpenOtherProject,
+      handleExportPdf,
+      toggleFocusMode,
+      zoomIn,
+      zoomOut,
+      zoomReset,
+    ],
   );
 
   useEffect(() => {
@@ -883,6 +1004,20 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [services.bridge, dispatchCommand]);
+
+  // 专注模式：Esc 退出（有模态对话框打开时不拦截）；焦点在编辑器外也由 window 监听兜底。
+  useEffect(() => {
+    if (!focusMode) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (state.dialog !== 'none') return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        exitFocusMode();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [focusMode, state.dialog, exitFocusMode]);
 
   // 关闭保护：有待保存或 error / conflict 时阻止直接卸载。
   useEffect(() => {
@@ -925,6 +1060,27 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     }
   }, [state.pendingScriptFileName, state.pendingDialog, state.scripts, dispatch, openScript]);
 
+  const todayWords = useMemo(() => {
+    const latest = screenplay ?? active?.initialScreenplay ?? null;
+    if (latest === null) return 0;
+    return recordDailyWords(dailyRecord, {
+      today: dailyRecord.date,
+      key: dailyKey,
+      currentWords: countScreenplayWords(latest),
+    }).todayWords;
+  }, [dailyRecord, screenplay, active, dailyKey]);
+
+  const statsPages = useMemo(() => {
+    if (!statsOpen) return null;
+    const latest = screenplay ?? active?.initialScreenplay ?? null;
+    if (latest === null) return null;
+    try {
+      return paginate(latest, US_FEATURE_PRESET, services.measurer).pages.length;
+    } catch {
+      return null;
+    }
+  }, [statsOpen, screenplay, active, services.measurer]);
+
   const layout: LayoutDocument | null = useMemo(() => {
     if (!state.previewVisible) return null;
     const latest = screenplay ?? active?.initialScreenplay ?? null;
@@ -955,6 +1111,22 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
       id: 'toggle-preview-button',
       label: state.previewVisible ? '关闭预览' : '分页预览',
       testId: 'toggle-preview-button',
+    },
+    {
+      id: 'scene-nav-menu-item',
+      label: '场景导航',
+      testId: 'scene-nav-menu-item',
+      disabled: active === null || active.repair !== null,
+    },
+    {
+      id: 'writing-stats-menu-item',
+      label: '写作统计',
+      testId: 'writing-stats-menu-item',
+    },
+    {
+      id: 'focus-mode-button',
+      label: focusMode ? '退出专注模式' : '进入专注模式',
+      testId: 'focus-mode-button',
     },
     {
       id: 'renumber-scenes-button',
@@ -1032,6 +1204,15 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
       case 'toggle-preview-button':
         dispatch({ type: 'TOGGLE_PREVIEW' });
         break;
+      case 'scene-nav-menu-item':
+        dispatchCommand('view.toggleSceneNavigator');
+        break;
+      case 'writing-stats-menu-item':
+        setStatsOpen((prev) => !prev);
+        break;
+      case 'focus-mode-button':
+        toggleFocusMode();
+        break;
       case 'renumber-scenes-button':
         dispatchCommand('element.renumberScenes');
         break;
@@ -1087,6 +1268,7 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
       className="workspace"
       data-testid="project-workspace"
       data-sidebar={collapsed ? 'collapsed' : 'open'}
+      data-focus-mode={focusMode ? 'true' : undefined}
     >
       <header className="ws-topbar" role="banner">
         <div className="ws-topbar-left">
@@ -1099,6 +1281,21 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
           >
             <PanelLeftIcon />
           </IconButton>
+          {focusMode ? (
+            <button
+              type="button"
+              data-testid="focus-mode-exit-button"
+              className="btn btn-default btn-sm ws-focus-exit"
+              onClick={exitFocusMode}
+            >
+              退出专注模式
+            </button>
+          ) : null}
+          {focusMode ? (
+            <span className="ws-focus-title" data-testid="focus-mode-title">
+              {active?.title ?? '未选择剧本'}
+            </span>
+          ) : null}
           <nav className="ws-breadcrumb" aria-label="面包屑">
             <span className="ws-breadcrumb-root">剧本管理</span>
             <span className="ws-breadcrumb-sep" aria-hidden="true">
@@ -1125,6 +1322,16 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
             onRetry={retrySave}
             onOpenConflict={() => dispatch({ type: 'SET_DIALOG', dialog: 'conflict' })}
           />
+          <button
+            type="button"
+            data-testid="scene-nav-toggle-button"
+            className="btn btn-default btn-sm"
+            aria-pressed={sceneNavOpen}
+            disabled={active === null || active.repair !== null}
+            onClick={() => setSceneNavOpen((prev) => !prev)}
+          >
+            场景导航
+          </button>
           <Button
             testId="versions-button"
             size="sm"
@@ -1271,6 +1478,8 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
                   documentKey={active.documentKey}
                   onChange={handleEditorChange}
                   onSelectionChange={setSelection}
+                  fontScale={fontScale}
+                  onNotify={(message) => pushToast(message, 'info')}
                 />
               </div>
             </EditorErrorBoundary>
@@ -1282,6 +1491,22 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
             </div>
           ) : null}
         </main>
+
+        {sceneNavOpen && active !== null && !repairView ? (
+          <SceneNavigator
+            screenplay={screenplay ?? active.initialScreenplay}
+            activeElementId={selection?.elementId ?? null}
+            onJump={(elementId) => editorRef.current?.scrollToElement(elementId, true)}
+            onMoveUp={(startIndex) => editorRef.current?.moveScene(startIndex, 'up')}
+            onMoveDown={(startIndex) => editorRef.current?.moveScene(startIndex, 'down')}
+            onDuplicate={(startIndex) => editorRef.current?.duplicateScene(startIndex)}
+            onDelete={(startIndex) => editorRef.current?.deleteScene(startIndex)}
+            onReorder={(fromStartIndex, targetStartIndex, position) =>
+              editorRef.current?.moveSceneTo(fromStartIndex, targetStartIndex, position)
+            }
+            onClose={() => setSceneNavOpen(false)}
+          />
+        ) : null}
       </div>
 
       <EditorStatusBar
@@ -1289,7 +1514,21 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
         selection={selection}
         screenplay={screenplay}
         onOpenShortcuts={() => dispatch({ type: 'SET_DIALOG', dialog: 'shortcuts' })}
+        onOpenStats={() => setStatsOpen(true)}
+        fontScale={fontScale}
+        onCycleZoom={cycleZoom}
       />
+
+      {statsOpen && (
+        <WritingStatsPanel
+          screenplay={screenplay ?? active?.initialScreenplay ?? null}
+          pages={statsPages}
+          todayWords={todayWords}
+          goal={dailyGoal}
+          onSaveGoal={handleSaveGoal}
+          onClose={() => setStatsOpen(false)}
+        />
+      )}
 
       <ToastQueue
         toasts={state.toasts}

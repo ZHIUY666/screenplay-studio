@@ -2,6 +2,31 @@
 
 本项目变更记录面向用户。格式参考 Keep a Changelog；版本号遵循语义化版本。
 
+## [Unreleased] - Round 9（Phase 0 + Phase 1）：编辑器行间距微调 + P0 编辑器写作效率（查找替换 / 场景导航与整场操作 / 多选批量 / 粘贴智能识别 / 写作统计·专注模式·字号缩放）
+
+### Added
+
+- **设计文档**：新增 `docs/development/round9-p0p1-design.md`，覆盖 ①编辑器体验 ②导出互通（FDX/Fountain/DOCX、导出选项、按版本导出）③版本与数据（版本差异、旧版本另存、切换前另存手动版本、项目级备份/恢复、回收站恢复/清理、会话恢复、窗口标题保存状态）④快捷键自定义与发布（快捷键自定义/冲突提示、安装版发布流程、CI verify+E2E、import-draft E2E 抗抖动、百页长剧本性能基准）四大块，逐项冻结用户流程与测试 ID、数据/存储/`.screenplay` 兼容、IPC 契约（本轮无新增 IPC）、分层、边界错误、撤销语义、日志脱敏、测试计划与文件所有权矩阵；导出互通与 P1 项仅冻结设计，后续阶段实施。
+- **查找替换（P0）**：`Ctrl+F`/视图菜单/编辑器命令 `view.find` 打开编辑区浮层（`find-replace-bar`）；输入即时高亮匹配（ProseMirror `Decoration`，`.sp-find-match` / `.sp-find-match-current`，不进入模型与复制文本）、计数 `当前 / 总数`、0 匹配提示、区分大小写开关；`Enter`/`Shift+Enter` 或按钮上下循环跳转并选中匹配、滚动居中；「替换」「全部替换」保留元素类型/id/文本结构与不变量，整次替换一步撤销；`Esc` 关闭并恢复编辑器焦点；只读仅可查找；无真实变化不标脏、不触发自动保存。核心纯函数：`src/core/editor-text/find-replace.ts`（`findTextMatches` / `replaceAllInText` / `countTextMatches`，字面子串、不跨块）；适配层：`src/renderer/features/script-editor/search/{matches.ts,find-plugin.ts}`、`components/FindReplaceBar.tsx`。
+- **场景导航 / 大纲与整场操作（P0）**：顶栏「场景导航」按钮（`scene-nav-toggle-button`）、「更多」菜单项（`scene-nav-menu-item`）、视图菜单 `view.toggleSceneNavigator` 开关右侧停靠面板（窄窗口为浮层）；按文档顺序列出场景（场号、标题、字数，复用 `src/core/editor-text/scene-ranges.ts` 的 `computeSceneRanges`），支持空态文案、当前光标所在场高亮跟随、点击定位到场景标题并聚焦编辑器；每场支持上移 / 下移 / 复制 / 删除与 HTML5 拖拽排序（`application/x-screenplay-scene-index`，`before|after` 落点与 `is-dragging` / `is-drop-target` 反馈）。整场操作保持手写场号、复制生成全新唯一 id 且副本标题场号置空后交由自动补号，前言块不参与场序，每个动作单事务一步撤销。新增 `operations/block-ops.ts`（`collectDocElementIds` / `createUniqueElementIdFactory` / `blockStartPos` / `reorderTopLevelBlocks` / `cloneBlockWithFreshIds` / `buildTextSelectionInBlock`）与 `scene-nav/scene-ops.ts`；`ScriptEditorHandle` 新增 `moveScene` / `duplicateScene` / `deleteScene` / `moveSceneTo` / `scrollToElement`。
+- **多选与批量操作（P0）**：`Shift+点击` 顶层块或跨 ≥2 顶层块文本选区派生多选（`sp-block-multi-selected` 高亮），显示批量工具条 `batch-toolbar`（「已选 N 个元素块」、上移 / 下移 / 删除 / 六类批量转换 / 取消选择）；`Esc` 清除多选；首/尾上移下移禁用；删除可到空文档；转换保留 id 与文本、离场清场号、转场标题置空后自动补号；每项单事务一步撤销；只读不显示工具条。核心：`src/renderer/features/script-editor/multiselect/{selection.ts,plugin.ts,batch-ops.ts}`、`multiselect/components/BatchToolbar.tsx`。
+- **粘贴智能识别（P0）**：编辑器多行纯文本粘贴读取 `text/plain`（净化 Word/网页富文本），经 `src/core/import/paste-recognition.ts`（`recognizePastedText`，复用粗稿解析器 `parseRoughDraft`）识别为六类元素并插入当前块之后 / 替换空块或选中块；无结构多段文本按动作拆分；单行与空粘贴走默认内联粘贴；新元素全部使用唯一 id、`sceneHeading` 场号置空由自动补号填充；单事务一步撤销；成功后 toast「已识别粘贴 N 个元素」；不弹预览、不联网。适配层：`paste/{smart-paste.ts,paste-plugin.ts}`；`ScriptEditorProps` 新增 `onNotify`。
+- **写作统计 / 每日目标 / 专注模式 / 字号缩放（P0）**：状态栏「写作统计」按钮（`writing-stats-button`）/ 视图菜单 `view.writingStats` /「更多」菜单项打开轻量面板（`writing-stats-panel`）：当前剧本总字数、场数、页数（`paginate` 同口径）、元素数、今日字数与每日目标进度条、目标输入与校验（50–5000 整数）、各场字数列表与空态；每日目标与今日字数基线按 `localStorage` 持久化（`src/core/stats/daily-writing.ts`：`localDateKey` / `normalizeDailyWriting` / `recordDailyWords` / `normalizeDailyGoal`；今日字数 = `max(0, 当前总字数 − 当日基线)`，打开旧文件不计入、撤销回退不低于 0、跨日重置）。专注模式（`view.toggleFocusMode`，`Ctrl+Shift+F`，「更多」菜单 `focus-mode-button`）：`data-focus-mode="true"` 隐藏侧栏、面包屑、非必要顶栏按钮、底部状态栏、分页预览与场景导航面板（保留其状态），仅保留「退出专注模式」、当前标题与保存状态，`Esc`/按钮/快捷键退出并恢复原布局。字号缩放（`view.zoomIn` / `view.zoomOut` / `view.zoomReset` 与状态栏 `editor-zoom-button` 循环）：档位 90 / 100 / 110 / 120%，`typography.ts` 的 `editorFontStyle(fontScale)` 只缩放编辑区字号与行高，不改变 `US_FEATURE_PRESET`、分页预览与 PDF；持久化于 `localStorage`。
+- **命令目录**：`src/shared/command-catalog.ts` 新增 `view.find`（`editor`，`Ctrl+F`）、`view.toggleSceneNavigator`、`view.toggleFocusMode`（`Ctrl+Shift+F`）、`view.zoomIn`（`Ctrl+Alt+=`）、`view.zoomOut`（`Ctrl+Alt+-`）、`view.zoomReset`（`Ctrl+Alt+0`）、`view.writingStats`（均 `app`）；`src/main/menu/app-menu.ts`「视图」子菜单加入以上命令项；`docs/spec/editor-and-shortcuts.md` §2 快捷键表与新增 §5 Round 9 编辑器写作效率规范同步。
+
+### Changed
+
+- **编辑器行间距（Round 9）**：根因是 `EditorSurface` 用 `US_FEATURE_PRESET.font.lineHeightIn`（`1/6 in ≈ 16px`）直接注入行内 `--sp-line-height`，12pt 中文字形实际高度约 18.4px > 16px，多行上下重叠（真机实测行间距 −2.4px）。现新增 `src/renderer/features/script-editor/typography.ts`（`EDITOR_LINE_HEIGHT_RATIO = 1.5`、`editorFontStyle(fontScale)`），编辑区行高按「预设行高 × 1.5」取 **24px**（`editor.css :root --sp-line-height` 兜底同步 24px），常规间隙随之为 30px，角色名/表演提示/对白紧凑间隙由 8px 微调为 **10px**；真机实测中文多行动作/对白最小行间距 +5.6px，不重叠且不过度松散。**未改** `US_FEATURE_PRESET`、分页测量、分页预览与 PDF 黄金值。
+
+### Tests
+
+- 新增单测/组件/E2E：`tests/unit/editor/typography.test.ts`、`tests/unit/core/editor-text/{find-replace.test.ts,scene-ranges.test.ts}`、`tests/unit/editor/{find-replace.test.ts,scene-ops.test.ts,multiselect.test.ts,smart-paste.test.ts}`、`tests/unit/core/import/paste-recognition.test.ts`、`tests/unit/core/stats/daily-writing.test.ts`、`tests/component/script-editor/{find-replace.test.tsx,scene-navigator.test.tsx,batch-toolbar.test.tsx,smart-paste.test.tsx}`、`tests/component/app/{workspace-scene-nav.test.tsx,writing-stats.test.tsx,workspace-focus-zoom.test.tsx}`、E2E `tests/e2e/{find-replace.spec.ts,scene-navigator.spec.ts,multiselect.spec.ts,smart-paste.spec.ts,writing-stats.spec.ts}`（共新增 10 条 E2E）；更新 `tests/component/script-editor/editor-surface.test.tsx`（行内 `--sp-line-height`=24px 断言）与 `tests/e2e/editor-convert.spec.ts`（间隙高度断言 30px / 10px）。
+- `npm run verify`：101 文件 / 791 用例全部通过；`npm run test:e2e`：32 passed（原 22 条全过 + 新增 10 条）。
+
+### Docs
+
+- 新增 `docs/development/round9-p0p1-design.md`；同步 `docs/spec/editor-and-shortcuts.md`（快捷键表、§1.8 行高、§3.1 间隙高度、新增 §5）、`docs/development/implementation-parts.md`（Part I）、`README.md`、本文件。
+
 ## [Unreleased] - Round 8：修复含空格标题被叠加引号与重命名后标题回退
 
 ### Fixed

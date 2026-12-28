@@ -1,0 +1,134 @@
+import { expect, test, type Locator, type Page } from 'playwright/test';
+import {
+  cleanupDir,
+  closeApp,
+  createProject,
+  getWorkspacePage,
+  launchApp,
+  SEED_SCREENPLAY,
+  waitSaved,
+  type ElectronApplication,
+} from './helpers';
+
+const apps: ElectronApplication[] = [];
+const dirs: string[] = [];
+
+test.afterEach(async () => {
+  for (const app of apps) await closeApp(app);
+  apps.length = 0;
+  for (const dir of dirs) await cleanupDir(dir);
+  dirs.length = 0;
+});
+
+async function kinds(page: Page): Promise<string[]> {
+  return page
+    .locator('.sp-block')
+    .evaluateAll((nodes) =>
+      nodes.map((n) => [...n.classList].find((c) => c.startsWith('sp-kind-')) ?? ''),
+    );
+}
+
+test('多选：Shift+点击批量选中，工具条计数，整体下移/上移、批量转换、删除', async () => {
+  const projectDir = await createProject({ 'night-shift.screenplay': SEED_SCREENPLAY });
+  dirs.push(projectDir);
+
+  const app = await launchApp({ projectDir });
+  apps.push(app);
+  const page = await getWorkspacePage(app);
+  await page.locator('[data-testid="script-list-item"]').first().click();
+  await expect(page.locator('.sp-block')).toHaveCount(5);
+
+  const blocks = page.locator('.sp-block');
+  // 先点首块，再 Shift+点击第三块，显式选中 0..2。
+  await blocks.nth(0).click({ force: true });
+  await blocks.nth(2).click({ force: true, modifiers: ['Shift'] });
+
+  const toolbar = page.locator('[data-testid="batch-toolbar"]');
+  await expect(toolbar).toBeVisible();
+  await expect(page.locator('[data-testid="batch-count-label"]')).toHaveText('已选 3 个元素块');
+  await expect(page.locator('.sp-block-multi-selected')).toHaveCount(3);
+
+  // 整体下移：选中组与紧邻的对白块交换一位。
+  await page.locator('[data-testid="batch-move-down-button"]').click();
+  expect(await kinds(page)).toEqual([
+    'sp-kind-dialogue',
+    'sp-kind-sceneHeading',
+    'sp-kind-action',
+    'sp-kind-character',
+    'sp-kind-transition',
+  ]);
+
+  // 整体上移：交换还原。
+  await page.locator('[data-testid="batch-move-up-button"]').click();
+  expect(await kinds(page)).toEqual([
+    'sp-kind-sceneHeading',
+    'sp-kind-action',
+    'sp-kind-character',
+    'sp-kind-dialogue',
+    'sp-kind-transition',
+  ]);
+
+  // 批量转换为首三块为动作。
+  await page.locator('[data-testid="batch-convert-action"]').click();
+  expect(await kinds(page)).toEqual([
+    'sp-kind-action',
+    'sp-kind-action',
+    'sp-kind-action',
+    'sp-kind-dialogue',
+    'sp-kind-transition',
+  ]);
+
+  // 删除选中三块，剩对白与转场。
+  await page.locator('[data-testid="batch-delete-button"]').click();
+  await expect(page.locator('.sp-block')).toHaveCount(2);
+  expect(await kinds(page)).toEqual(['sp-kind-dialogue', 'sp-kind-transition']);
+  await expect(page.locator('[data-testid="batch-toolbar"]')).toBeHidden();
+  await waitSaved(page);
+});
+
+test('多选：Esc 先清除显式多选，普通点击同样清除', async () => {
+  const projectDir = await createProject({ 'night-shift.screenplay': SEED_SCREENPLAY });
+  dirs.push(projectDir);
+
+  const app = await launchApp({ projectDir });
+  apps.push(app);
+  const page = await getWorkspacePage(app);
+  await page.locator('[data-testid="script-list-item"]').first().click();
+  await expect(page.locator('.sp-block')).toHaveCount(5);
+
+  const blocks = page.locator('.sp-block');
+  await blocks.nth(0).click({ force: true });
+  await blocks.nth(2).click({ force: true, modifiers: ['Shift'] });
+  await expect(page.locator('[data-testid="batch-toolbar"]')).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-testid="batch-toolbar"]')).toBeHidden();
+  await expect(page.locator('.sp-block-multi-selected')).toHaveCount(0);
+
+  // 再次多选后，普通点击清除显式集合。
+  await blocks.nth(0).click({ force: true });
+  await blocks.nth(2).click({ force: true, modifiers: ['Shift'] });
+  await expect(page.locator('[data-testid="batch-toolbar"]')).toBeVisible();
+  await blocks.nth(1).click({ force: true });
+  await expect(page.locator('[data-testid="batch-toolbar"]')).toBeHidden();
+  await waitSaved(page);
+});
+
+test('多选：末块下移按钮在边界禁用', async () => {
+  const projectDir = await createProject({ 'night-shift.screenplay': SEED_SCREENPLAY });
+  dirs.push(projectDir);
+
+  const app = await launchApp({ projectDir });
+  apps.push(app);
+  const page = await getWorkspacePage(app);
+  await page.locator('[data-testid="script-list-item"]').first().click();
+  await expect(page.locator('.sp-block')).toHaveCount(5);
+
+  const blocks = page.locator('.sp-block');
+  await blocks.nth(2).click({ force: true });
+  await blocks.nth(4).click({ force: true, modifiers: ['Shift'] });
+  await expect(page.locator('[data-testid="batch-toolbar"]')).toBeVisible();
+  const downButton = page.locator('[data-testid="batch-move-down-button"]') as Locator;
+  await expect(downButton).toBeDisabled();
+  await waitSaved(page);
+});

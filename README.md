@@ -17,6 +17,7 @@
 - **编辑页观感与场号（Round 4）**：当前元素块浅色高亮与块外左侧 2px 朱砂竖线指示；场景标题在编辑区/预览/PDF 为粗体；场号按出现顺序自动排列并保留手写编号，支持「重排场号」一步撤销，编辑区左侧悬挂显示场号。
 - **粗稿导入（Round 4）**：从 txt / md / docx 粗稿文件解析六类元素，预览核对类型、删行、改标题后落盘；重名自动追加 -2 / -3 不覆盖，导入成功后自动打开新剧本；默认离线，不发起网络请求。
 - **版本管理与自动保存优化（Round 5 / Round 7）**：仅真实修改才触发自动保存（打开/查看/切换预览不写盘）；每次保存只保留唯一一份自动快照 `autosave.screenplay`（内容 = 当前修改后的最新版本），手动里程碑版本 `v-*.screenplay` + `.meta.json` 长期保留；两者在同一时间线列出，可预览并切换（预览区操作栏固定可见、版本项支持点击与键盘操作）；可保存带可选说明的手动版本，自动版本与手动版本均可删除。
+- **编辑器写作效率（Round 9 Phase 1）**：编辑区行高按预设行高 × 1.5（12pt → 24px）显示，中文多行不重叠且不影响分页预览/PDF；查找替换（`Ctrl+F` 浮层：即时高亮、计数、上下跳转、替换当前/全部替换一步撤销、`Esc` 关闭）；场景导航/大纲（顶栏按钮/更多菜单/视图菜单开关，列出场号、标题与字数，点击定位并高亮当前场；整场上移/下移/复制/删除与拖拽排序，均一步撤销）；多选批量（`Shift+点击` 或跨块文本选区派生，批量上移/下移/删除/六类转换）；粘贴智能识别（多行纯文本按粗稿规则识别为六类元素插入或替换选中块，toast 提示「已识别粘贴 N 个元素」，一步撤销）；写作统计面板（总字数/场数/页数/元素数/各场字数/今日字数与每日目标，设置存于渲染层 `localStorage`）；专注模式（`Ctrl+Shift+F`，隐藏侧栏与非必要 chrome，仅保留退出按钮、标题与保存状态，`Esc` 退出并恢复布局）；字号缩放（90/100/110/120%，仅编辑区观感）。全部纯 renderer/core 实现，无新增 IPC 与依赖，不改变 `.screenplay` 格式。
 - 自动保存、手动保存、原子写入、唯一自动快照副本（`autosave.screenplay`）；格式解析失败或版本不兼容时不覆盖原文件。
 - 本地 JSONL 日志、错误边界、诊断包导出；远程错误上报默认关闭，用户显式开启后才启用。
 
@@ -123,6 +124,7 @@ npm run pack:win   # 先构建，再组装便携版到 release/剧本管理-win3
 - 版式规范：[`docs/spec/us-feature-layout.md`](docs/spec/us-feature-layout.md)
 - 交互与快捷键规范：[`docs/spec/editor-and-shortcuts.md`](docs/spec/editor-and-shortcuts.md)
 - 粗稿导入规范：[`docs/spec/draft-import.md`](docs/spec/draft-import.md)
+- Round 9（Phase 0 + Phase 1）编辑器写作效率：行间距 24px 修正；查找替换、场景导航/大纲与整场操作、多选批量、粘贴智能识别、写作统计/每日目标/专注模式/字号缩放（设计文档 [`docs/development/round9-p0p1-design.md`](docs/development/round9-p0p1-design.md)，含后续阶段导出互通与版本数据/快捷键发布冻结设计）。
 - 版本管理规范：[`docs/spec/version-management.md`](docs/spec/version-management.md)
 - 可观测性：[`docs/ops/observability.md`](docs/ops/observability.md)
 - 开发指南：[`docs/development/contributing.md`](docs/development/contributing.md)

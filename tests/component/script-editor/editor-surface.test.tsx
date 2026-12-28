@@ -305,9 +305,13 @@ describe('ScriptEditor 表面', () => {
 
   it('ref 命令式接口：getScreenplay 返回当前模型', () => {
     const ref = createRef<ScriptEditorHandle>();
-    render(
+    const { container } = render(
       <ScriptEditor ref={ref} screenplay={sp([el('e1', 'action', 'one')])} documentKey="k1" />,
     );
+    // Round 9 行间距：编辑区宿主行内 --sp-line-height 为 24px（12pt × 1.5），字号保持 12pt。
+    const host = container.querySelector('[data-testid="editor-surface"]') as HTMLElement;
+    expect(host.style.getPropertyValue('--sp-line-height')).toBe('24px');
+    expect(host.style.getPropertyValue('--sp-font-size')).toBe('12pt');
     const model = ref.current?.getScreenplay();
     expect(model?.elements).toHaveLength(1);
     expect(model?.elements[0]?.text).toBe('one');

@@ -71,6 +71,15 @@ export function buildAppMenu(deps: AppMenuDeps): Menu {
     {
       label: '视图',
       submenu: [
+        commandItem('view.find', deps),
+        commandItem('view.toggleSceneNavigator', deps),
+        commandItem('view.writingStats', deps),
+        commandItem('view.toggleFocusMode', deps),
+        { type: 'separator' },
+        commandItem('view.zoomIn', deps),
+        commandItem('view.zoomOut', deps),
+        commandItem('view.zoomReset', deps),
+        { type: 'separator' },
         { role: 'reload' },
         { role: 'toggleDevTools' },
         { type: 'separator' },
