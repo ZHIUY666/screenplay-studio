@@ -29,7 +29,11 @@ let fileLogger: FileLogger | null = null;
 const userDataOverride = process.env.SCREENPLAY_USER_DATA_DIR;
 if (userDataOverride !== undefined && userDataOverride.trim() !== '') {
   app.setPath('userData', path.resolve(userDataOverride));
+} else {
+  // 展示名称改为「纸游的工作站」后仍沿用原有内部目录名，避免已有项目注册表/设置/日志“丢失”。
+  app.setPath('userData', path.join(app.getPath('appData'), 'screenplay-studio'));
 }
+app.setName(APP_NAME);
 
 function platformFromNode(): Platform {
   if (process.platform === 'darwin') return 'darwin';

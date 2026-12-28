@@ -2,7 +2,7 @@
   "name": "screenplay-studio",
   "version": "0.1.0",
   "private": true,
-  "description": "本地优先的桌面剧本管理工具：显式标签 .screenplay + 美式电影剧本排版",
+  "description": "纸游的工作站：本地优先的桌面剧本写作工作站，显式标签 .screenplay + 美式电影剧本排版",
   "type": "module",
   "main": "dist/main/main.cjs",
   "scripts": {

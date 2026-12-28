@@ -293,7 +293,7 @@ export function normalizeDailyGoal(value: unknown): number; // 正整数 50..500
 
 **专注模式（冻结）**
 - 开关：更多菜单项 `focus-mode-button`（文案「进入专注模式」/「退出专注模式」）、视图菜单 `view.toggleFocusMode`（`Mod+Shift+F`）、专注模式内顶栏按钮 `focus-mode-exit-button`（文本「退出专注模式」）。`workspace` 根节点写入 `data-focus-mode="true|false"`。
-- 进入后：隐藏 `.ws-sidebar`（抽屉/遮罩不显示）、隐藏面包屑「剧本管理/项目名」（保留当前剧本标题）、隐藏顶栏「版本管理/导出 PDF/更多」与非必要的侧栏开关，仅保留：当前标题、保存状态 `StatusBar`、`focus-mode-exit-button`；隐藏底部 `EditorStatusBar`、隐藏分页预览面板与场景导航面板（保留状态；退出后恢复原布局与之前开关）；`.ws-main` 内边距收窄使稿纸居中。退出：按钮、`Mod+Shift+F`、或 `Escape`（焦点在编辑器外时也监听 window keydown；有模态对话框打开时不拦截）；退出后完全恢复进入前的侧栏折叠/预览/场景导航状态。
+- 进入后：隐藏 `.ws-sidebar`（抽屉/遮罩不显示）、隐藏面包屑「纸游的工作站/项目名」（保留当前剧本标题）、隐藏顶栏「版本管理/导出 PDF/更多」与非必要的侧栏开关，仅保留：当前标题、保存状态 `StatusBar`、`focus-mode-exit-button`；隐藏底部 `EditorStatusBar`、隐藏分页预览面板与场景导航面板（保留状态；退出后恢复原布局与之前开关）；`.ws-main` 内边距收窄使稿纸居中。退出：按钮、`Mod+Shift+F`、或 `Escape`（焦点在编辑器外时也监听 window keydown；有模态对话框打开时不拦截）；退出后完全恢复进入前的侧栏折叠/预览/场景导航状态。
 - 不持久化（每次启动默认关闭）。不改变文档/不标脏。
 
 **字号缩放（冻结）**

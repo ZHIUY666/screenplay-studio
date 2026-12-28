@@ -29,6 +29,7 @@ import {
   type EditorFontScale,
 } from '@renderer/features/script-editor/typography';
 import { isCommandId, COMMAND_CATALOG, type CommandId } from '@shared/command-catalog';
+import { APP_NAME } from '@shared/constants';
 import { matchesShortcut } from '@shared/shortcut';
 import { isSafeScriptFileName } from '@shared/file-name';
 import {
@@ -1297,7 +1298,7 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
             </span>
           ) : null}
           <nav className="ws-breadcrumb" aria-label="面包屑">
-            <span className="ws-breadcrumb-root">剧本管理</span>
+            <span className="ws-breadcrumb-root">{APP_NAME}</span>
             <span className="ws-breadcrumb-sep" aria-hidden="true">
               /
             </span>

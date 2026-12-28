@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { APP_NAME } from '@shared/constants';
 import type { AppError } from '@shared/errors';
 import type { ManagedProjectSummary, OpenedProject, TrashProjectPayload } from '@shared/types';
 import { validateProjectName } from '@core/model/project';
@@ -277,7 +278,7 @@ export function WelcomePage({ services, onOpened }: WelcomePageProps) {
       <header className="home-topbar">
         <div className="home-brand">
           <span className="home-brand-mark" aria-hidden="true" />
-          <span className="home-brand-name">剧本管理</span>
+          <span className="home-brand-name">{APP_NAME}</span>
         </div>
         <div className="home-topbar-actions">
           <Button testId="create-project-button" kind="primary" onClick={openCreateDialog}>
@@ -285,7 +286,7 @@ export function WelcomePage({ services, onOpened }: WelcomePageProps) {
             新建项目
           </Button>
           <span className="home-avatar" aria-hidden="true">
-            剧
+            纸
           </span>
         </div>
       </header>

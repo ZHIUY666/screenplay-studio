@@ -1,6 +1,6 @@
-# 剧本管理（screenplay-studio）
+# 纸游的工作站（screenplay-studio）
 
-本地优先的桌面剧本管理工具：用显式标签的纯文本 `.screenplay` 文件管理六类元素（场景标题、动作、角色名、表演提示、对白、转场），按美式电影剧本排版，支持自由增删改、基础快捷键、两元素之间右键插入、右键元素更改类型、自动保存与可观测性。
+本地优先的桌面剧本写作工作站：用显式标签的纯文本 `.screenplay` 文件管理六类元素（场景标题、动作、角色名、表演提示、对白、转场），按美式电影剧本排版，支持自由增删改、基础快捷键、两元素之间右键插入、右键元素更改类型、自动保存与可观测性。
 
 - **技术形态**：Electron + React + TypeScript（strict）+ Vite；编辑内核 ProseMirror；测试 Vitest + Playwright。
 - **真相源**：项目目录里的 `.screenplay` 文件；正文是一条扁平元素流；场次、对白组、分页均为只读派生，不写回文件。
@@ -46,12 +46,12 @@ npm run test:e2e   # Playwright _electron 全链路（先自动执行 build）
 ## 便携版打包与启动（Windows）
 
 ```bash
-npm run pack:win   # 先构建，再组装便携版到 release/剧本管理-win32-x64/
+npm run pack:win   # 先构建，再组装便携版到 release/纸游的工作站-win32-x64/
 ```
 
-- 免安装：整体复制 `release/剧本管理-win32-x64/` 即可使用，双击其中的 `剧本管理.exe` 启动。
-- 仓库根目录已提供快捷方式 `启动剧本管理.lnk`，桌面快捷方式 `剧本管理.lnk` 指向同一可执行文件。
-- 项目数据保存在用户选择的项目文件夹（`project.json` + `scripts/*.screenplay`）；日志、设置与项目注册表 `projects.json` 在 `%APPDATA%/screenplay-studio`。
+- 免安装：整体复制 `release/纸游的工作站-win32-x64/` 即可使用，双击其中的 `纸游的工作站.exe` 启动。
+- 桌面快捷方式 `纸游的工作站.lnk` 指向同一可执行文件。
+- 项目数据保存在用户选择的项目文件夹（`project.json` + `scripts/*.screenplay`）；日志、设置与项目注册表 `projects.json` 仍在 `%APPDATA%/screenplay-studio`（内部目录名保持兼容，已有数据不会因显示名称变更而丢失）。
 
 ## 常用脚本
 
@@ -62,7 +62,7 @@ npm run pack:win   # 先构建，再组装便携版到 release/剧本管理-win3
 | `npm run build:renderer`   | 仅构建 renderer（Vite）                                                      |
 | `npm run build:main`       | 仅构建 main/preload（esbuild）                                               |
 | `npm start`                | 以 Electron 启动已构建应用                                                   |
-| `npm run pack:win`         | 构建并打包 Windows 免安装便携版（`release/剧本管理-win32-x64/剧本管理.exe`） |
+| `npm run pack:win`         | 构建并打包 Windows 免安装便携版（`release/纸游的工作站-win32-x64/纸游的工作站.exe`） |
 | `npm run typecheck`        | `tsc --noEmit` 全仓库类型检查                                                |
 | `npm run lint`             | ESLint 全仓库检查                                                            |
 | `npm test`                 | Vitest 运行 `tests/unit`、`tests/integration`、`tests/component`             |

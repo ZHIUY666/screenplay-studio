@@ -4,11 +4,11 @@ import path from 'node:path';
 /**
  * 便携版打包：把已构建的 dist 与 Electron 运行时组装成免安装目录。
  * 前置：npm run build；用法：npm run pack:win。
- * 产物：release/剧本管理-win32-x64/剧本管理.exe（双击即用，数据仍在用户目录）。
+ * 产物：release/纸游的工作站-win32-x64/纸游的工作站.exe（双击即用，数据仍在用户目录）。
  */
 
 const root = path.resolve(import.meta.dirname, '..');
-const productName = '剧本管理';
+const productName = '纸游的工作站';
 const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
 
 async function assertFile(file, hint) {
@@ -66,9 +66,9 @@ await writeFile(
 await writeFile(
   path.join(outDir, '启动说明.txt'),
   [
-    '剧本管理（screenplay-studio）便携版',
+    '纸游的工作站（screenplay-studio）便携版',
     '',
-    '启动方式：双击本目录下的「剧本管理.exe」。',
+    '启动方式：双击本目录下的「纸游的工作站.exe」。',
     '',
     '说明：',
     '- 免安装；可整体复制本目录到其他位置或 U 盘使用。',

@@ -2,7 +2,8 @@
  * 跨进程共享的纯常量。这里不定义业务规则，只定义磁盘布局与默认值。
  */
 
-export const APP_NAME = '剧本管理';
+export const APP_NAME = '纸游的工作站';
+/** 内部应用 ID 与用户数据目录名（保持兼容，不随展示名称变化）。 */
 export const APP_ID = 'screenplay-studio';
 
 /** 剧本文件扩展名（唯一真相源）。 */
