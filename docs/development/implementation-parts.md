@@ -6,7 +6,7 @@
 
 ## 0. 仓库与通用约定（所有 Part 必读）
 
-- 仓库根目录：`E:\ai\a视频\剧本管理-new`（下称"根目录"，Windows PowerShell）。
+- 仓库根目录：`E:\ai\a视频\纸游的工作站`（下称"根目录"，Windows PowerShell）。
 - 依赖已全部安装（`node_modules` 就绪，Electron 二进制已下载）。**不要运行 `npm install`，不要修改 `package.json` / `package-lock.json`，不要引入新依赖。**
 - 其他 Part 正在并行修改其他目录。**只允许新建/修改本 Part "Own" 列出的路径**；看到范围外仍是桩实现或报错的文件，忽略它，不要代改。
 - 语言与格式：TypeScript `strict` + `noUncheckedIndexedAccess` + `exactOptionalPropertyTypes`，禁 `any`；文件 kebab-case，React 组件 PascalCase，函数 camelCase；默认具名导出；Prettier 单引号、分号、宽度 100。
