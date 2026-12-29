@@ -184,6 +184,61 @@ export const USER_MESSAGES: Readonly<Record<ErrorCode, UserMessageSpec>> = {
     hint: '请从桌面应用中打开本页面，或重启应用。',
     retryable: true,
   },
+  AGENT_DISABLED: {
+    title: '助手功能已关闭',
+    hint: '请在助手设置中启用助手后再使用。',
+    retryable: false,
+  },
+  AGENT_NOT_CONFIGURED: {
+    title: '助手尚未完成配置',
+    hint: '请打开助手设置，填写 Base URL、模型与 API Key，并确认隐私说明。',
+    retryable: false,
+  },
+  AGENT_AUTH_FAILED: {
+    title: '模型服务认证失败',
+    hint: '请检查 API Key 是否正确、是否过期以及是否有权访问该模型。',
+    retryable: false,
+  },
+  AGENT_RATE_LIMITED: {
+    title: '模型服务请求过于频繁',
+    hint: '请稍后重试；也可在设置中更换模型或端点。',
+    retryable: true,
+  },
+  AGENT_NETWORK_FAILED: {
+    title: '无法连接模型服务',
+    hint: '请检查网络与 Base URL 是否正确，然后重试。',
+    retryable: true,
+  },
+  AGENT_REQUEST_TIMEOUT: {
+    title: '模型请求超时',
+    hint: '请检查网络或缩短问题后重试。',
+    retryable: true,
+  },
+  AGENT_PROVIDER_INVALID_RESPONSE: {
+    title: '模型服务返回了无法识别的响应',
+    hint: '请确认 Base URL 兼容 OpenAI Chat Completions 协议，或更换模型后重试。',
+    retryable: false,
+  },
+  AGENT_TOOL_INPUT_INVALID: {
+    title: '助手生成的工具参数不合法',
+    hint: '可让助手重新生成，或换一种说法描述需求。',
+    retryable: true,
+  },
+  AGENT_APPROVAL_STALE: {
+    title: '文件已变化，变更已过期',
+    hint: '当前分镜在提议后被修改，未覆盖磁盘内容。请让助手重新读取分镜并重新提议。',
+    retryable: true,
+  },
+  AGENT_LIMIT_EXCEEDED: {
+    title: '助手运行达到步数或并发上限',
+    hint: '请缩小需求范围或新建会话后重试。',
+    retryable: true,
+  },
+  AGENT_SESSION_FAILED: {
+    title: '会话读取或保存失败',
+    hint: '请新建会话后重试；已有会话文件不会被自动删除。',
+    retryable: true,
+  },
   SYSTEM_INVALID_INPUT: {
     title: '输入内容不合法',
     hint: '请检查名称、标题或文件名后重试。',

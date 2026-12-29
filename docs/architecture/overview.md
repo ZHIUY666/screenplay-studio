@@ -41,13 +41,15 @@ shared：IPC 线类型、Result 形状、纯常量
 | `src/application/ports` | 端口接口（只建在会替换的边界） | 见 §4 |
 | `src/application/use-cases` | 用例编排：项目、剧本、备份与版本管理、导出、粗稿选择与导入、分镜创作台与外部分镜导入；返回 `Result`，不抛异常 | `project/`（含 `pick-draft.ts`、`import-draft.ts`）、`script/`（含 `create-version.ts`、`delete-version.ts`）、`export/`、`storyboard/` |
 | `src/application/errors` | `AppError`、错误码、面向用户文案映射 | `errors.ts`、`user-messages.ts` |
+| `src/main/agent` | 内置 Agent 主进程运行时：配置/密钥/会话存储、事件总线、SSE 解析、工具提议与执行、OpenAI 兼容 Provider、审批与 stamp 冲突 | `runtime.ts`、`config-store.ts`、`secret-store.ts`、`session-store.ts`、`event-bus.ts`、`sse.ts`、`tool-execution.ts`、`providers/`（规范见 `docs/spec/agent.md`） |
+| `src/core/agent` | Agent 纯策略：审批风险分级、上下文预算裁剪、结构化 Diff、系统提示词；无 IO/网络/时间/随机数 | `approval-policy.ts`、`context-budget.ts`、`diff.ts`、`prompt.ts` |
 | `src/main` | 主进程组合根、IPC handler、仓库适配器、项目目录注册表、原子写、备份轮转、日志、菜单、崩溃兜底 | `main.ts`、`ipc/`、`persistence/`、`project-registry/`、`logging/`、`export/`、`import/`、`storyboard/` |
 | `src/main/import` | 粗稿文件解码与 DOCX 提取：扩展名白名单、大小上限、编码探测、NUL/二进制拦截、DOCX 解压取正文；`MainDraftPicker` 系统对话框适配 | `draft-file.ts`、`main-draft-picker.ts` |
-| `src/main/storyboard` | 分镜仓库适配器：`.storyboard` 原子写、替换前自动备份、图片资产读写、导入文件/图片选择与同目录图片收集、导出文件适配；路径经安全拼接限定在项目目录内；Round 10 起 `pickImport` 支持 `.xlsx`（读取字节 → 核心 `parseStoryboardXlsx` 转 CSV 文本）、`exportStoryboard` 支持 `xlsx`（base64 解码后二进制原子写） | `fs-storyboard-repository.ts` |
+| `src/main/storyboard` | 分镜仓库适配器：`.storyboard` 原子写、每次真实保存刷新唯一自动快照 `autosave.storyboard`、替换前自动备份 `storyboard-v-*`、版本管理（列出/读取/保存 `sb-v-*` + `.meta.json`/删除/切换并刷新自动快照，版本文件名白名单 + `safeJoin` 防穿越）、图片资产读写、导入文件/图片选择与同目录图片收集、导出文件适配；路径经安全拼接限定在项目目录内；Round 10 起 `pickImport` 支持 `.xlsx`（读取字节 → 核心 `parseStoryboardXlsx` 转 CSV 文本）、`exportStoryboard` 支持 `xlsx`（base64 解码后二进制原子写） | `fs-storyboard-repository.ts` |
 | `src/mcp` | 独立 Node.js 本地 MCP Server（stdio JSON-RPC 2.0，不依赖 Electron/UI）：绑定单个项目目录，16 个工具覆盖项目/剧本/分镜读写、规则拆镜、导入导出；复用 `@core/storyboard` 纯函数；自带 stamp 冲突校验、原子写、替换前备份、只读模式与路径安全；日志只写 stderr | `main.ts`、`server.ts`、`protocol.ts`、`tools.ts`、`project.ts`、`errors.ts`、`ids.ts`（规范见 `docs/spec/mcp-server.md`） |
 | `src/preload` | `contextBridge` 暴露 `window.screenplay` 命名 API | `preload.ts` |
 | `src/renderer` | 页面、特性组件、编辑器适配、组合根、状态与 UI 原语 | `app/`、`pages/`、`features/`、`services/`、`stores/`、`ui/` |
-| `src/renderer/features/storyboard` | 分镜创作台 UI：镜头表格行、编辑面板、导入对话框、自动保存控制器；Round 10 新增撤销/重做历史、内联编辑、搜索筛选、时长统计、PDF/Excel 导出、剧本原文与拆镜对话框、多选拖拽与剪贴板粘贴；`embedded` 模式下由 `pages/storyboard` 独立页面壳层提供顶栏/侧栏/底栏；组件只调用 core 纯函数与用例，不直接读写文件 | `StoryboardWorkbench.tsx`、`shot-card.tsx`、`shot-inspector.tsx`、`storyboard-import-dialog.tsx`、`storyboard-breakdown-dialog.tsx`、`storyboard-autosave.ts`、`use-storyboard-history.ts`、`inline-edit.ts`、`storyboard.css` |
+| `src/renderer/features/storyboard` | 分镜创作台 UI：镜头表格行、编辑面板、导入对话框、自动保存控制器；Round 10 新增撤销/重做历史、内联编辑、搜索筛选、时长统计、PDF/Excel 导出、剧本原文与拆镜对话框、多选拖拽与剪贴板粘贴；Round 11 新增统一导出下拉菜单（`export-menu.tsx`）与版本管理对话框（`storyboard-versions-dialog.tsx` / CSS：列表、只读预览、保存、二次确认切换与删除）；`embedded` 模式下由 `pages/storyboard` 独立页面壳层提供顶栏/侧栏/底栏；组件只调用 core 纯函数与用例，不直接读写文件 | `StoryboardWorkbench.tsx`、`shot-card.tsx`、`shot-inspector.tsx`、`storyboard-import-dialog.tsx`、`storyboard-breakdown-dialog.tsx`、`storyboard-versions-dialog.tsx`、`export-menu.tsx`、`storyboard-autosave.ts`、`use-storyboard-history.ts`、`inline-edit.ts`、`storyboard.css` |
 | `src/shared` | IPC 通道与载荷类型、命令目录、快捷键模型、错误码、文件名规则、纯常量 | `ipc.ts`、`command-catalog.ts`、`shortcut.ts`、`errors.ts`、`file-name.ts`、`constants.ts` |
 
 ## 3. 编辑与保存数据流
@@ -81,7 +83,7 @@ dirty → 自动保存 / 手动保存用例 → IPC → 主进程原子写盘 �
 | `ProjectRepository` | 项目/剧本的创建、读取、保存、删除、重命名、备份列表与读取；手动版本（里程碑）的创建与删除 | 渲染进程 `IpcProjectRepository` → IPC → 主进程 `FsProjectRepository` | 内存仓库 / 临时目录仓库 |
 | `ProjectCatalog` | 项目目录注册表：列出、注册、重命名、移入回收站、在文件管理器中显示 | 主进程 `FsProjectCatalog`（JSON 注册表 + 目录扫描）；渲染进程 `IpcProjectCatalog` → IPC | 内存替身 `FakeProjectCatalog` |
 | `DraftPicker` | 选择并读取粗稿文件（txt/md/docx），返回不含绝对路径的内容载荷；用户取消返回 `null`（取消不是错误） | 主进程 `MainDraftPicker`（系统对话框 + 本地读取 + 文件层解析）；渲染进程 `IpcDraftPicker` → IPC `draft:pick` | 内存假端口 |
-| `StoryboardRepository` | 分镜 `.storyboard` 读写、图片资产读写、导入文件/图片选择、分镜导出；文件不存在返回 `null`，用户取消返回 `null`（取消不是错误），不回传绝对路径 | 主进程 `FsStoryboardRepository`（系统对话框 + 本地读写 + 资产复制）；渲染进程 IPC 适配器 → IPC `storyboard:*` | 内存替身 |
+| `StoryboardRepository` | 分镜 `.storyboard` 读写、唯一自动快照刷新、版本管理（列表/读取/创建/删除/切换）、图片资产读写、导入文件/图片选择、分镜导出；文件不存在返回 `null`，用户取消返回 `null`（取消不是错误），不回传绝对路径 | 主进程 `FsStoryboardRepository`（系统对话框 + 本地读写 + 资产复制 + `.backup/<scriptId>/storyboards/` 版本存储）；渲染进程 IPC 适配器 → IPC `storyboard:*` | 内存替身 |
 | `Logger` | 提交结构化日志事件（不携带正文、标题、作者、绝对路径） | 渲染进程 `IpcLogger` → IPC `log:append` → 主进程 `FileLogger` | 内存 logger |
 | `ErrorReporter` | 未捕获异常/崩溃/重试后仍失败的上报；一期无真实后端 | 渲染进程 `RendererErrorReporter`（开启后写本地 `error_report.queued`） | 记录型 reporter |
 | `PdfExporter` | 由打印 HTML 生成 PDF 文件 | 主进程 `PrintPdfExporter`（隐藏窗口加载 HTML → `printToPDF`） | 假导出器 |
@@ -133,12 +135,30 @@ dirty → 自动保存 / 手动保存用例 → IPC → 主进程原子写盘 �
 | `storyboard:pick-image` | 目录、`scriptId`、`shotId`、`traceId` | `StoryboardImagePayload \| null`；用户取消为 `null`；E2E 经环境变量 `SCREENPLAY_E2E_PICK_STORYBOARD_IMAGE` 注入路径 |
 | `storyboard:export` | 文件名、格式（`storyboard` / `csv` / `xlsx`）、文本（xlsx 为 base64 二进制）、`traceId` | `StoryboardExportPayload`（`filePath \| null`；取消为 `null`）；E2E 经环境变量 `SCREENPLAY_E2E_SAVE_STORYBOARD_DIR` 注入目录 |
 | `clipboard:read-text` | `{ traceId }` | `{ text: string }`（主进程 Electron `clipboard.readText()`；E2E 经 `SCREENPLAY_E2E_CLIPBOARD_TEXT` 覆盖） |
+| `storyboard:versions` | 目录、`scriptId`、`traceId` | `readonly BackupInfo[]`（`autosave.storyboard` / `storyboard-v-*` / `sb-v-*`，按 `savedAtMs` 倒序） |
+| `storyboard:read-version` | 目录、`scriptId`、`versionFileName`、`traceId` | `StoryboardFilePayload`（版本文本 + 版本戳；非法名拒绝） |
+| `storyboard:version-create` | 目录、`scriptId`、`label: string \| null`、`traceId` | `BackupInfo`（手动版本 `sb-v-*`，空白标签归一化为 `null`） |
+| `storyboard:version-delete` | 目录、`scriptId`、`versionFileName`、`traceId` | `null`（手动版本连带清理 `.meta.json`） |
+| `storyboard:version-restore` | 目录、`scriptId`、`versionFileName`、`traceId` | `StoryboardFilePayload`（覆盖正文件并刷新自动快照，返回新文本与文件戳） |
+| `agent:config-get` | `traceId` | `AgentConfigPublic`（不含密钥） |
+| `agent:config-update` | `patch: AgentConfigPatch`、`traceId` | `AgentConfigPublic` |
+| `agent:secret-set` | `apiKey`、`traceId` | `AgentConfigPublic` |
+| `agent:secret-clear` | `traceId` | `AgentConfigPublic` |
+| `agent:test-connection` | `traceId` | `AgentConnectionTestResult` |
+| `agent:sessions-list` | `projectId`、`traceId` | `readonly AgentSessionSummary[]` |
+| `agent:session-get` | `projectId`、`sessionId`、`traceId` | `AgentSession` |
+| `agent:session-create` | `projectId`、`title: string \| null`、`traceId` | `AgentSession` |
+| `agent:session-delete` | `projectId`、`sessionId`、`traceId` | `null` |
+| `agent:run-start` | `projectId`、`dir`、`sessionId`、`userMessage`、`activeContext: AgentActiveContext \| null`、`traceId` | `AgentRunHandle` |
+| `agent:run-cancel` | `runId`、`traceId` | `{ cancelled: boolean }` |
+| `agent:approval-respond` | `runId`、`toolCallId`、`decision: 'approve' \| 'reject'`、`traceId` | `AgentApprovalResult` |
 
 ### 5.2 事件通道（main → renderer）
 
 | 通道 | 载荷 | 用途 |
 | --- | --- | --- |
 | `menu:command` | `CommandId` 字符串 | 应用菜单 / 全局快捷键触发的命令，渲染壳层分发到编辑器或应用级命令 |
+| `agent:event` | `AgentEvent` | 主进程向渲染层广播 Agent 运行事件（开始/增量/消息/审批/工具完成/完成/失败/取消/文档变更/会话更新） |
 
 ### 5.3 预加载桥
 
@@ -154,7 +174,7 @@ dirty → 自动保存 / 手动保存用例 → IPC → 主进程原子写盘 �
 - 应用菜单由 `buildAppMenu` 生成，菜单项与命令 ID 从命令目录读取；菜单命令经 `menu:command` 下发。
 - 崩溃兜底：主进程 `uncaughtException` / `unhandledRejection`、渲染进程 `render-process-gone` 均记录结构化 error 日志；不退出进程。
 - 粗稿文件选择/读取收口在主进程 `MainDraftPicker`：弹系统对话框（或 E2E 环境变量 `SCREENPLAY_E2E_PICK_DRAFT` 注入路径），读取字节后经纯函数 `parseDraftFile` 做扩展名白名单、大小上限、编码探测、NUL/二进制拦截与 DOCX 提取；只回传基础文件名与文本内容，不暴露绝对路径。
-- 分镜存储/备份/图片收口在主进程 `FsStoryboardRepository`：`.storyboard` 经原子写落盘；替换/覆盖保存前自动备份到 `.backup/<scriptId>/storyboards/storyboard-v-*.storyboard`，备份失败不覆盖原文件；图片资产写入 `storyboards/assets/<scriptId>/`，路径经安全拼接限定在项目目录内（拒绝 `..` / 越界）；导入文件同目录图片收集与导出文件适配均在主进程，不向渲染进程暴露绝对路径。
+- 分镜存储/备份/图片收口在主进程 `FsStoryboardRepository`：`.storyboard` 经原子写落盘；每次真实保存刷新唯一自动快照 `.backup/<scriptId>/storyboards/autosave.storyboard`；替换/覆盖保存前自动备份到 `.backup/<scriptId>/storyboards/storyboard-v-*.storyboard`，备份失败不覆盖原文件；手动版本 `sb-v-*.storyboard` + `.meta.json` 长期保留，版本文件名白名单 + `safeJoin` 防穿越；图片资产写入 `storyboards/assets/<scriptId>/`，路径经安全拼接限定在项目目录内（拒绝 `..` / 越界）；导入文件同目录图片收集与导出文件适配均在主进程，不向渲染进程暴露绝对路径。
 - 窗口关闭保护：有待保存内容或保存失败/冲突时，`beforeunload` 阻止卸载并弹出确认。
 - 剪贴板读取收口在主进程 IPC `clipboard:read-text`（`clipboard.readText()`；E2E 可经 `SCREENPLAY_E2E_CLIPBOARD_TEXT` 注入）；渲染层 `services.readClipboardText()` 封装，无 bridge 时回退 `navigator.clipboard`。
 - 本地 MCP Server（`src/mcp/**`）为独立 Node.js 进程：只绑定命令行/环境变量指定的单个项目目录，不经过 Electron/渲染进程，不读写用户数据目录；工具直接使用项目目录内 `scripts/`、`storyboards/`、`exports/`、`.backup/` 布局与既有命名规则，写工具以 stamp 乐观锁防覆盖冲突、原子写（临时文件 → fsync → rename）、替换导入前备份、`--read-only` 全部写操作返回 `READ_ONLY`，导出固定写 `<project>/exports/`，路径参数经 shared 文件名/不透明 id 规则校验；所有诊断只写 stderr，stdout 仅输出协议帧（详见 `docs/spec/mcp-server.md`）。
@@ -166,6 +186,6 @@ dirty → 自动保存 / 手动保存用例 → IPC → 主进程原子写盘 �
 | 单元：core | Vitest | 格式黄金样例、错误样例、随机往返；迁移；派生场景/对白组；固定测量表分页快照与 keep 规则；粗稿启发式解析与置信度分级；分镜格式/操作/场次联动/CSV/导入匹配；Round 10 时长统计/筛选/剧本原文/拆镜/xlsx/剪贴板/打印 | `tests/unit/core/`（含 `import/`、`storyboard/`） |
 | 命令：无头编辑器 | Vitest + ProseMirror `EditorState` | 类型转换保留 id/文本、一步撤销；Enter 下一类型表；块内拆分；上下移动；索引 0/中间/末尾插入 | `tests/unit/editor/` |
 | 单元：application / shared | Vitest | 用例编排、错误码文案、命令目录、快捷键模型、文件名校验；粗稿选择/导入用例与重名副本；分镜加载/保存/导入/导出用例与错误码文案 | `tests/unit/application/`（含 `storyboard/`）、`tests/unit/shared/` |
-| 集成 | Vitest + 临时目录 | 项目创建与扫描、原子写、备份轮转、读写失败映射、冲突、IPC 契约、日志与诊断包；分镜仓库适配器（备份/资产/冲突/路径穿越/xlsx）与分镜通道契约；MCP Server 子进程 stdio 全工具落盘/冲突/只读/路径穿越/备份/导出 | `tests/integration/`（含 `mcp-server.test.ts`） |
+| 集成 | Vitest + 临时目录 | 项目创建与扫描、原子写、备份轮转、读写失败映射、冲突、IPC 契约、日志与诊断包；分镜仓库适配器（自动快照/备份/手动版本 sidecar/切换/删除/损坏拒绝/资产/冲突/路径穿越/xlsx）与分镜通道契约（含 5 个版本管理通道）；MCP Server 子进程 stdio 全工具落盘/冲突/只读/路径穿越/备份/导出；内置 Agent 本地回环 Provider mock 与真实运行时审批/stale/取消/步数/会话恢复 | `tests/integration/`（含 `mcp-server.test.ts`、`agent-mock-http.test.ts`、`agent-runtime.test.ts`） |
 | 组件 | React Testing Library | 保存状态机、间隙右键插入、块右键转换元素、两菜单互斥、只读不拦截、快捷键提示来自注册表、错误边界与对话框；分镜创作台分组/卡片/多选/编辑面板/导入对话框 | `tests/component/` |
 | E2E | Playwright `_electron` | 建项目 → 建剧本 → 输入六类元素 → 转换 → 间隙插入 → 撤销/移动 → 保存重开一致 → 导出 PDF；分镜新建/编辑/图片/导入追加替换/导出链路 | `tests/e2e/` |

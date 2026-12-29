@@ -1,5 +1,16 @@
 import type { IpcResponse } from './ipc';
 import type {
+  AgentActiveContext,
+  AgentApprovalResult,
+  AgentConfigPatch,
+  AgentConfigPublic,
+  AgentConnectionTestResult,
+  AgentEvent,
+  AgentRunHandle,
+  AgentSession,
+  AgentSessionSummary,
+} from './agent';
+import type {
   AppInfo,
   AppSettings,
   BackupInfo,
@@ -166,6 +177,86 @@ export interface ScreenplayBridge {
       text: string;
       traceId: string;
     }): Promise<IpcResponse<StoryboardExportPayload>>;
+    /** 列出分镜历史版本（自动快照 + 历史安全备份 + 手动版本），按时间倒序。 */
+    listVersions(input: {
+      dir: string;
+      scriptId: string;
+      traceId: string;
+    }): Promise<IpcResponse<readonly BackupInfo[]>>;
+    /** 读取指定分镜版本文本（只读预览 / 校验）。 */
+    readVersion(input: {
+      dir: string;
+      scriptId: string;
+      versionFileName: string;
+      traceId: string;
+    }): Promise<IpcResponse<StoryboardFilePayload>>;
+    /** 把当前已落盘的分镜复制为手动版本。 */
+    createVersion(input: {
+      dir: string;
+      scriptId: string;
+      label: string | null;
+      traceId: string;
+    }): Promise<IpcResponse<BackupInfo>>;
+    /** 删除版本（手动版本连带删除 sidecar）。 */
+    deleteVersion(input: {
+      dir: string;
+      scriptId: string;
+      versionFileName: string;
+      traceId: string;
+    }): Promise<IpcResponse<null>>;
+    /** 切换到此版本：覆盖当前分镜并写盘，同时刷新自动快照。 */
+    restoreVersion(input: {
+      dir: string;
+      scriptId: string;
+      versionFileName: string;
+      traceId: string;
+    }): Promise<IpcResponse<StoryboardFilePayload>>;
+  };
+  readonly agent: {
+    configGet(input: { traceId: string }): Promise<IpcResponse<AgentConfigPublic>>;
+    configUpdate(input: {
+      patch: AgentConfigPatch;
+      traceId: string;
+    }): Promise<IpcResponse<AgentConfigPublic>>;
+    secretSet(input: { apiKey: string; traceId: string }): Promise<IpcResponse<AgentConfigPublic>>;
+    secretClear(input: { traceId: string }): Promise<IpcResponse<AgentConfigPublic>>;
+    testConnection(input: { traceId: string }): Promise<IpcResponse<AgentConnectionTestResult>>;
+    sessionsList(input: {
+      projectId: string;
+      traceId: string;
+    }): Promise<IpcResponse<readonly AgentSessionSummary[]>>;
+    sessionGet(input: {
+      projectId: string;
+      sessionId: string;
+      traceId: string;
+    }): Promise<IpcResponse<AgentSession>>;
+    sessionCreate(input: {
+      projectId: string;
+      title: string | null;
+      traceId: string;
+    }): Promise<IpcResponse<AgentSession>>;
+    sessionDelete(input: {
+      projectId: string;
+      sessionId: string;
+      traceId: string;
+    }): Promise<IpcResponse<null>>;
+    runStart(input: {
+      projectId: string;
+      dir: string;
+      sessionId: string;
+      userMessage: string;
+      activeContext: AgentActiveContext | null;
+      traceId: string;
+    }): Promise<IpcResponse<AgentRunHandle>>;
+    runCancel(input: { runId: string; traceId: string }): Promise<IpcResponse<{ readonly cancelled: boolean }>>;
+    approvalRespond(input: {
+      runId: string;
+      toolCallId: string;
+      decision: 'approve' | 'reject';
+      traceId: string;
+    }): Promise<IpcResponse<AgentApprovalResult>>;
+    /** 订阅主进程 Agent 流式事件；返回取消订阅函数。 */
+    onEvent(listener: (event: AgentEvent) => void): () => void;
   };
   readonly events: {
     /** 订阅应用菜单/全局快捷键触发的命令 ID；返回取消订阅函数。 */

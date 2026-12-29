@@ -1,4 +1,5 @@
 import type { ScreenplayBridge } from '@shared/bridge';
+import type { AgentConfigPublic, AgentEvent } from '@shared/agent';
 import type { IpcResponse } from '@shared/ipc';
 import type {
   AppInfo,
@@ -29,6 +30,18 @@ export type BridgeCalls = Record<string, unknown[][]>;
 const OK = <T,>(value: T, traceId = 'tr_test'): IpcResponse<T> => ({ ok: true, value, traceId });
 
 const EMPTY_SETTINGS: AppSettings = { remoteErrorReportingEnabled: false, debugLoggingEnabled: false };
+
+const DEFAULT_AGENT_CONFIG: AgentConfigPublic = {
+  schemaVersion: 1,
+  provider: 'openai-compatible',
+  baseUrl: 'https://api.openai.com/v1',
+  model: 'gpt-4o-mini',
+  maxSteps: 8,
+  enabled: true,
+  approvalMode: 'always_confirm',
+  hasApiKey: false,
+  privacyAccepted: false,
+};
 
 export const FAKE_APP_INFO: AppInfo = {
   appVersion: '0.1.0-test',
@@ -174,6 +187,7 @@ export interface FakeBridgeOverrides {
   }) => IpcResponse<PdfExportPayload>;
   readonly exportDiagnostics?: (input: { traceId: string }) => IpcResponse<DiagnosticsExportPayload>;
   readonly updateSettings?: (patch: Partial<AppSettings>) => void;
+  readonly agent?: Partial<ScreenplayBridge['agent']>;
   readonly clipboardReadText?: (input: {
     readonly traceId: string;
   }) => IpcResponse<{ readonly text: string }> | Promise<IpcResponse<{ readonly text: string }>>;
@@ -183,8 +197,13 @@ export interface FakeBridgeOverrides {
 export function createFakeBridge(overrides: FakeBridgeOverrides = {}): {
   readonly bridge: ScreenplayBridge;
   readonly calls: BridgeCalls;
+  readonly emitAgentEvent: (event: AgentEvent) => void;
 } {
   const calls: BridgeCalls = {};
+  const listeners = new Set<(event: AgentEvent) => void>();
+  const emitAgentEvent = (event: AgentEvent): void => {
+    for (const listener of [...listeners]) listener(event);
+  };
   const record = (key: string, input: unknown) => {
     (calls[key] ??= []).push([input]);
   };
@@ -363,6 +382,131 @@ export function createFakeBridge(overrides: FakeBridgeOverrides = {}): {
         record('storyboard.export', input);
         return OK<StoryboardExportPayload>({ filePath: null });
       },
+      listVersions: async (input) => {
+        record('storyboard.listVersions', input);
+        return OK<readonly BackupInfo[]>([]);
+      },
+      readVersion: async (input) => {
+        record('storyboard.readVersion', input);
+        return OK<StoryboardFilePayload>({
+          fileName: input.versionFileName,
+          text: '{}',
+          stamp: { mtimeMs: 1, size: 2 },
+        });
+      },
+      createVersion: async (input) => {
+        record('storyboard.createVersion', input);
+        return OK<BackupInfo>({
+          fileName: 'sb-v-fake.storyboard',
+          savedAtMs: 0,
+          sizeBytes: 2,
+          kind: 'manual',
+          label: input.label,
+        });
+      },
+      deleteVersion: async (input) => {
+        record('storyboard.deleteVersion', input);
+        return OK<null>(null);
+      },
+      restoreVersion: async (input) => {
+        record('storyboard.restoreVersion', input);
+        return OK<StoryboardFilePayload>({
+          fileName: `${input.scriptId}.storyboard`,
+          text: '{}',
+          stamp: { mtimeMs: 1, size: 2 },
+        });
+      },
+    },
+    agent: {
+      configGet: async (input) => {
+        record('agent.configGet', input);
+        return overrides.agent?.configGet
+          ? overrides.agent.configGet(input)
+          : OK<AgentConfigPublic>({ ...DEFAULT_AGENT_CONFIG });
+      },
+      configUpdate: async (input) => {
+        record('agent.configUpdate', input);
+        return overrides.agent?.configUpdate
+          ? overrides.agent.configUpdate(input)
+          : OK<AgentConfigPublic>({ ...DEFAULT_AGENT_CONFIG, ...input.patch });
+      },
+      secretSet: async (input) => {
+        record('agent.secretSet', input);
+        return overrides.agent?.secretSet
+          ? overrides.agent.secretSet(input)
+          : OK<AgentConfigPublic>({ ...DEFAULT_AGENT_CONFIG, hasApiKey: true });
+      },
+      secretClear: async (input) => {
+        record('agent.secretClear', input);
+        return overrides.agent?.secretClear
+          ? overrides.agent.secretClear(input)
+          : OK<AgentConfigPublic>({ ...DEFAULT_AGENT_CONFIG, hasApiKey: false });
+      },
+      testConnection: async (input) => {
+        record('agent.testConnection', input);
+        return overrides.agent?.testConnection
+          ? overrides.agent.testConnection(input)
+          : OK({ ok: true, message: '连接成功', latencyMs: 12 });
+      },
+      sessionsList: async (input) => {
+        record('agent.sessionsList', input);
+        return overrides.agent?.sessionsList ? overrides.agent.sessionsList(input) : OK([]);
+      },
+      sessionGet: async (input) => {
+        record('agent.sessionGet', input);
+        if (overrides.agent?.sessionGet) return overrides.agent.sessionGet(input);
+        return OK({
+          schemaVersion: 1 as const,
+          id: input.sessionId,
+          projectId: input.projectId,
+          title: '对话',
+          createdAtMs: 0,
+          updatedAtMs: 0,
+          status: 'idle' as const,
+          messages: [],
+        });
+      },
+      sessionCreate: async (input) => {
+        record('agent.sessionCreate', input);
+        if (overrides.agent?.sessionCreate) return overrides.agent.sessionCreate(input);
+        return OK({
+          schemaVersion: 1 as const,
+          id: 'sess_fake',
+          projectId: input.projectId,
+          title: input.title ?? '对话',
+          createdAtMs: 0,
+          updatedAtMs: 0,
+          status: 'idle' as const,
+          messages: [],
+        });
+      },
+      sessionDelete: async (input) => {
+        record('agent.sessionDelete', input);
+        return overrides.agent?.sessionDelete ? overrides.agent.sessionDelete(input) : OK(null);
+      },
+      runStart: async (input) => {
+        record('agent.runStart', input);
+        return overrides.agent?.runStart
+          ? overrides.agent.runStart(input)
+          : OK({ runId: 'run_fake', sessionId: input.sessionId });
+      },
+      runCancel: async (input) => {
+        record('agent.runCancel', input);
+        return overrides.agent?.runCancel
+          ? overrides.agent.runCancel(input)
+          : OK({ cancelled: true });
+      },
+      approvalRespond: async (input) => {
+        record('agent.approvalRespond', input);
+        return overrides.agent?.approvalRespond
+          ? overrides.agent.approvalRespond(input)
+          : OK({ accepted: true });
+      },
+      onEvent: (listener) => {
+        if (overrides.agent?.onEvent) return overrides.agent.onEvent(listener);
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
     },
     events: {
       onMenuCommand: () => () => undefined,
@@ -377,5 +521,5 @@ export function createFakeBridge(overrides: FakeBridgeOverrides = {}): {
     },
   };
 
-  return { bridge, calls };
+  return { bridge, calls, emitAgentEvent };
 }

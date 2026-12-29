@@ -25,3 +25,4 @@ export * from './storyboard/save-storyboard';
 export * from './storyboard/import-storyboard';
 export * from './storyboard/storyboard-assets';
 export * from './storyboard/export-storyboard';
+export * from './storyboard/storyboard-versions';

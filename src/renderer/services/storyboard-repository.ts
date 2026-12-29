@@ -68,4 +68,53 @@ export class IpcStoryboardRepository implements StoryboardRepository {
     const resp = this.bridge ? this.bridge.storyboard.export(input) : Promise.resolve(null);
     return resp.then((r) => unwrapIpcResponse(r, input.traceId));
   }
+
+  listVersions(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly traceId: string;
+  }) {
+    const resp = this.bridge ? this.bridge.storyboard.listVersions(input) : Promise.resolve(null);
+    return resp.then((r) => unwrapIpcResponse(r, input.traceId));
+  }
+
+  readVersion(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly versionFileName: string;
+    readonly traceId: string;
+  }) {
+    const resp = this.bridge ? this.bridge.storyboard.readVersion(input) : Promise.resolve(null);
+    return resp.then((r) => unwrapIpcResponse(r, input.traceId));
+  }
+
+  createVersion(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly label: string | null;
+    readonly traceId: string;
+  }) {
+    const resp = this.bridge ? this.bridge.storyboard.createVersion(input) : Promise.resolve(null);
+    return resp.then((r) => unwrapIpcResponse(r, input.traceId));
+  }
+
+  deleteVersion(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly versionFileName: string;
+    readonly traceId: string;
+  }) {
+    const resp = this.bridge ? this.bridge.storyboard.deleteVersion(input) : Promise.resolve(null);
+    return resp.then((r) => unwrapIpcResponse(r, input.traceId));
+  }
+
+  restoreVersion(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly versionFileName: string;
+    readonly traceId: string;
+  }) {
+    const resp = this.bridge ? this.bridge.storyboard.restoreVersion(input) : Promise.resolve(null);
+    return resp.then((r) => unwrapIpcResponse(r, input.traceId));
+  }
 }

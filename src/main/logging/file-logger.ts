@@ -36,6 +36,17 @@ function buildRecord(event: LogEventInput, appVersion: string, now: () => Date):
     ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
     ...(event.errorCode !== undefined ? { errorCode: event.errorCode } : {}),
     ...(event.err !== undefined ? { err: event.err } : {}),
+    ...(event.runId !== undefined ? { runId: event.runId } : {}),
+    ...(event.sessionId !== undefined ? { sessionId: event.sessionId } : {}),
+    ...(event.provider !== undefined ? { provider: event.provider } : {}),
+    ...(event.model !== undefined ? { model: event.model } : {}),
+    ...(event.promptVersion !== undefined ? { promptVersion: event.promptVersion } : {}),
+    ...(event.toolName !== undefined ? { toolName: event.toolName } : {}),
+    ...(event.risk !== undefined ? { risk: event.risk } : {}),
+    ...(event.exposure !== undefined ? { exposure: event.exposure } : {}),
+    ...(event.steps !== undefined ? { steps: event.steps } : {}),
+    ...(event.inputTokens !== undefined ? { inputTokens: event.inputTokens } : {}),
+    ...(event.outputTokens !== undefined ? { outputTokens: event.outputTokens } : {}),
   };
 }
 

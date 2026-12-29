@@ -1,5 +1,16 @@
 import type { IpcErrorBody } from './errors';
 import type {
+  AgentActiveContext,
+  AgentApprovalResult,
+  AgentConfigPatch,
+  AgentConfigPublic,
+  AgentConnectionTestResult,
+  AgentEvent,
+  AgentRunHandle,
+  AgentSession,
+  AgentSessionSummary,
+} from './agent';
+import type {
   AppInfo,
   AppSettings,
   BackupInfo,
@@ -62,14 +73,37 @@ export const IPC_CHANNELS = {
   storyboardPickImport: 'storyboard:pick-import',
   storyboardPickImage: 'storyboard:pick-image',
   storyboardExport: 'storyboard:export',
+  /** 分镜版本管理：列出 / 读取 / 保存手动版本 / 删除 / 切换恢复。 */
+  storyboardVersions: 'storyboard:versions',
+  storyboardReadVersion: 'storyboard:read-version',
+  storyboardVersionCreate: 'storyboard:version-create',
+  storyboardVersionDelete: 'storyboard:version-delete',
+  storyboardVersionRestore: 'storyboard:version-restore',
   /** 读取系统剪贴板纯文本（主进程 Electron clipboard；E2E 可经 SCREENPLAY_E2E_CLIPBOARD_TEXT 覆盖）。 */
   clipboardReadText: 'clipboard:read-text',
   /** 主进程 → 渲染进程：应用菜单/快捷键触发命令。payload 为 CommandId 字符串。 */
   menuCommand: 'menu:command',
+  /** 内置 Agent：配置 / 密钥 / 会话 / 运行 / 审批 + 主→渲染事件流。 */
+  agentConfigGet: 'agent:config-get',
+  agentConfigUpdate: 'agent:config-update',
+  agentSecretSet: 'agent:secret-set',
+  agentSecretClear: 'agent:secret-clear',
+  agentTestConnection: 'agent:test-connection',
+  agentSessionsList: 'agent:sessions-list',
+  agentSessionGet: 'agent:session-get',
+  agentSessionCreate: 'agent:session-create',
+  agentSessionDelete: 'agent:session-delete',
+  agentRunStart: 'agent:run-start',
+  agentRunCancel: 'agent:run-cancel',
+  agentApprovalRespond: 'agent:approval-respond',
+  agentEvent: 'agent:event',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
-export type IpcInvokeChannel = Exclude<IpcChannel, typeof IPC_CHANNELS.menuCommand>;
+export type IpcInvokeChannel = Exclude<
+  IpcChannel,
+  typeof IPC_CHANNELS.menuCommand | typeof IPC_CHANNELS.agentEvent
+>;
 
 export interface IpcRequestMap {
   'project:create': { readonly parentDir: string; readonly name: string; readonly traceId: string };
@@ -171,7 +205,72 @@ export interface IpcRequestMap {
     readonly text: string;
     readonly traceId: string;
   };
+  'storyboard:versions': {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly traceId: string;
+  };
+  'storyboard:read-version': {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly versionFileName: string;
+    readonly traceId: string;
+  };
+  'storyboard:version-create': {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly label: string | null;
+    readonly traceId: string;
+  };
+  'storyboard:version-delete': {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly versionFileName: string;
+    readonly traceId: string;
+  };
+  'storyboard:version-restore': {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly versionFileName: string;
+    readonly traceId: string;
+  };
   'clipboard:read-text': { readonly traceId: string };
+  'agent:config-get': { readonly traceId: string };
+  'agent:config-update': { readonly patch: AgentConfigPatch; readonly traceId: string };
+  'agent:secret-set': { readonly apiKey: string; readonly traceId: string };
+  'agent:secret-clear': { readonly traceId: string };
+  'agent:test-connection': { readonly traceId: string };
+  'agent:sessions-list': { readonly projectId: string; readonly traceId: string };
+  'agent:session-get': {
+    readonly projectId: string;
+    readonly sessionId: string;
+    readonly traceId: string;
+  };
+  'agent:session-create': {
+    readonly projectId: string;
+    readonly title: string | null;
+    readonly traceId: string;
+  };
+  'agent:session-delete': {
+    readonly projectId: string;
+    readonly sessionId: string;
+    readonly traceId: string;
+  };
+  'agent:run-start': {
+    readonly projectId: string;
+    readonly dir: string;
+    readonly sessionId: string;
+    readonly userMessage: string;
+    readonly activeContext: AgentActiveContext | null;
+    readonly traceId: string;
+  };
+  'agent:run-cancel': { readonly runId: string; readonly traceId: string };
+  'agent:approval-respond': {
+    readonly runId: string;
+    readonly toolCallId: string;
+    readonly decision: 'approve' | 'reject';
+    readonly traceId: string;
+  };
 }
 
 export interface IpcResponseMap {
@@ -206,8 +305,26 @@ export interface IpcResponseMap {
   'storyboard:pick-import': StoryboardImportPayload | null;
   'storyboard:pick-image': StoryboardImagePayload | null;
   'storyboard:export': StoryboardExportPayload;
+  'storyboard:versions': readonly BackupInfo[];
+  'storyboard:read-version': StoryboardFilePayload;
+  'storyboard:version-create': BackupInfo;
+  'storyboard:version-delete': null;
+  'storyboard:version-restore': StoryboardFilePayload;
   'clipboard:read-text': { readonly text: string };
+  'agent:config-get': AgentConfigPublic;
+  'agent:config-update': AgentConfigPublic;
+  'agent:secret-set': AgentConfigPublic;
+  'agent:secret-clear': AgentConfigPublic;
+  'agent:test-connection': AgentConnectionTestResult;
+  'agent:sessions-list': readonly AgentSessionSummary[];
+  'agent:session-get': AgentSession;
+  'agent:session-create': AgentSession;
+  'agent:session-delete': null;
+  'agent:run-start': AgentRunHandle;
+  'agent:run-cancel': { readonly cancelled: boolean };
+  'agent:approval-respond': AgentApprovalResult;
 }
+export type AgentEventPayload = AgentEvent;
 
 /** 统一响应封套：成功带 value，失败带结构化 error（不含堆栈）。 */
 export type IpcResponse<T> =
@@ -331,9 +448,77 @@ export interface IpcContractMap {
     req: IpcRequestMap['storyboard:export'];
     res: IpcResponseMap['storyboard:export'];
   };
+  [IPC_CHANNELS.storyboardVersions]: {
+    req: IpcRequestMap['storyboard:versions'];
+    res: IpcResponseMap['storyboard:versions'];
+  };
+  [IPC_CHANNELS.storyboardReadVersion]: {
+    req: IpcRequestMap['storyboard:read-version'];
+    res: IpcResponseMap['storyboard:read-version'];
+  };
+  [IPC_CHANNELS.storyboardVersionCreate]: {
+    req: IpcRequestMap['storyboard:version-create'];
+    res: IpcResponseMap['storyboard:version-create'];
+  };
+  [IPC_CHANNELS.storyboardVersionDelete]: {
+    req: IpcRequestMap['storyboard:version-delete'];
+    res: IpcResponseMap['storyboard:version-delete'];
+  };
+  [IPC_CHANNELS.storyboardVersionRestore]: {
+    req: IpcRequestMap['storyboard:version-restore'];
+    res: IpcResponseMap['storyboard:version-restore'];
+  };
   [IPC_CHANNELS.clipboardReadText]: {
     req: IpcRequestMap['clipboard:read-text'];
     res: IpcResponseMap['clipboard:read-text'];
+  };
+  [IPC_CHANNELS.agentConfigGet]: {
+    req: IpcRequestMap['agent:config-get'];
+    res: IpcResponseMap['agent:config-get'];
+  };
+  [IPC_CHANNELS.agentConfigUpdate]: {
+    req: IpcRequestMap['agent:config-update'];
+    res: IpcResponseMap['agent:config-update'];
+  };
+  [IPC_CHANNELS.agentSecretSet]: {
+    req: IpcRequestMap['agent:secret-set'];
+    res: IpcResponseMap['agent:secret-set'];
+  };
+  [IPC_CHANNELS.agentSecretClear]: {
+    req: IpcRequestMap['agent:secret-clear'];
+    res: IpcResponseMap['agent:secret-clear'];
+  };
+  [IPC_CHANNELS.agentTestConnection]: {
+    req: IpcRequestMap['agent:test-connection'];
+    res: IpcResponseMap['agent:test-connection'];
+  };
+  [IPC_CHANNELS.agentSessionsList]: {
+    req: IpcRequestMap['agent:sessions-list'];
+    res: IpcResponseMap['agent:sessions-list'];
+  };
+  [IPC_CHANNELS.agentSessionGet]: {
+    req: IpcRequestMap['agent:session-get'];
+    res: IpcResponseMap['agent:session-get'];
+  };
+  [IPC_CHANNELS.agentSessionCreate]: {
+    req: IpcRequestMap['agent:session-create'];
+    res: IpcResponseMap['agent:session-create'];
+  };
+  [IPC_CHANNELS.agentSessionDelete]: {
+    req: IpcRequestMap['agent:session-delete'];
+    res: IpcResponseMap['agent:session-delete'];
+  };
+  [IPC_CHANNELS.agentRunStart]: {
+    req: IpcRequestMap['agent:run-start'];
+    res: IpcResponseMap['agent:run-start'];
+  };
+  [IPC_CHANNELS.agentRunCancel]: {
+    req: IpcRequestMap['agent:run-cancel'];
+    res: IpcResponseMap['agent:run-cancel'];
+  };
+  [IPC_CHANNELS.agentApprovalRespond]: {
+    req: IpcRequestMap['agent:approval-respond'];
+    res: IpcResponseMap['agent:approval-respond'];
   };
 }
 

@@ -1,6 +1,7 @@
 /* 独立分镜创作台页面：纸墨编辑台壳层，全部引用 --ui-* token，禁止字面量颜色。 */
 
 .sbp-page {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -218,4 +219,20 @@
   .sbp-sidebar {
     width: 200px;
   }
+}
+
+/* ---- 助手写入锁定遮罩 ---- */
+
+.sbp-lock-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: var(--ui-z-sticky);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ui-color-overlay);
+  color: var(--ui-color-paper);
+  font-size: var(--ui-text-body-size);
+  border-radius: var(--ui-radius-md);
+  pointer-events: all;
 }

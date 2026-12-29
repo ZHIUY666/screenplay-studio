@@ -81,6 +81,7 @@ import {
   type StoryboardPageHandle,
 } from '@renderer/pages/storyboard/storyboard-page';
 import { WritingStatsPanel } from '@renderer/features/project/writing-stats-panel';
+import { useAgentOptional } from '@renderer/features/agent/use-agent';
 import './workspace.css';
 
 export interface WorkspacePageProps {
@@ -120,6 +121,7 @@ function persistCollapsed(collapsed: boolean): void {
 /** 工作区：剧本列表、编辑器、自动保存、冲突 / 备份 / 导出 / 诊断 / 快捷键等全部壳层流程。 */
 export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps) {
   const services = useServices();
+  const agent = useAgentOptional();
   const { state, dispatch } = useAppStore();
   const project = state.project;
 
@@ -171,6 +173,7 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
   const stampRef = useRef<FileStamp | null>(null);
   const activeRef = useRef<ActiveDocument | null>(null);
   const nonceRef = useRef(0);
+  const agentNonceRef = useRef(0);
   const editorRef = useRef<ScriptEditorHandle | null>(null);
   const versionPreviewSeqRef = useRef(0);
 
@@ -264,6 +267,41 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     }
     return true;
   }, [pushToast]);
+
+  const registerAgentFlushHandler = agent?.registerFlushHandler;
+  const setAgentActiveContext = agent?.setActiveContext;
+
+  // 向助手注册落盘回调：批准写操作前先 flush 当前分镜；失败则不放行。
+  useEffect(() => {
+    if (registerAgentFlushHandler === undefined) return;
+    registerAgentFlushHandler(flushStoryboardGate);
+    return () => registerAgentFlushHandler(null);
+  }, [registerAgentFlushHandler, flushStoryboardGate]);
+
+  // 同步当前活动上下文给助手（剧本 / 场次 / 选区）。
+  useEffect(() => {
+    if (setAgentActiveContext === undefined) return;
+    setAgentActiveContext({
+      view: workspaceMode === 'storyboard' ? 'storyboard' : 'script',
+      scriptFileName: active?.fileName ?? null,
+      scriptId: active?.scriptId || null,
+      scriptTitle: active?.title ?? null,
+      sceneId: selection?.elementId ?? null,
+      sceneHeading: selection?.kind ?? null,
+      storyboardTitle: active?.title ?? null,
+      storyboardExists: active !== null,
+      selectionText: null,
+    });
+  }, [setAgentActiveContext, active, selection, workspaceMode]);
+
+  // 助手写入落盘后：计数变化提示重载分镜（StoryboardPage 的 key 使用该计数）。
+  const agentNonce = agent?.documentChangedNonce ?? 0;
+  useEffect(() => {
+    if (agentNonceRef.current !== agentNonce) {
+      agentNonceRef.current = agentNonce;
+      pushToast('助手已更新分镜，可通过版本管理恢复旧版本', 'info');
+    }
+  }, [agentNonce, pushToast]);
 
   /** 分镜页返回剧本编辑台：先落盘分镜，失败则留在分镜页。 */
   const handleBackToScript = useCallback(async () => {
@@ -1169,12 +1207,14 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     return (
       <>
         <StoryboardPage
+          key={`${active.scriptId}:${agentNonce}`}
           ref={storyboardPageRef}
           active={active}
           screenplay={screenplay ?? active.initialScreenplay}
           scripts={state.scripts}
           dir={dir}
           projectName={project.project.name}
+          locked={agent?.locked ?? false}
           onBack={() => void handleBackToScript()}
           onSwitchScript={(fileName) => void handleSwitchScript(fileName)}
           onToast={pushToast}
@@ -1402,6 +1442,11 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
           </nav>
         </div>
         <div className="ws-topbar-actions">
+          {agent !== null ? (
+            <Button testId="agent-toggle-button" size="sm" onClick={agent.togglePanel}>
+              助手
+            </Button>
+          ) : null}
           <StatusBar
             status={state.saveStatus}
             error={state.saveError}

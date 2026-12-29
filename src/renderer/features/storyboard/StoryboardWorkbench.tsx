@@ -31,6 +31,7 @@ import {
   moveShotWithinGroup,
   nextShotNo,
   parseClipboardShots,
+  parseStoryboard,
   parseStoryboardImport,
   reorderShot,
   renumberShots,
@@ -58,7 +59,9 @@ import {
 } from '@core/storyboard';
 import type { Screenplay } from '@core/model/screenplay';
 import type { AppError } from '@shared/errors';
+import { createAppError } from '@application/errors';
 import type {
+  BackupInfo,
   FileStamp,
   PdfExportPayload,
   Result,
@@ -81,6 +84,11 @@ import { ShotCard, type CardDragState } from './shot-card';
 import { ShotInspector, type InspectorScene } from './shot-inspector';
 import { StoryboardImportDialog, type ImportMode } from './storyboard-import-dialog';
 import { StoryboardBreakdownDialog } from './storyboard-breakdown-dialog';
+import { StoryboardExportMenu, type StoryboardExportAction } from './export-menu';
+import {
+  StoryboardVersionsDialog,
+  type StoryboardVersionPreviewState,
+} from './storyboard-versions-dialog';
 import { useStoryboardHistory } from './use-storyboard-history';
 import { isInlineTextField, normalizeDuration, type InlineEditField } from './inline-edit';
 import './storyboard.css';
@@ -96,6 +104,7 @@ export interface StoryboardWorkbenchHandle {
   readonly exportXlsx: () => Promise<void>;
   readonly commitTitle: (draft: string) => void;
   readonly setActiveTarget: (target: string) => void;
+  readonly openVersions: () => void;
 }
 
 /** 场次导航条目：由创作台上抛给独立分镜页面壳层渲染。 */
@@ -226,6 +235,21 @@ export const StoryboardWorkbench = forwardRef<StoryboardWorkbenchHandle, Storybo
     const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
     const [shotContextMenu, setShotContextMenu] = useState<ShotContextMenuState | null>(null);
     const [breakdownDialog, setBreakdownDialog] = useState<BreakdownDialogState | null>(null);
+
+    const [versionsOpen, setVersionsOpen] = useState(false);
+    const [versions, setVersions] = useState<readonly BackupInfo[]>([]);
+    const [versionsListError, setVersionsListError] = useState<AppError | null>(null);
+    const [versionsSelectedFileName, setVersionsSelectedFileName] = useState<string | null>(null);
+    const [versionPreview, setVersionPreview] = useState<StoryboardVersionPreviewState>({
+      status: 'idle',
+      versionFileName: null,
+    });
+    const [versionLabelInput, setVersionLabelInput] = useState('');
+    const [versionsActionError, setVersionsActionError] = useState<AppError | null>(null);
+    const [versionCreating, setVersionCreating] = useState(false);
+    const [versionRestoring, setVersionRestoring] = useState(false);
+    const [versionDeleting, setVersionDeleting] = useState(false);
+    const versionPreviewSeqRef = useRef(0);
 
     const [filter, setFilter] = useState<StoryboardFilter>(EMPTY_STORYBOARD_FILTER);
     const [editing, setEditing] = useState<{ shotId: string; field: InlineEditField } | null>(null);
@@ -462,6 +486,211 @@ export const StoryboardWorkbench = forwardRef<StoryboardWorkbenchHandle, Storybo
       const pending = autosaveRef.current?.hasPendingChanges() ?? false;
       return status !== 'error' && status !== 'conflict' && !pending;
     }, []);
+
+    // ---- 分镜版本管理 ----
+
+    const fetchVersions = useCallback(async (): Promise<readonly BackupInfo[] | null> => {
+      const result = await services.useCases.listStoryboardVersions({ dir, scriptId });
+      if (!result.ok) {
+        setVersionsListError(result.error);
+        return null;
+      }
+      setVersionsListError(null);
+      return result.value;
+    }, [services, dir, scriptId]);
+
+    /** 选中版本并加载只读预览；用序号丢弃过期响应，避免切换 / 关闭后状态串写。 */
+    const handleSelectVersion = useCallback(
+      async (fileName: string) => {
+        const seq = ++versionPreviewSeqRef.current;
+        setVersionsSelectedFileName(fileName);
+        setVersionPreview({ status: 'loading', versionFileName: fileName });
+        const result = await services.useCases.readStoryboardVersion({
+          dir,
+          scriptId,
+          versionFileName: fileName,
+        });
+        if (seq !== versionPreviewSeqRef.current) return;
+        if (!result.ok) {
+          setVersionPreview({ status: 'error', versionFileName: fileName, error: result.error });
+          return;
+        }
+        const parsed = parseStoryboard(result.value.text);
+        if (!parsed.ok) {
+          setVersionPreview({
+            status: 'error',
+            versionFileName: fileName,
+            error: createAppError({
+              code: 'SYSTEM_INVALID_INPUT',
+              traceId: 'storyboard-version-preview',
+              message: '版本内容已损坏，无法预览',
+            }),
+          });
+          return;
+        }
+        setVersionPreview({
+          status: 'ready',
+          versionFileName: fileName,
+          storyboard: parsed.storyboard,
+        });
+      },
+      [services, dir, scriptId],
+    );
+
+    const openVersions = useCallback(async () => {
+      setVersionsListError(null);
+      setVersionsActionError(null);
+      setVersionLabelInput('');
+      const list = await fetchVersions();
+      if (list === null) {
+        versionPreviewSeqRef.current += 1;
+        setVersionsSelectedFileName(null);
+        setVersionPreview({ status: 'idle', versionFileName: null });
+        setVersionsOpen(true);
+        return;
+      }
+      setVersions(list);
+      setVersionsOpen(true);
+      const first = list[0]?.fileName ?? null;
+      if (first !== null) {
+        await handleSelectVersion(first);
+      } else {
+        versionPreviewSeqRef.current += 1;
+        setVersionsSelectedFileName(null);
+        setVersionPreview({ status: 'idle', versionFileName: null });
+      }
+    }, [fetchVersions, handleSelectVersion]);
+
+    const closeVersions = useCallback(() => {
+      versionPreviewSeqRef.current += 1;
+      setVersionsOpen(false);
+      setVersionsActionError(null);
+    }, []);
+
+    const handleCreateVersion = useCallback(async () => {
+      setVersionsActionError(null);
+      const ready = await flush();
+      if (!ready) {
+        setVersionsActionError(
+          createAppError({
+            code: 'SYSTEM_UNEXPECTED',
+            traceId: 'storyboard-version',
+            message: '当前分镜尚未保存成功，无法保存版本',
+          }),
+        );
+        return;
+      }
+      setVersionCreating(true);
+      const label = versionLabelInput.trim() === '' ? null : versionLabelInput.trim();
+      const result = await services.useCases.createStoryboardVersion({ dir, scriptId, label });
+      setVersionCreating(false);
+      if (!result.ok) {
+        setVersionsActionError(result.error);
+        return;
+      }
+      setVersionLabelInput('');
+      onToast('已保存版本', 'info');
+      const list = await fetchVersions();
+      if (list === null) return;
+      setVersions(list);
+      await handleSelectVersion(result.value.fileName);
+    }, [flush, services, dir, scriptId, versionLabelInput, onToast, fetchVersions, handleSelectVersion]);
+
+    const handleRestoreVersion = useCallback(
+      async (fileName: string) => {
+        setVersionsActionError(null);
+        const ready = await flush();
+        if (!ready) {
+          setVersionsActionError(
+            createAppError({
+              code: 'SYSTEM_UNEXPECTED',
+              traceId: 'storyboard-version',
+              message: '当前分镜尚未保存成功，已取消切换',
+            }),
+          );
+          return;
+        }
+        setVersionRestoring(true);
+        const result = await services.useCases.restoreStoryboardVersion({
+          dir,
+          scriptId,
+          versionFileName: fileName,
+        });
+        if (!result.ok) {
+          setVersionRestoring(false);
+          setVersionsActionError(result.error);
+          return;
+        }
+        const parsed = parseStoryboard(result.value.text);
+        if (!parsed.ok) {
+          setVersionRestoring(false);
+          setVersionsActionError(
+            createAppError({
+              code: 'SYSTEM_INVALID_INPUT',
+              traceId: 'storyboard-version',
+              message: '版本内容已损坏，无法切换',
+            }),
+          );
+          return;
+        }
+        const restored = parsed.storyboard;
+        autosaveRef.current?.reset();
+        stampRef.current = result.value.stamp;
+        storyboardRef.current = restored;
+        lastSavedTextRef.current = result.value.text;
+        setStoryboard(restored);
+        setTitleDraft(restored.title);
+        setLoadState('ready');
+        setLoadError(null);
+        setParseDiagnostics(null);
+        setEditing(null);
+        historyRef.current.reset();
+        setSelectedShotId(null);
+        setMultiSelected(new Set());
+        setFilter(EMPTY_STORYBOARD_FILTER);
+        setDragIds([]);
+        setDropTarget(null);
+        setShotContextMenu(null);
+        setBatchMoveTarget('');
+        void loadAssets(restored);
+        versionPreviewSeqRef.current += 1;
+        setVersionRestoring(false);
+        setVersionsOpen(false);
+        onToast('已切换到该版本', 'info');
+      },
+      [flush, services, dir, scriptId, loadAssets, onToast],
+    );
+
+    const handleDeleteVersion = useCallback(
+      async (fileName: string) => {
+        setVersionsActionError(null);
+        setVersionDeleting(true);
+        const result = await services.useCases.deleteStoryboardVersion({
+          dir,
+          scriptId,
+          versionFileName: fileName,
+        });
+        setVersionDeleting(false);
+        if (!result.ok) {
+          setVersionsActionError(result.error);
+          return;
+        }
+        onToast('已删除版本', 'info');
+        const removedIndex = versions.findIndex((version) => version.fileName === fileName);
+        const list = await fetchVersions();
+        if (list === null) return;
+        setVersions(list);
+        const next = list[Math.min(removedIndex < 0 ? 0 : removedIndex, list.length - 1)] ?? null;
+        if (next === null) {
+          versionPreviewSeqRef.current += 1;
+          setVersionsSelectedFileName(null);
+          setVersionPreview({ status: 'idle', versionFileName: null });
+        } else {
+          await handleSelectVersion(next.fileName);
+        }
+      },
+      [services, dir, scriptId, onToast, versions, fetchVersions, handleSelectVersion],
+    );
 
     const view: StoryboardView | null =
       storyboard !== null ? buildStoryboardView(screenplay, storyboard) : null;
@@ -1186,6 +1415,31 @@ export const StoryboardWorkbench = forwardRef<StoryboardWorkbenchHandle, Storybo
       onRailChange?.(railItems, activeTarget);
     }, [onRailChange, railItems, activeTarget]);
 
+    const handleExportAction = useCallback(
+      (action: StoryboardExportAction) => {
+        switch (action) {
+          case 'storyboard':
+            void exportStoryboardFile('storyboard');
+            break;
+          case 'xlsx':
+            void exportXlsxStoryboard();
+            break;
+          case 'csv':
+            void exportStoryboardFile('csv');
+            break;
+          case 'pdf':
+            void exportPdfStoryboard();
+            break;
+          case 'template':
+            void exportStoryboardFile('template');
+            break;
+          default:
+            break;
+        }
+      },
+      [exportStoryboardFile, exportPdfStoryboard, exportXlsxStoryboard],
+    );
+
     useImperativeHandle(
       ref,
       () => ({
@@ -1198,6 +1452,7 @@ export const StoryboardWorkbench = forwardRef<StoryboardWorkbenchHandle, Storybo
         exportXlsx: () => exportXlsxStoryboard(),
         commitTitle: (draft) => applyTitle(draft),
         setActiveTarget: (target) => setActiveTarget(target),
+        openVersions: () => void openVersions(),
       }),
       [
         flush,
@@ -1208,6 +1463,7 @@ export const StoryboardWorkbench = forwardRef<StoryboardWorkbenchHandle, Storybo
         exportPdfStoryboard,
         exportXlsxStoryboard,
         applyTitle,
+        openVersions,
       ],
     );
 
@@ -1380,10 +1636,35 @@ export const StoryboardWorkbench = forwardRef<StoryboardWorkbenchHandle, Storybo
       );
     };
 
+    const canCreateVersion =
+      loadState === 'ready' && storyboard !== null && storyboard.shots.length > 0;
+    const versionsDialog = versionsOpen ? (
+      <StoryboardVersionsDialog
+        versions={versions}
+        error={versionsListError}
+        selectedFileName={versionsSelectedFileName}
+        onSelect={(fileName) => void handleSelectVersion(fileName)}
+        preview={versionPreview}
+        screenplay={screenplay}
+        labelInput={versionLabelInput}
+        onLabelInputChange={setVersionLabelInput}
+        creating={versionCreating}
+        actionError={versionsActionError}
+        restoring={versionRestoring}
+        deleting={versionDeleting}
+        onRestore={(fileName) => void handleRestoreVersion(fileName)}
+        onDelete={(fileName) => void handleDeleteVersion(fileName)}
+        onCreate={() => void handleCreateVersion()}
+        canCreate={canCreateVersion}
+        onClose={closeVersions}
+      />
+    ) : null;
+
     if (loadState === 'loading') {
       return (
         <section className="sb-workbench" data-testid="storyboard-workbench">
           <p className="sb-loading">正在加载分镜…</p>
+          {versionsDialog}
         </section>
       );
     }
@@ -1416,6 +1697,7 @@ export const StoryboardWorkbench = forwardRef<StoryboardWorkbenchHandle, Storybo
               </Button>
             </div>
           </div>
+          {versionsDialog}
         </section>
       );
     }
@@ -1429,6 +1711,7 @@ export const StoryboardWorkbench = forwardRef<StoryboardWorkbenchHandle, Storybo
               重试
             </Button>
           </div>
+          {versionsDialog}
         </section>
       );
     }
@@ -1586,41 +1869,10 @@ export const StoryboardWorkbench = forwardRef<StoryboardWorkbenchHandle, Storybo
           <Button testId="sb-import-button" size="sm" onClick={() => void startImport()}>
             导入分镜…
           </Button>
-          <Button
-            testId="sb-export-button"
-            size="sm"
-            onClick={() => void exportStoryboardFile('storyboard')}
-          >
-            导出 .storyboard
+          <Button testId="sb-versions-button" size="sm" onClick={() => void openVersions()}>
+            版本管理
           </Button>
-          <Button
-            testId="sb-export-csv-button"
-            size="sm"
-            onClick={() => void exportStoryboardFile('csv')}
-          >
-            导出 CSV
-          </Button>
-          <Button
-            testId="sb-template-button"
-            size="sm"
-            onClick={() => void exportStoryboardFile('template')}
-          >
-            CSV 模板
-          </Button>
-          <Button
-            testId="sb-export-pdf-button"
-            size="sm"
-            onClick={() => void exportPdfStoryboard()}
-          >
-            导出 PDF
-          </Button>
-          <Button
-            testId="sb-export-xlsx-button"
-            size="sm"
-            onClick={() => void exportXlsxStoryboard()}
-          >
-            导出 Excel
-          </Button>
+          <StoryboardExportMenu onExport={handleExportAction} />
         </div>
       </div>
     );
@@ -1906,6 +2158,7 @@ export const StoryboardWorkbench = forwardRef<StoryboardWorkbenchHandle, Storybo
             onConfirm={(picked) => confirmBreakdown(picked)}
           />
         ) : null}
+        {versionsDialog}
       </section>
     );
   },

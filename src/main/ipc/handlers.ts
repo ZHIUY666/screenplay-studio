@@ -22,6 +22,7 @@ import { DIAGNOSTIC_RECENT_ERROR_COUNT } from '@shared/constants';
 import { assertNever } from '@shared/assert';
 import type { SettingsStore } from '../settings/settings-store';
 import type { FileLogger } from '../logging/file-logger';
+import type { AgentRuntime } from '../agent/runtime';
 import { IPC_REQUEST_SCHEMAS } from './contract';
 
 /**
@@ -46,6 +47,7 @@ export interface IpcDispatcherDeps {
   readonly appVersion: string;
   readonly logsDir: string;
   readonly userDataDir: string;
+  readonly agent: AgentRuntime;
 }
 
 function extractTraceId(payload: unknown): string {
@@ -190,6 +192,61 @@ export function createIpcDispatcher(deps: IpcDispatcherDeps) {
         return deps.storyboards.pickImage(req as IpcRequestMap['storyboard:pick-image']);
       case 'storyboard:export':
         return deps.storyboards.exportStoryboard(req as IpcRequestMap['storyboard:export']);
+      case 'storyboard:versions':
+        return deps.storyboards.listVersions(req as IpcRequestMap['storyboard:versions']);
+      case 'storyboard:read-version':
+        return deps.storyboards.readVersion(req as IpcRequestMap['storyboard:read-version']);
+      case 'storyboard:version-create':
+        return deps.storyboards.createVersion(req as IpcRequestMap['storyboard:version-create']);
+      case 'storyboard:version-delete':
+        return deps.storyboards.deleteVersion(req as IpcRequestMap['storyboard:version-delete']);
+      case 'storyboard:version-restore':
+        return deps.storyboards.restoreVersion(req as IpcRequestMap['storyboard:version-restore']);
+      case 'agent:config-get':
+        return { ok: true, value: deps.agent.getPublicConfig() };
+      case 'agent:config-update': {
+        const input = req as IpcRequestMap['agent:config-update'];
+        return { ok: true, value: await deps.agent.updateConfig(input.patch, input.traceId) };
+      }
+      case 'agent:secret-set': {
+        const input = req as IpcRequestMap['agent:secret-set'];
+        return { ok: true, value: await deps.agent.setApiKey(input.apiKey, input.traceId) };
+      }
+      case 'agent:secret-clear':
+        return { ok: true, value: await deps.agent.clearApiKey() };
+      case 'agent:test-connection': {
+        const input = req as IpcRequestMap['agent:test-connection'];
+        return { ok: true, value: await deps.agent.testConnection(input.traceId) };
+      }
+      case 'agent:sessions-list': {
+        const input = req as IpcRequestMap['agent:sessions-list'];
+        return { ok: true, value: await deps.agent.listSessions(input.projectId) };
+      }
+      case 'agent:session-get': {
+        const input = req as IpcRequestMap['agent:session-get'];
+        return { ok: true, value: await deps.agent.getSession(input.projectId, input.sessionId, input.traceId) };
+      }
+      case 'agent:session-create': {
+        const input = req as IpcRequestMap['agent:session-create'];
+        return { ok: true, value: await deps.agent.createSession(input.projectId, input.title, input.traceId) };
+      }
+      case 'agent:session-delete': {
+        const input = req as IpcRequestMap['agent:session-delete'];
+        await deps.agent.deleteSession(input.projectId, input.sessionId, input.traceId);
+        return { ok: true, value: null };
+      }
+      case 'agent:run-start': {
+        const input = req as IpcRequestMap['agent:run-start'];
+        return { ok: true, value: await deps.agent.startRun(input) };
+      }
+      case 'agent:run-cancel': {
+        const input = req as IpcRequestMap['agent:run-cancel'];
+        return { ok: true, value: await deps.agent.cancelRun(input.runId) };
+      }
+      case 'agent:approval-respond': {
+        const input = req as IpcRequestMap['agent:approval-respond'];
+        return { ok: true, value: await deps.agent.respondApproval(input) };
+      }
       case 'clipboard:read-text':
         return { ok: true, value: { text: await deps.readClipboardText() } };
       default:
@@ -257,7 +314,7 @@ export interface IpcMainLike {
  */
 export function registerIpcListeners(ipcMainLike: IpcMainLike, dispatcher: IpcDispatcher): void {
   for (const channel of Object.values(IPC_CHANNELS)) {
-    if (channel === IPC_CHANNELS.menuCommand) continue;
+    if (channel === IPC_CHANNELS.menuCommand || channel === IPC_CHANNELS.agentEvent) continue;
     ipcMainLike.handle(channel, (_event: unknown, payload: unknown) =>
       dispatcher.dispatch(channel, payload),
     );

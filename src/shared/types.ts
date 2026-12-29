@@ -172,6 +172,18 @@ export interface LogRecord {
   readonly durationMs?: number;
   readonly errorCode?: ErrorCode;
   readonly err?: LogErrorInfo;
+  readonly runId?: string;
+  readonly sessionId?: string;
+  readonly provider?: string;
+  readonly model?: string;
+  readonly promptVersion?: string;
+  readonly toolName?: string;
+  readonly risk?: string;
+  readonly exposure?: string;
+  readonly steps?: number;
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+
 }
 
 /** 业务层交给 Logger 端口的事件；ts / appVersion 由日志适配器补齐。 */
@@ -183,6 +195,17 @@ export interface LogEventInput {
   readonly scriptId?: string;
   readonly durationMs?: number;
   readonly errorCode?: ErrorCode;
+  readonly runId?: string;
+  readonly sessionId?: string;
+  readonly provider?: string;
+  readonly model?: string;
+  readonly promptVersion?: string;
+  readonly toolName?: string;
+  readonly risk?: string;
+  readonly exposure?: string;
+  readonly steps?: number;
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
   readonly err?: LogErrorInfo;
 }
 

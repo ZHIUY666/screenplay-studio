@@ -128,6 +128,19 @@ function lastToast(page: Page): Locator {
   return page.locator('[data-testid="toast"]').last();
 }
 
+/** 打开顶栏「导出」下拉菜单。 */
+async function openExportMenu(page: Page): Promise<void> {
+  await page.locator('[data-testid="sb-export-menu-button"]').click();
+  await page.locator('[data-testid="sb-export-menu"]').waitFor();
+}
+
+/** 经下拉菜单触发导出项（先开菜单再点项）。 */
+async function exportViaMenu(page: Page, itemTestId: string): Promise<void> {
+  await openExportMenu(page);
+  await page.locator(`[data-testid="${itemTestId}"]`).click();
+  await page.locator('[data-testid="sb-export-menu"]').waitFor({ state: 'detached' });
+}
+
 /** 在活动场次新建一张镜头并填写基础字段。 */
 async function addShot(page: Page, title: string): Promise<void> {
   await page.locator('[data-testid="sb-add-shot-button"]').click();
@@ -516,12 +529,14 @@ test('.storyboard 导入：预览匹配 → 追加 → 替换并备份旧分镜'
   await expect(lastToast(page)).toContainText('已导入 3 个镜头（替换）');
   await waitSbSaved(page);
 
-  // 备份文件存在，且内容等于替换前旧文本。
+  // 备份文件存在，且内容等于替换前旧文本；自动快照与安全备份分别落盘。
   const backupDir = path.join(projectDir, '.backup', SCRIPT_ID, 'storyboards');
   const backupEntries = await readdir(backupDir);
-  expect(backupEntries.length).toBeGreaterThan(0);
-  const backupText = await readFile(path.join(backupDir, backupEntries[0]!), 'utf8');
+  const backupName = backupEntries.find((name) => name.startsWith('storyboard-v-'));
+  expect(backupName).toBeDefined();
+  const backupText = await readFile(path.join(backupDir, backupName!), 'utf8');
   expect(backupText).toBe(beforeReplace);
+  expect(backupEntries).toContain('autosave.storyboard');
 
   const storyboard = await readStoryboardJson(projectDir);
   expect(shotsOf(storyboard)).toHaveLength(3);
@@ -625,7 +640,7 @@ test('导出：.storyboard / CSV / CSV 模板写入 env 目录并校验内容', 
   await waitSbSaved(page);
 
   // 导出 .storyboard。
-  await page.locator('[data-testid="sb-export-button"]').click();
+  await exportViaMenu(page, 'sb-export-button');
   await expect(lastToast(page)).toContainText('已导出分镜文件');
   const sbFiles = await readdir(exportDir);
   expect(sbFiles.some((name) => name.endsWith('.storyboard'))).toBe(true);
@@ -640,7 +655,7 @@ test('导出：.storyboard / CSV / CSV 模板写入 env 目录并校验内容', 
   expect(sbJson.shots.some((shot) => shot.title === '导出镜头')).toBe(true);
 
   // 导出 CSV。
-  await page.locator('[data-testid="sb-export-csv-button"]').click();
+  await exportViaMenu(page, 'sb-export-csv-button');
   await expect(lastToast(page)).toContainText('已导出 CSV');
   const csvFiles = await readdir(exportDir);
   const csvName = csvFiles.find((name) => name.endsWith('.csv'))!;
@@ -649,7 +664,7 @@ test('导出：.storyboard / CSV / CSV 模板写入 env 目录并校验内容', 
   expect(csvText).toContain('导出镜头');
 
   // 导出 CSV 模板：仅表头一行。
-  await page.locator('[data-testid="sb-template-button"]').click();
+  await exportViaMenu(page, 'sb-template-button');
   await expect(lastToast(page)).toContainText('已导出 CSV 模板');
   const templateFiles = (await readdir(exportDir)).filter((name) => name === '分镜导入模板.csv');
   expect(templateFiles).toHaveLength(1);
@@ -821,7 +836,7 @@ test('P0 导出 PDF：生成以 %PDF 开头的文件并提示成功', async () =
   await addShot(page, 'PDF 镜头');
   await waitSbSaved(page);
 
-  await page.locator('[data-testid="sb-export-pdf-button"]').click();
+  await exportViaMenu(page, 'sb-export-pdf-button');
   await expect(lastToast(page)).toContainText('已导出 PDF');
 
   const files = await readdir(exportDir);
@@ -901,7 +916,7 @@ test('P1 导出 / 导入 Excel：xlsx 为 zip（PK 头），往返导入追加�
   await addShot(page, 'Excel 镜头');
   await waitSbSaved(page);
 
-  await page.locator('[data-testid="sb-export-xlsx-button"]').click();
+  await exportViaMenu(page, 'sb-export-xlsx-button');
   await expect(lastToast(page)).toContainText('已导出 Excel');
   const files = await readdir(exportDir);
   const xlsxName = files.find((name) => name.endsWith('.xlsx'))!;
@@ -980,4 +995,196 @@ test('P1 粘贴镜头：剪贴板 TSV 批量插入到选中镜头之后', async 
 
   const storyboard = await readStoryboardJson(projectDir);
   expect(shotsOf(storyboard).map((shot) => shot.title)).toEqual(['原有镜头', '粘贴甲', '粘贴乙']);
+});
+
+test('导出菜单：单一入口收拢 5 项，点击外部 / Esc 关闭，键盘可操作', async () => {
+  const projectDir = await createProject({ '夜班.screenplay': SEED_SCREENPLAY });
+  dirs.push(projectDir);
+  const exportDir = await makeExportDir();
+  const app = await launchApp({
+    projectDir,
+    extraEnv: { SCREENPLAY_E2E_SAVE_STORYBOARD_DIR: exportDir },
+  });
+  apps.push(app);
+  const page = await getWorkspacePage(app);
+  await openStoryboard(page);
+  await addShot(page, '菜单镜头');
+  await waitSbSaved(page);
+
+  const exportItemIds = [
+    'sb-export-button',
+    'sb-export-xlsx-button',
+    'sb-export-csv-button',
+    'sb-export-pdf-button',
+    'sb-template-button',
+  ];
+
+  // 顶栏只保留单一「导出」菜单按钮，不再并列 5 个导出按钮。
+  await expect(page.locator('[data-testid="sb-export-menu-button"]')).toHaveCount(1);
+  for (const id of exportItemIds) {
+    await expect(page.locator(`[data-testid="${id}"]`)).toHaveCount(0);
+  }
+
+  // 打开菜单：5 个菜单项齐全，焦点落在首个菜单项。
+  await openExportMenu(page);
+  const menu = page.locator('[data-testid="sb-export-menu"]');
+  await expect(menu).toHaveAttribute('role', 'menu');
+  for (const id of exportItemIds) {
+    await expect(page.locator(`[data-testid="${id}"]`)).toHaveCount(1);
+  }
+  await expect(page.locator('[data-testid="sb-export-button"]')).toBeFocused();
+
+  // 点击外部关闭。
+  await page.locator('[data-testid="sb-board"]').click({ position: { x: 10, y: 10 } });
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator('[data-testid="sb-export-menu-button"]')).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+
+  // Esc 关闭并把焦点还给触发按钮。
+  await openExportMenu(page);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(page.locator('[data-testid="sb-export-menu-button"]')).toBeFocused();
+
+  // 键盘：ArrowDown 到第二项（Excel），Enter 触发导出并关闭菜单。
+  await openExportMenu(page);
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('[data-testid="sb-export-xlsx-button"]')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(menu).toHaveCount(0);
+  await expect(lastToast(page)).toContainText('已导出 Excel');
+  const files = await readdir(exportDir);
+  expect(files.some((name) => name.endsWith('.xlsx'))).toBe(true);
+  await expect(page.locator('[data-testid="sb-export-menu-button"]')).toBeFocused();
+});
+
+test('分镜版本管理：保存 / 预览 / 二次确认切换 / 删除与自动快照重建', async () => {
+  const projectDir = await createProject({ '夜班.screenplay': SEED_SCREENPLAY });
+  dirs.push(projectDir);
+  const app = await launchApp({ projectDir });
+  apps.push(app);
+  const page = await getWorkspacePage(app);
+  await openStoryboard(page);
+
+  await addShot(page, '版本一');
+  await waitSbSaved(page);
+
+  const backupDir = path.join(projectDir, '.backup', SCRIPT_ID, 'storyboards');
+  await expect.poll(async () => (await readdir(backupDir)).includes('autosave.storyboard')).toBe(
+    true,
+  );
+
+  // 打开版本管理：默认选中自动版本，只读预览展示标题、统计与镜头表格。
+  await page.locator('[data-testid="sb-versions-button"]').click();
+  await page.locator('[data-testid="sb-versions-dialog"]').waitFor();
+  await expect(page.locator('[data-testid="sb-version-item"]').first()).toContainText('自动保存');
+  await expect(page.locator('[data-testid="sb-version-preview-title"]')).toContainText('夜班');
+  await expect(page.locator('[data-testid="sb-version-preview-stats"]')).toContainText('1 镜');
+  await expect(page.locator('[data-testid="sb-version-preview-shot"]')).toHaveCount(1);
+  await expect(page.locator('[data-testid="sb-version-preview-shot"]').first()).toContainText(
+    '版本一',
+  );
+  await expect(page.locator('[data-testid="sb-version-preview-group"]')).toHaveCount(1);
+
+  // 保存当前版本：填写说明并落盘手动版本 + sidecar。
+  await page.locator('[data-testid="sb-version-label-input"]').fill('初稿');
+  await page.locator('[data-testid="sb-version-create-button"]').click();
+  await expect(lastToast(page)).toContainText('已保存版本');
+  await expect(page.locator('[data-testid="sb-version-item"]')).toHaveCount(2);
+  const entries = await readdir(backupDir);
+  const manualFile = entries.find(
+    (name) => name.startsWith('sb-v-') && name.endsWith('.storyboard'),
+  );
+  expect(manualFile).toBeDefined();
+  const metaFile = `${manualFile!}.meta.json`;
+  expect(entries).toContain(metaFile);
+  const meta = JSON.parse(await readFile(path.join(backupDir, metaFile), 'utf8')) as {
+    label: string | null;
+  };
+  expect(meta.label).toBe('初稿');
+  await expect(
+    page.locator(`[data-testid="sb-version-item"][data-version-file="${manualFile!}"]`),
+  ).toContainText('初稿');
+
+  // 关闭对话框，继续添加第二个镜头让自动版本更新。
+  await page.keyboard.press('Escape');
+  await page.locator('[data-testid="sb-versions-dialog"]').waitFor({ state: 'detached' });
+  await addShot(page, '版本二');
+  await waitSbSaved(page);
+
+  // 预览手动版本：只包含保存时的 1 个镜头。
+  await page.locator('[data-testid="sb-versions-button"]').click();
+  await page.locator('[data-testid="sb-versions-dialog"]').waitFor();
+  await page
+    .locator(`[data-testid="sb-version-item"][data-version-file="${manualFile!}"]`)
+    .click();
+  await expect(page.locator('[data-testid="sb-version-preview-shot"]')).toHaveCount(1);
+  await expect(page.locator('[data-testid="sb-version-preview-shot"]').first()).toContainText(
+    '版本一',
+  );
+
+  // 切换到此版本：先出现二次确认（提示无法撤销），确认后覆盖当前分镜并写盘。
+  await page.locator('[data-testid="sb-version-restore-button"]').click();
+  await expect(page.locator('[data-testid="sb-version-restore-confirm-bar"]')).toContainText(
+    '无法撤销',
+  );
+  await page.locator('[data-testid="sb-version-restore-confirm"]').click();
+  await expect(lastToast(page)).toContainText('已切换到该版本');
+  await page.locator('[data-testid="sb-versions-dialog"]').waitFor({ state: 'detached' });
+  await expect(page.locator('[data-testid="sb-shot-card"]')).toHaveCount(1);
+  await expect(page.locator('[data-testid="sb-shot-title"]')).toHaveText(['版本一']);
+  const restoredMain = await readFile(
+    path.join(projectDir, 'storyboards', `${SCRIPT_ID}.storyboard`),
+    'utf8',
+  );
+  expect(shotsOf(JSON.parse(restoredMain) as Record<string, unknown>)).toHaveLength(1);
+  // 自动快照同步刷新为切换后的最新内容。
+  const autoAfterRestore = await readFile(path.join(backupDir, 'autosave.storyboard'), 'utf8');
+  expect(autoAfterRestore).toBe(restoredMain);
+
+  // 删除手动版本：二次确认后快照与 sidecar 一并清理。
+  await page.locator('[data-testid="sb-versions-button"]').click();
+  await page.locator('[data-testid="sb-versions-dialog"]').waitFor();
+  await page
+    .locator(`[data-testid="sb-version-item"][data-version-file="${manualFile!}"]`)
+    .click();
+  await page.locator('[data-testid="sb-version-delete-button"]').click();
+  await expect(page.locator('[data-testid="sb-version-delete-confirm-bar"]')).toContainText(
+    '删除后不可恢复',
+  );
+  await page.locator('[data-testid="sb-version-delete-confirm"]').click();
+  await expect(lastToast(page)).toContainText('已删除版本');
+  await expect
+    .poll(async () => {
+      const names = await readdir(backupDir);
+      return names.includes(manualFile!) || names.includes(metaFile);
+    })
+    .toBe(false);
+
+  // 删除自动版本：确认后删除，下次真实保存重新生成自动快照。
+  await page
+    .locator('[data-testid="sb-version-item"][data-version-file="autosave.storyboard"]')
+    .click();
+  await page.locator('[data-testid="sb-version-delete-button"]').click();
+  await expect(page.locator('[data-testid="sb-version-delete-confirm-bar"]')).toContainText(
+    '重新生成自动保存',
+  );
+  await page.locator('[data-testid="sb-version-delete-confirm"]').click();
+  await expect(lastToast(page)).toContainText('已删除版本');
+  await expect
+    .poll(async () => (await readdir(backupDir)).includes('autosave.storyboard'))
+    .toBe(false);
+  await page.keyboard.press('Escape');
+  await page.locator('[data-testid="sb-versions-dialog"]').waitFor({ state: 'detached' });
+
+  await selectCard(page, 0);
+  await page.locator('[data-testid="sb-field-title"]').fill('版本一改');
+  await waitSbSaved(page);
+  await expect
+    .poll(async () => (await readdir(backupDir)).includes('autosave.storyboard'))
+    .toBe(true);
+  const regenerated = await readFile(path.join(backupDir, 'autosave.storyboard'), 'utf8');
+  expect(regenerated).toContain('版本一改');
 });

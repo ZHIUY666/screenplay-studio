@@ -2,6 +2,61 @@
 
 本项目变更记录面向用户。格式参考 Keep a Changelog；版本号遵循语义化版本。
 
+## [Unreleased] - Agent Phase 0–2：内置 Agent 运行时 + 审批闭环
+
+### Added
+
+- **内置 Agent 主进程运行时**：主进程编排的本地助手，经 OpenAI 兼容 Chat Completions 流式协议接入外部模型；复用本地 MCP 同一套 16 个工作区工具；配置（Base URL / 模型 / 步数上限 / 开关 / 隐私确认）存 `<userData>/agent-config.json`，API Key 经 safeStorage 加密落盘（不可用时仅内存）；会话存 `<userData>/agent/sessions/<projectId>/<sessionId>.json`，损坏跳过、中断运行归一化为 `interrupted` 不重放写入。
+- **审批与冲突闭环**：`read` 自动执行；`write` / `destructive` / `export` 逐次人工批准；`import_storyboard` 的 `replace` 升级为 destructive；批准前 dry-run 产出结构化 Diff、零写盘；批准后复核 stamp，一致才落盘（复用既有 `.backup` 历史备份与 `autosave.storyboard` 自动快照），不一致按 `AGENT_APPROVAL_STALE` 拒绝覆盖；拒绝/过期回填对应结果给模型收尾。
+- **Agent IPC 通道（12 个）**：`agent:config-get`、`agent:config-update`、`agent:secret-set`、`agent:secret-clear`、`agent:test-connection`、`agent:sessions-list`、`agent:session-get`、`agent:session-create`、`agent:session-delete`、`agent:run-start`、`agent:run-cancel`、`agent:approval-respond`；事件 `agent:event` 广播 AgentEvent；入参 Zod `strictObject`。
+- **错误码**：`AGENT_DISABLED`、`AGENT_NOT_CONFIGURED`、`AGENT_AUTH_FAILED`、`AGENT_RATE_LIMITED`、`AGENT_NETWORK_FAILED`、`AGENT_REQUEST_TIMEOUT`、`AGENT_PROVIDER_INVALID_RESPONSE`、`AGENT_TOOL_INPUT_INVALID`、`AGENT_APPROVAL_STALE`、`AGENT_LIMIT_EXCEEDED`、`AGENT_SESSION_FAILED`；日志事件白名单 9 个（`agent.config_updated`、`agent.run_started`、`agent.model_request_failed`、`agent.tool_proposed`、`agent.tool_executed`、`agent.tool_rejected`、`agent.tool_failed`、`agent.run_completed`、`agent.run_cancelled`），不记录密钥、正文与绝对路径。
+
+### Tests
+
+- 共享层：`tests/integration/fs-project-workspace.test.ts`（12 用例：原子写、stamp 冲突、备份与自动快照、路径安全、只读、导出、与 MCP 同源等价）；`tests/unit/application/tool-catalog.test.ts`（8 用例：17 工具目录、risk/exposure、JSON Schema 快照、MCP 仅暴露 16 工具）。
+- 单元：`tests/unit/agent/`（47 用例：SSE 解析与工具调用累积、审批策略、上下文预算、结构化 Diff、配置/会话/密钥存储、工具执行摘要与 stamp 提取）。
+- 集成：`tests/integration/agent-mock-http.test.ts`（11 用例，本地回环 Provider mock：流式文本、tool_calls 增量拼接、鉴权/限流/网络/超时/非法响应/取消/连接测试）；`tests/integration/agent-runtime.test.ts`（10 用例，真实运行时 + 临时项目夹具：只读零写盘、审批前后写盘与备份、拒绝、stale、取消、步数上限、会话恢复、错误码映射与日志白名单）。
+- 组件：`tests/component/agent/agent-panel.test.tsx`（13 用例：开关与空态、设置/密钥/连接测试、隐私阻止发送、流式累加、Diff 审批/stale/拒绝、批准前 flush、Markdown 转义、错误横幅）。
+- E2E：`tests/e2e/agent.spec.ts`（5 条，本地回环 mock：只读问答、拒绝无写盘、运行中取消、批准落盘 + 备份 + document-changed 触发分镜 UI 重载、审批挂起期间外部改动判 stale 不覆盖）。
+- 可观测性契约：`tests/unit/docs/observability.test.ts`（Agent 事件与错误码双向一致性）。
+
+### Docs
+
+- 新增 `docs/spec/agent.md`、`docs/architecture/decisions/ADR-0006-agent-runtime.md`；同步 `docs/ops/observability.md`、`docs/architecture/overview.md`、`docs/product/scope-and-acceptance.md`（验收 23）、`docs/development/implementation-parts.md`（§L）、`docs/development/agent-feature-design.md`（§16 实施结果与取舍）、`README.md`。
+
+> 验收：`npm run verify`（typecheck + eslint + Vitest 137 文件 / 1209 用例）全绿；`npm run build` 成功（renderer / main+preload / MCP 三产物）；全量 Playwright E2E 60 条全部通过（含 Agent 5 条与既有分镜版本 22 条回归）。
+> 本轮不修改 `.screenplay` / `.storyboard` 格式、既有排版黄金值与 MCP 公共契约；未新增 npm 依赖；未执行 `git commit` 与 `npm run pack:win`。
+
+## [Unreleased] - Round 11：导出菜单收拢 + 分镜版本管理
+
+### Added
+
+- **分镜版本管理**：
+  - 分镜页顶栏 / 独立模式工具栏新增「版本管理」按钮 `sb-versions-button`，打开对话框 `sb-versions-dialog`（紧凑列表 + 只读预览 + 内联二次确认）。
+  - 保存当前版本：可选说明输入 `sb-version-label-input`（≤60 字，空白归一化为 `null`，缺省显示「手动版本」）+ `sb-version-create-button`；未加载 / 损坏态 / 空分镜（0 镜头）禁用；保存前先 `flush()`，成功后 toast「已保存版本」并刷新列表。
+  - 版本列表：唯一自动快照 `autosave.storyboard`（标签「自动保存」）、历史安全备份 `storyboard-v-*`（标签「安全备份」）与手动版本 `sb-v-*.storyboard`（sidecar `sb-v-*.storyboard.meta.json`：`{schemaVersion:1,label,createdAtMs}`），按时间倒序展示标签 / 类型徽章 / 时间 / 大小（`sb-version-item*`、`sb-versions-list`、`sb-versions-empty`）。
+  - 只读预览 `sb-version-preview`：展示标签、时间、统计（`N 镜 · M 场 · 总时长`）、分镜标题与按场次分组的镜头表格（镜号/镜名/景别/运镜/时长/画面内容/台词）；0 镜头版本显示「该版本为空分镜（0 个镜头）」；读取失败显示错误横幅；用序号丢弃过期响应。
+  - 切换到此版本：`sb-version-restore-button` → 二次确认 `sb-version-restore-confirm-bar`（提示「切换后当前分镜将被此版本覆盖并写入磁盘，无法撤销（如需保留请先保存当前版本）。」）→ 确认后先 `flush()`（失败在对话框内报错且不切换）→ 主进程校验版本内容可解析后原子覆盖 `.storyboard` 并同步刷新 `autosave.storyboard` → 渲染层更新分镜/标题/文件戳/已保存基线，`autosave.reset()` 并重置撤销重做、单选/多选、筛选、拖拽、右键菜单、批量条与编辑态，重载图片资产，关闭对话框并 toast「已切换到该版本」。
+  - 删除版本：`sb-version-delete-button` → 二次确认 `sb-version-delete-confirm-bar`（手动/自动文案区分，自动提示下次保存会重新生成）→ 删除后刷新列表并选中相邻版本；自动快照删除后下次真实保存重新生成，手动版本连带清理 `.meta.json`。
+  - 存储布局 `.backup/<scriptId>/storyboards/`：`autosave.storyboard` 为唯一自动快照，每次真实保存（内容有变化）在写正文件前原子刷新（失败返回 `SAVE_BACKUP_FAILED` 且不动正文件；幂等 no-op 不刷新）；手动版本同毫秒重名追加 `-1`、`-2`…；meta 写失败回滚快照；历史安全备份 `storyboard-v-*` 与 `backupFileName` 语义保持兼容。
+  - 路径安全：版本文件名白名单 `isStoryboardVersionFileName`（只接受 `autosave.storyboard` / `storyboard-v-*` / `sb-v-*`）+ `safeJoin`；读取/删除/恢复/创建均校验 `dir`、`scriptId`、标签与版本名，拒绝穿越与任意 `.storyboard` 名；损坏版本返回 `SYSTEM_INVALID_INPUT`（消息「版本内容已损坏，无法切换」）且不改当前文件。
+- **分镜导出下拉菜单**：顶栏去掉并列的「导出 .storyboard / 导出 CSV / CSV 模板 / 导出 PDF / 导出 Excel」按钮，统一为单一「导出」下拉按钮 `sb-export-menu-button`（`src/renderer/features/storyboard/export-menu.tsx`，复用 `Menu` 原语）；菜单项保留原 testId：`sb-export-button`（分镜文件 .storyboard）、`sb-export-xlsx-button`（Excel .xlsx）、`sb-export-csv-button`（CSV）、`sb-export-pdf-button`（PDF）、`sb-template-button`（CSV 导入模板）；打开聚焦首项、方向键 / Home / End / Enter / Space 可操作、点击外部 / Esc 关闭并归还焦点、再次点击触发按钮仅关闭；导出取消不报错，原有导出行为 / toast 不回归。
+- **新增 IPC 通道（5 个）**：`storyboard:versions`、`storyboard:read-version`、`storyboard:version-create`、`storyboard:version-delete`、`storyboard:version-restore`；全部 Zod `strictObject`（`versionFileName` 经版本名白名单 refine），preload 最小桥接 5 个方法；新增端口方法 `listVersions` / `readVersion` / `createVersion` / `deleteVersion` / `restoreVersion` 与对应用例 `listStoryboardVersions` / `readStoryboardVersion` / `createStoryboardVersion` / `deleteStoryboardVersion` / `restoreStoryboardVersion`；`StoryboardWorkbenchHandle` 追加 `openVersions`。
+- **新增日志事件（9 个，无新增错误码）**：`storyboard.version_rejected`、`storyboard.version_created`、`storyboard.version_create_failed`、`storyboard.version_deleted`、`storyboard.version_delete_failed`、`storyboard.version_restored`、`storyboard.version_restore_failed`、`storyboard.versions_failed`、`storyboard.version_read_failed`；不记录标签、版本文件名、目录与正文。
+
+### Tests
+
+- 单元：`tests/unit/application/storyboard/versions.test.ts`；`tests/unit/shared/file-name.test.ts`（分镜版本文件名白名单）。
+- 集成：`tests/integration/fs-storyboard-repository.test.ts`（自动快照刷新/删除重建、手动版本+sidecar、列表倒序、读取、切换覆盖与自动快照同步、损坏拒绝、穿越/非法名/非法标签、缺当前文件）；`tests/integration/ipc-contract.test.ts`（5 个版本通道合法路由与非法入参）。
+- 组件：`tests/component/app/storyboard-versions.test.tsx`（导出菜单交互与取消；版本列表/预览/禁用态/保存/切换/flush 失败/删除/错误）；`tests/component/app/storyboard-workbench.test.tsx` 导出用例改为先开菜单再点项。
+- E2E：`tests/e2e/storyboard.spec.ts` 既有导出用例改为经下拉菜单触发，替换备份断言改为匹配 `storyboard-v-*` 并校验 `autosave.storyboard`；新增导出菜单交互/键盘用例与版本管理全流程用例（共 22 条）。
+
+### Docs
+
+- `docs/spec/storyboard.md`（§7/§8/§9.4/§11.2/§12/§13 更新 + §15 Round 11 扩展）、`docs/ops/observability.md`（§2.3 事件表 + §10 Round 11 补充）、`docs/product/scope-and-acceptance.md`（范围与验收 21–22）、`docs/architecture/overview.md`（模块、端口、IPC、存储与测试）、`docs/development/implementation-parts.md`（§L Round 11）。
+
+> 本轮不修改 `.screenplay` / `.storyboard` 正文件格式、CSV 列定义与既有安全备份兼容；未新增 npm 依赖；未执行 `git commit` 与 `npm run pack:win`。
+
 ## [Unreleased] - Round 10：分镜 P0 效率包 + P1 剧本联动 + 本地 MCP Server
 
 ### Added

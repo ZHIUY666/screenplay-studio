@@ -138,6 +138,12 @@ function renderHarness(options: HarnessOptions) {
   return { onToast, handleRef };
 }
 
+/** 先打开「导出」下拉菜单再点击对应菜单项（顶栏已收拢为单一入口）。 */
+function clickExportItem(itemTestId: string): void {
+  fireEvent.click(screen.getByTestId('sb-export-menu-button'));
+  fireEvent.click(screen.getByTestId(itemTestId));
+}
+
 const loadedStoryboard = makeStoryboard([
   makeShot('sh_1', 'sc_1', '餐厅', 1, '1', '开场镜头'),
   makeShot('sh_2', null, '', 0, '2'),
@@ -153,7 +159,8 @@ describe('分镜创作台：加载与展示', () => {
     expect(screen.getByTestId('sb-shot-count').textContent).toBe('0 镜 · 0 场');
     expect(screen.getByTestId('sb-add-shot-button')).toBeTruthy();
     expect(screen.getByTestId('sb-import-button')).toBeTruthy();
-    expect(screen.getByTestId('sb-export-button')).toBeTruthy();
+    expect(screen.getByTestId('sb-export-menu-button')).toBeTruthy();
+    expect(screen.queryByTestId('sb-export-button')).toBeNull();
   });
 
   it('已加载分镜渲染镜头行、场次栏与未关联组', async () => {
@@ -469,8 +476,8 @@ describe('分镜创作台：导入与导出', () => {
     });
     await screen.findByTestId('sb-board');
 
-    fireEvent.click(screen.getByTestId('sb-export-csv-button'));
-    fireEvent.click(screen.getByTestId('sb-template-button'));
+    clickExportItem('sb-export-csv-button');
+    clickExportItem('sb-template-button');
     await waitFor(() => expect(exportStoryboard).toHaveBeenCalledTimes(2));
     expect(onToast).toHaveBeenCalledWith(expect.stringMatching(/CSV|模板/), 'info');
   });
@@ -668,7 +675,7 @@ describe('分镜创作台：Round 10 P0 效率包', () => {
     );
     await screen.findByTestId('sb-board');
 
-    fireEvent.click(screen.getByTestId('sb-export-pdf-button'));
+    clickExportItem('sb-export-pdf-button');
     await waitFor(() => expect(exportPdf).toHaveBeenCalled());
     const pdfCalls = exportPdf.mock.calls as unknown as Array<
       [{ html: string; suggestedFileName: string }]
@@ -702,7 +709,7 @@ describe('分镜创作台：Round 10 P0 效率包', () => {
     );
     await screen.findByTestId('sb-board');
 
-    fireEvent.click(screen.getByTestId('sb-export-pdf-button'));
+    clickExportItem('sb-export-pdf-button');
     await waitFor(() => expect(exportPdf).toHaveBeenCalled());
     expect(onToast).not.toHaveBeenCalledWith(expect.stringMatching(/失败|错误/), 'error');
   });
@@ -870,7 +877,7 @@ describe('分镜创作台：Round 10 P1 剧本联动与批量生产', () => {
     });
     await screen.findByTestId('sb-board');
 
-    fireEvent.click(screen.getByTestId('sb-export-xlsx-button'));
+    clickExportItem('sb-export-xlsx-button');
     await waitFor(() => expect(exportStoryboard).toHaveBeenCalled());
 
     const calls = exportStoryboard.mock.calls as unknown as Array<

@@ -754,3 +754,34 @@
   - 拆镜对话框未提供备注列编辑（候选 `note` 原样保留）。
   - MCP 导入不复制/校验图片资产文件（仅校验 `image` 文件名合法性）；MCP 损坏分镜在 `list_storyboards` 中 `exists:true` 但标题/计数置空，读取/写入返回 `PARSE_FAILED`。
   - MCP 工具数量按设计表为 16 个；`pack:win` 未在本轮执行（`pack-app.mjs` 已断言收录 `dist/mcp/server.cjs`）。
+
+## L. Agent Phase 0–2 实施记录（2026-12-29）
+
+### L.1 范围
+
+主进程内置 Agent 无头能力层与运行时：OpenAI 兼容 Provider、配置/密钥/会话存储、审批状态机、结构化 Diff 与上下文预算；复用本地 MCP 同一套工具目录。Phase 3（剧本结构化编辑）与 Phase 4（维护硬化）不在本轮。
+
+### L.2 后端落盘
+
+- **共享契约（`src/shared/agent.ts`）**：配置公开视图、会话/消息/工具调用摘要、审批请求、结构化 Diff、`AgentEvent` 事件并集、IPC 入参/返回类型；`AGENT_PROVIDER_ID`、`AGENT_APPROVAL_MODE`、默认步数与步数上限常量。
+- **纯策略（`src/core/agent/`）**：`approval-policy.ts`（read 自动、write/destructive/export 逐次批准、`import_storyboard` replace 升级 destructive、取消判定）、`context-budget.ts`（首尾保留 + 截断标记 + 短哈希、工具结果裁剪、循环引用回退）、`diff.ts`（新增/删除/修改/移动、标题变更、时长统计、省略计数、导出 Diff）、`prompt.ts`（系统提示词与提示词版本）。
+- **主进程运行时（`src/main/agent/`）**：`runtime.ts`（单飞运行、模型循环、干跑提议、审批挂起、stamp 复核、落盘、取消/失败/步数上限收敛）、`config-store.ts`（非敏感配置原子写、非法值回退）、`secret-store.ts`（safeStorage 加密落盘、不可用仅内存）、`session-store.ts`（Zod 严格校验、损坏跳过、`running`/`pending`/待决工具调用归一化为 interrupted）、`event-bus.ts`、`sse.ts`（SSE 解析 + tool_calls 增量累积）、`tool-execution.ts`（提议、批准执行、结果摘要、stamp 提取）、`providers/errors.ts`（错误分类）、`providers/openai-compatible.ts`（流式 Provider + 连接测试）。
+- **端口**：`src/application/agent/ports/chat-model.ts`（`ChatModel.streamChat` 与流式事件类型）；错误码与文案复用 `src/shared/errors.ts`、`application/errors/user-messages.ts`。
+
+### L.3 测试
+
+- **单元（`tests/unit/agent/`）**：`sse.test.ts`（CRLF/多行 data/跨块/注释/flush、工具调用增量拼接与排序）、`approval-policy.test.ts`（风险分级、replace 升级、无自动批准开关）、`context-budget.test.ts`（首尾保留/标记/哈希/短文本、结果裁剪与循环引用回退）、`diff.test.ts`（增删改移/标题/时长/省略/导出/动作描述）、`stores.test.ts`（配置默认与非法回退、会话解析与中断归一化、密钥加密落盘不含明文/清除/不可用仅内存）、`tool-execution.test.ts`（结果摘要、会话摘要、stamp 提取）。
+- **集成（`tests/integration/`）**：`agent-mock-http.test.ts`（本地回环 OpenAI 兼容 mock：流式文本、tool_calls 增量拼接、401/403/429/500、超时、非法响应、外部 AbortError、连接测试成功/鉴权/缺 choices）；`agent-runtime.test.ts`（真实运行时 + 临时项目夹具：只读问答无写盘、写审批前零写盘、批准落盘 + 备份 + `document-changed`、拒绝、stale、取消、步数上限、会话重启恢复、401/429/超时错误码映射与日志白名单）。
+
+### L.4 文档
+
+- 新增 `docs/spec/agent.md`（目标/非目标、模块边界、Provider 协议与错误映射、风险表、审批/stamp/备份/上下文预算、配置密钥隐私、会话存储、IPC 通道、日志白名单、测试验收）。
+- 新增 `docs/architecture/decisions/ADR-0006-agent-runtime.md`（主进程编排 + Provider 适配器 + 逐次审批的背景、备选、决定与后果）。
+- 同步 `docs/ops/observability.md`（§2.8 Agent 事件白名单、`AGENT_*` 错误码表与触发场景）、`docs/architecture/overview.md`（模块地图、Agent IPC 通道与事件、测试分层）、`docs/product/scope-and-acceptance.md`（验收 23）、`docs/development/agent-feature-design.md`（末尾实施结果与取舍）、`README.md`、`CHANGELOG.md`。
+
+### L.5 实施结果与取舍要点
+
+- 首版 Agent 开关默认启用（`enabled: true`），与早期设计稿「默认关闭」不同；隐私说明未确认前运行返回 `AGENT_NOT_CONFIGURED`，开关可在设置中关闭。
+- `breakdown_scene` 不写盘（只产出候选），但按 `write` 风险进入审批。
+- 导出工具与 `import_storyboard` replace 模式按 destructive/export 策略逐次批准；首版无自动批准开关。
+- Phase 0–2 只开放分镜写操作；剧本结构化编辑留待 Phase 3。

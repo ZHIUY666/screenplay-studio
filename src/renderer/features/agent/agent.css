@@ -1,0 +1,609 @@
+/*
+ * 内置助手面板：右侧固定抽屉（约 400px）、消息气泡、工具 / Diff 卡片、设置与隐私对话框样式。
+ * 类名前缀 agent-*；颜色与间距复用 tokens.css 的 --ui-* 变量。
+ */
+
+.agent-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 400px;
+  max-width: 92vw;
+  display: flex;
+  flex-direction: column;
+  background: var(--ui-color-panel);
+  border-left: 1px solid var(--ui-color-border);
+  box-shadow: var(--ui-shadow-popover);
+  z-index: var(--ui-z-popover);
+}
+
+/* ---- 头部 ---- */
+
+.agent-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border-bottom: 1px solid var(--ui-color-border);
+  background: var(--ui-color-topbar);
+}
+
+.agent-panel-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+
+.agent-panel-title {
+  margin: 0;
+  font-size: var(--ui-text-heading-size);
+  font-weight: var(--ui-text-heading-weight);
+}
+
+.agent-context-label {
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 180px;
+}
+
+.agent-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  flex-shrink: 0;
+}
+
+.agent-panel-actions .ui-icon-button {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 var(--ui-space-2);
+  font-size: var(--ui-text-body-sm-size);
+}
+
+/* ---- 会话列表 ---- */
+
+.agent-session-list {
+  max-height: 220px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--ui-color-border);
+  padding: var(--ui-space-1) 0;
+}
+
+.agent-session-empty {
+  margin: 0;
+  padding: var(--ui-space-3);
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.agent-session-item {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  padding: 0 var(--ui-space-3);
+}
+
+.agent-session-item[data-active='true'] {
+  background: var(--ui-color-selected);
+}
+
+.agent-session-item-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: var(--ui-space-2) 0;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+}
+
+.agent-session-title {
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.agent-session-meta {
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.agent-session-delete {
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: transparent;
+  color: var(--ui-color-text-secondary);
+  cursor: pointer;
+  border-radius: var(--ui-radius-xs);
+}
+
+.agent-session-delete:hover {
+  background: var(--ui-color-hover);
+  color: var(--ui-color-danger);
+}
+
+/* ---- 消息流 ---- */
+
+.agent-panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--ui-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+}
+
+.agent-empty-state,
+.agent-loading-state {
+  margin: auto;
+  padding: var(--ui-space-5);
+  text-align: center;
+  color: var(--ui-color-text-secondary);
+  font-size: var(--ui-text-body-sm-size);
+}
+
+.agent-empty-state h3 {
+  margin: 0 0 var(--ui-space-2);
+  color: var(--ui-color-text);
+}
+
+.agent-messages {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+}
+
+.agent-message {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+.agent-bubble {
+  max-width: 88%;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border-radius: var(--ui-radius-md);
+  font-size: var(--ui-text-body-sm-size);
+  line-height: var(--ui-text-body-sm-line-height);
+  background: var(--ui-color-raised);
+  border: 1px solid var(--ui-color-border);
+  overflow-wrap: break-word;
+}
+
+.agent-message-user .agent-bubble {
+  align-self: flex-end;
+  background: var(--ui-color-selected);
+}
+
+.agent-message-assistant .agent-bubble {
+  align-self: flex-start;
+}
+
+.agent-message-status {
+  margin-top: var(--ui-space-1);
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-danger);
+}
+
+.agent-stream-cursor::after {
+  content: '▍';
+  color: var(--ui-color-accent);
+  margin-left: 2px;
+}
+
+/* ---- Markdown 基础渲染 ---- */
+
+.agent-md p {
+  margin: 0 0 var(--ui-space-2);
+}
+
+.agent-md p:last-child {
+  margin-bottom: 0;
+}
+
+.agent-md-list {
+  margin: 0 0 var(--ui-space-2);
+  padding-left: var(--ui-space-4);
+}
+
+.agent-md-pre {
+  margin: 0 0 var(--ui-space-2);
+  padding: var(--ui-space-2);
+  background: var(--ui-color-desk);
+  border-radius: var(--ui-radius-sm);
+  overflow-x: auto;
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-caption-size);
+}
+
+.agent-md-code {
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-text-caption-size);
+  background: var(--ui-color-desk);
+  padding: 1px 4px;
+  border-radius: var(--ui-radius-xs);
+}
+
+/* ---- 工具卡片 ---- */
+
+.agent-tool-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  max-width: 92%;
+}
+
+.agent-tool-card {
+  background: var(--ui-color-raised);
+  border: 1px solid var(--ui-color-border);
+  border-radius: var(--ui-radius-md);
+  padding: var(--ui-space-2) var(--ui-space-3);
+}
+
+.agent-tool-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  width: 100%;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+}
+
+.agent-tool-name {
+  font-size: var(--ui-text-body-sm-size);
+  font-weight: 600;
+  color: var(--ui-color-text);
+  flex-shrink: 0;
+}
+
+.agent-tool-summary {
+  flex: 1;
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-tool-expand {
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-accent);
+  flex-shrink: 0;
+}
+
+.agent-tool-detail {
+  margin-top: var(--ui-space-2);
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+  border-top: 1px solid var(--ui-color-border);
+  padding-top: var(--ui-space-2);
+}
+
+.agent-tool-detail p {
+  margin: 0;
+}
+
+.agent-tool-error {
+  color: var(--ui-color-danger);
+  margin-bottom: var(--ui-space-1);
+}
+
+/* ---- Diff 审批卡片 ---- */
+
+.agent-diff-card {
+  background: var(--ui-color-raised);
+  border: 1px solid var(--ui-color-border-strong);
+  border-radius: var(--ui-radius-md);
+  padding: var(--ui-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+.agent-diff-risk-high {
+  border-color: var(--ui-color-danger);
+  background: var(--ui-color-danger-bg);
+}
+
+.agent-diff-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  flex-wrap: wrap;
+}
+
+.agent-risk-badge {
+  font-size: var(--ui-text-caption-size);
+  font-weight: 600;
+  padding: 2px var(--ui-space-2);
+  border-radius: var(--ui-radius-full);
+  background: var(--ui-color-info-bg);
+  color: var(--ui-color-info);
+}
+
+.agent-risk-badge[data-risk='write'] {
+  background: var(--ui-color-warning-bg);
+  color: var(--ui-color-warning);
+}
+
+.agent-risk-badge[data-risk='destructive'],
+.agent-risk-badge[data-risk='export'] {
+  background: var(--ui-color-danger-bg);
+  color: var(--ui-color-danger);
+}
+
+.agent-diff-action {
+  font-size: var(--ui-text-body-sm-size);
+  font-weight: 600;
+  color: var(--ui-color-text);
+}
+
+.agent-diff-target {
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-diff-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.agent-diff-changes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+.agent-diff-shot {
+  border: 1px solid var(--ui-color-border);
+  border-radius: var(--ui-radius-sm);
+  padding: var(--ui-space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+}
+
+.agent-diff-shot-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.agent-diff-shot-kind {
+  font-size: var(--ui-text-caption-size);
+  font-weight: 600;
+  color: var(--ui-color-accent);
+}
+
+.agent-diff-shot-title {
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-diff-shot-move {
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.agent-diff-fields {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+}
+
+.agent-diff-field,
+.agent-diff-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-space-2);
+  font-size: var(--ui-text-caption-size);
+}
+
+.agent-settings-label,
+.agent-diff-field-label {
+  color: var(--ui-color-text-secondary);
+  flex-shrink: 0;
+  min-width: 72px;
+}
+
+.agent-diff-values {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-space-1);
+  flex-wrap: wrap;
+}
+
+.agent-diff-before {
+  color: var(--ui-color-danger);
+  text-decoration: line-through;
+}
+
+.agent-diff-after {
+  color: var(--ui-color-success);
+}
+
+.agent-diff-arrow {
+  color: var(--ui-color-text-secondary);
+}
+
+.agent-diff-export {
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agent-diff-warn-text {
+  color: var(--ui-color-danger);
+}
+
+.agent-diff-warnings {
+  margin: 0;
+  padding-left: var(--ui-space-4);
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-warning);
+}
+
+.agent-diff-footer {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  flex-wrap: wrap;
+  margin-top: var(--ui-space-1);
+}
+
+.agent-diff-stale-text {
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-warning);
+  font-weight: 600;
+}
+
+/* ---- 底部输入 ---- */
+
+.agent-panel-footer {
+  border-top: 1px solid var(--ui-color-border);
+  padding: var(--ui-space-2) var(--ui-space-3) var(--ui-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  background: var(--ui-color-topbar);
+}
+
+.agent-footer-hint {
+  margin: 0;
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.agent-input-row {
+  display: flex;
+  gap: var(--ui-space-2);
+  align-items: flex-end;
+}
+
+.agent-input {
+  flex: 1;
+  resize: none;
+  border: 1px solid var(--ui-color-border-strong);
+  border-radius: var(--ui-radius-sm);
+  padding: var(--ui-space-2);
+  font-family: var(--ui-font-sans);
+  font-size: var(--ui-text-body-sm-size);
+  background: var(--ui-color-paper);
+  color: var(--ui-color-text);
+}
+
+.agent-input:focus {
+  outline: none;
+  border-color: var(--ui-color-accent);
+}
+
+/* ---- 错误横幅 ---- */
+
+.agent-error-banner {
+  padding: var(--ui-space-3);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-color-danger-bg);
+  color: var(--ui-color-danger);
+  font-size: var(--ui-text-body-sm-size);
+}
+
+.agent-error-banner p {
+  margin: 0;
+}
+
+/* ---- 设置对话框表单 ---- */
+
+.agent-settings-form {
+  border: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+}
+
+.agent-settings-toggle {
+  align-items: center;
+}
+
+.agent-settings-readonly {
+  flex: 1;
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.agent-settings-secret {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+}
+
+.agent-settings-secret-row {
+  display: flex;
+  gap: var(--ui-space-2);
+  align-items: center;
+}
+
+.agent-settings-secret-row input {
+  flex: 1;
+}
+
+.agent-settings-test {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.agent-test-ok {
+  color: var(--ui-color-success);
+}
+
+.agent-test-failed {
+  color: var(--ui-color-danger);
+}
+
+/* ---- 隐私对话框 ---- */
+
+.agent-privacy-list {
+  margin: 0;
+  padding-left: var(--ui-space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  font-size: var(--ui-text-body-sm-size);
+}

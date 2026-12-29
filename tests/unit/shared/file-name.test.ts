@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isManualStoryboardVersionFileName,
   isManualVersionFileName,
   isSafeBackupFileName,
   isSafeManualVersionMetaFileName,
   isSafeOpaqueId,
   isSafeScriptFileName,
+  isStoryboardVersionFileName,
   slugifyScriptBaseName,
   uniqueScriptFileName,
 } from '@shared/file-name';
@@ -63,6 +65,37 @@ describe('isManualVersionFileName / isSafeManualVersionMetaFileName', () => {
     expect(isManualVersionFileName('../v-x.screenplay')).toBe(false);
     expect(isSafeManualVersionMetaFileName('v-x.screenplay.json')).toBe(false);
     expect(isSafeManualVersionMetaFileName('v-x.meta.json')).toBe(false);
+  });
+});
+
+describe('isStoryboardVersionFileName / isManualStoryboardVersionFileName', () => {
+  it('接受自动快照、历史安全备份与手动版本名', () => {
+    expect(isStoryboardVersionFileName('autosave.storyboard')).toBe(true);
+    expect(isStoryboardVersionFileName('storyboard-v-20260101-103012-000.storyboard')).toBe(true);
+    expect(isStoryboardVersionFileName('sb-v-2026-01-01T10-30-12-000Z.storyboard')).toBe(true);
+    expect(isStoryboardVersionFileName('sb-v-2026-01-01T10-30-12-000Z-1.storyboard')).toBe(true);
+  });
+
+  it('拒绝穿越、隐藏文件、任意 .storyboard、meta 与非法扩展名', () => {
+    expect(isStoryboardVersionFileName('../autosave.storyboard')).toBe(false);
+    expect(isStoryboardVersionFileName('a/autosave.storyboard')).toBe(false);
+    expect(isStoryboardVersionFileName('.hidden.storyboard')).toBe(false);
+    expect(isStoryboardVersionFileName('random.storyboard')).toBe(false);
+    expect(isStoryboardVersionFileName('sp_01.storyboard')).toBe(false);
+    expect(isStoryboardVersionFileName('sb-v-x.storyboard.meta.json')).toBe(false);
+    expect(isStoryboardVersionFileName('autosave.storyboard.meta.json')).toBe(false);
+    expect(isStoryboardVersionFileName('')).toBe(false);
+  });
+
+  it('手动分镜版本仅匹配 sb-v-* 前缀', () => {
+    expect(isManualStoryboardVersionFileName('sb-v-2026-01-01T10-30-12-000Z.storyboard')).toBe(
+      true,
+    );
+    expect(isManualStoryboardVersionFileName('autosave.storyboard')).toBe(false);
+    expect(isManualStoryboardVersionFileName('storyboard-v-20260101-103012-000.storyboard')).toBe(
+      false,
+    );
+    expect(isManualStoryboardVersionFileName('sb-v-../x.storyboard')).toBe(false);
   });
 });
 

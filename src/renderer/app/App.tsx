@@ -10,6 +10,8 @@ import { WorkspacePage } from '@renderer/pages/script-editor/workspace-page';
 import { AppErrorBoundary } from '@renderer/app/error-boundary';
 import { ErrorBanner } from '@renderer/ui/error-banner';
 import { Button } from '@renderer/ui/button';
+import { AgentProvider } from '@renderer/features/agent/use-agent';
+import { AgentPanel } from '@renderer/features/agent/agent-panel';
 
 const EMPTY_SETTINGS: AppSettings = {
   remoteErrorReportingEnabled: false,
@@ -100,6 +102,16 @@ function AppInner() {
 
   const exitToWelcome = useCallback(() => dispatch({ type: 'EXIT_PROJECT' }), [dispatch]);
 
+  const pushToast = useCallback(
+    (message: string, kind: 'info' | 'error') => {
+      const id = services.ids.nextTraceId();
+      dispatch({ type: 'PUSH_TOAST', toast: { id, kind, message } });
+      const delay = kind === 'error' ? 8000 : 4000;
+      setTimeout(() => dispatch({ type: 'DISMISS_TOAST', id }), delay);
+    },
+    [dispatch, services.ids],
+  );
+
   const openOtherProject = useCallback(async () => {
     const picked = await services.chooseDirectory('选择项目文件夹');
     if (!picked.ok || picked.value.path === null) return;
@@ -136,10 +148,13 @@ function AppInner() {
   return state.project === null ? (
     <WelcomePage services={services} onOpened={enterProject} />
   ) : (
-    <WorkspacePage
-      key={state.project.dir}
-      onExit={exitToWelcome}
-      onOpenOtherProject={openOtherProject}
-    />
+    <AgentProvider projectId={state.project.project.id} dir={state.project.dir} onToast={pushToast}>
+      <WorkspacePage
+        key={state.project.dir}
+        onExit={exitToWelcome}
+        onOpenOtherProject={openOtherProject}
+      />
+      <AgentPanel />
+    </AgentProvider>
   );
 }

@@ -2,6 +2,9 @@ import {
   MANUAL_VERSION_META_SUFFIX,
   MANUAL_VERSION_PREFIX,
   SCREENPLAY_FILE_EXTENSION,
+  STORYBOARD_AUTO_VERSION_FILE_NAME,
+  STORYBOARD_BACKUP_PREFIX,
+  STORYBOARD_MANUAL_VERSION_PREFIX,
 } from './constants';
 
 /** 文件名（含 `.screenplay` 扩展名）允许的最大长度。 */
@@ -85,6 +88,24 @@ export function isSafeStoryboardBackupFileName(name: string): boolean {
     /^[0-9A-Za-z._-]+\.storyboard$/.test(name) &&
     !name.includes('..') &&
     !name.startsWith('.')
+  );
+}
+
+/** 校验分镜手动版本文件名：`sb-v-<timestamp>.storyboard`，受分镜备份文件名安全规则约束。 */
+export function isManualStoryboardVersionFileName(name: string): boolean {
+  return name.startsWith(STORYBOARD_MANUAL_VERSION_PREFIX) && isSafeStoryboardBackupFileName(name);
+}
+
+/**
+ * 校验分镜版本文件名（用于读取 / 恢复 / 删除）：只接受自动快照 `autosave.storyboard`、
+ * 历史安全备份 `storyboard-v-*` 与手动版本 `sb-v-*`；其它 `.storyboard` 名与穿越一律拒绝。
+ */
+export function isStoryboardVersionFileName(name: string): boolean {
+  return (
+    isSafeStoryboardBackupFileName(name) &&
+    (name === STORYBOARD_AUTO_VERSION_FILE_NAME ||
+      name.startsWith(STORYBOARD_BACKUP_PREFIX) ||
+      name.startsWith(STORYBOARD_MANUAL_VERSION_PREFIX))
   );
 }
 

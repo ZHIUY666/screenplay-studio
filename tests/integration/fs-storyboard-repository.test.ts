@@ -1,18 +1,26 @@
-import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createFsStoryboardRepository } from '../../src/main/storyboard/fs-storyboard-repository';
 import type { Screenplay } from '@core/model/screenplay';
 import type { Storyboard, StoryboardShot } from '@core/storyboard/types';
-import { parseStoryboardCsv } from '@core/storyboard';
+import { parseStoryboardCsv, serializeStoryboard } from '@core/storyboard';
 import { serializeStoryboardXlsx } from '@core/storyboard/xlsx';
 import {
   BACKUP_DIR_NAME,
+  MANUAL_VERSION_META_SUFFIX,
   STORYBOARD_ASSETS_DIR_NAME,
+  STORYBOARD_AUTO_VERSION_FILE_NAME,
+  STORYBOARD_BACKUP_PREFIX,
   STORYBOARD_BACKUP_SUBDIR,
+  STORYBOARD_MANUAL_VERSION_PREFIX,
   STORYBOARDS_DIR_NAME,
 } from '@shared/constants';
-import { isSafeStoryboardBackupFileName, storyboardFileNameFor } from '@shared/file-name';
+import {
+  isSafeStoryboardBackupFileName,
+  isStoryboardVersionFileName,
+  storyboardFileNameFor,
+} from '@shared/file-name';
 import type { StoryboardSaveAsset } from '@shared/types';
 import { cleanup, createTestClock, makeTempDir } from './helpers';
 
@@ -258,9 +266,13 @@ describe('FsStoryboardRepository', () => {
 
     const backupDir = join(dir, BACKUP_DIR_NAME, SCRIPT_ID, STORYBOARD_BACKUP_SUBDIR);
     const backups = await readdir(backupDir);
-    expect(backups).toHaveLength(1);
-    const backupText = await readFile(join(backupDir, backups[0]!), 'utf8');
+    const safetyBackups = backups.filter((name) => name.startsWith(STORYBOARD_BACKUP_PREFIX));
+    expect(safetyBackups).toHaveLength(1);
+    const backupText = await readFile(join(backupDir, safetyBackups[0]!), 'utf8');
     expect(backupText).toBe(oldText);
+    // 每次真实保存同步刷新唯一自动快照为本次最新文本。
+    const autoText = await readFile(join(backupDir, STORYBOARD_AUTO_VERSION_FILE_NAME), 'utf8');
+    expect(autoText).toBe(newText);
 
     // 首次保存（无旧文件）不产生备份。
     const firstSave = await repo.saveStoryboard({
@@ -292,8 +304,9 @@ describe('FsStoryboardRepository', () => {
       traceId: TRACE,
     });
 
-    // 把备份目录占位成同名常规文件，使 mkdir 递归失败。
+    // 把备份目录占位成同名常规文件，使 mkdir 递归失败（先移除首次保存生成的自动快照目录）。
     const blockedBackupDir = join(dir, BACKUP_DIR_NAME, SCRIPT_ID, STORYBOARD_BACKUP_SUBDIR);
+    await rm(blockedBackupDir, { recursive: true, force: true });
     await mkdir(join(dir, BACKUP_DIR_NAME, SCRIPT_ID), { recursive: true });
     await writeFile(blockedBackupDir, 'blocked');
 
@@ -627,5 +640,291 @@ describe('FsStoryboardRepository', () => {
     });
     expect(traversalAsset.ok).toBe(false);
     if (!traversalAsset.ok) expect(traversalAsset.error.code).toBe('SYSTEM_INVALID_INPUT');
+  });
+
+  it('版本管理：保存生成唯一自动快照；手动版本 sb-v-* + meta 落盘；按时间倒序列出；删除手动连带清理 sidecar', async () => {
+    const { dir, repo } = await harness();
+    const fixture = makeStoryboardFixture();
+    const v1 = serializeStoryboard(fixture.storyboard);
+    const v2 = serializeStoryboard({ ...fixture.storyboard, title: '第二稿分镜' });
+
+    await repo.saveStoryboard({
+      dir,
+      scriptId: SCRIPT_ID,
+      text: v1,
+      expectedStamp: null,
+      allowOverwrite: true,
+      createBackup: false,
+      assets: [],
+      traceId: TRACE,
+    });
+    const backupDir = join(dir, BACKUP_DIR_NAME, SCRIPT_ID, STORYBOARD_BACKUP_SUBDIR);
+    expect(await readFile(join(backupDir, STORYBOARD_AUTO_VERSION_FILE_NAME), 'utf8')).toBe(v1);
+
+    // 保存第二稿：自动快照跟随真实保存更新，且仍只保留唯一一份自动快照。
+    await repo.saveStoryboard({
+      dir,
+      scriptId: SCRIPT_ID,
+      text: v2,
+      expectedStamp: null,
+      allowOverwrite: true,
+      createBackup: false,
+      assets: [],
+      traceId: TRACE,
+    });
+    expect(await readFile(join(backupDir, STORYBOARD_AUTO_VERSION_FILE_NAME), 'utf8')).toBe(v2);
+
+    const created = await repo.createVersion({
+      dir,
+      scriptId: SCRIPT_ID,
+      label: '  初稿  ',
+      traceId: TRACE,
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(created.value.kind).toBe('manual');
+    expect(created.value.label).toBe('初稿');
+    expect(created.value.fileName.startsWith(STORYBOARD_MANUAL_VERSION_PREFIX)).toBe(true);
+    expect(isSafeStoryboardBackupFileName(created.value.fileName)).toBe(true);
+    expect(isStoryboardVersionFileName(created.value.fileName)).toBe(true);
+    expect(created.value.sizeBytes).toBe(Buffer.byteLength(v2, 'utf8'));
+
+    const snapshotPath = join(backupDir, created.value.fileName);
+    const metaPath = join(backupDir, `${created.value.fileName}${MANUAL_VERSION_META_SUFFIX}`);
+    expect(await readFile(snapshotPath, 'utf8')).toBe(v2);
+    const meta = JSON.parse(await readFile(metaPath, 'utf8')) as {
+      schemaVersion: number;
+      label: string | null;
+      createdAtMs: number;
+    };
+    expect(meta).toEqual({ schemaVersion: 1, label: '初稿', createdAtMs: created.value.savedAtMs });
+
+    // 同毫秒再次创建：文件名自动追加 -1，标签空白归一化为 null。
+    const second = await repo.createVersion({
+      dir,
+      scriptId: SCRIPT_ID,
+      label: '   ',
+      traceId: TRACE,
+    });
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.value.fileName).not.toBe(created.value.fileName);
+    expect(second.value.fileName).toContain('-1.storyboard');
+    expect(second.value.label).toBeNull();
+
+    const listed = await repo.listVersions({ dir, scriptId: SCRIPT_ID, traceId: TRACE });
+    expect(listed.ok).toBe(true);
+    if (!listed.ok) return;
+    expect(listed.value.map((item) => item.fileName)).toEqual(
+      expect.arrayContaining([
+        STORYBOARD_AUTO_VERSION_FILE_NAME,
+        created.value.fileName,
+        second.value.fileName,
+      ]),
+    );
+    // 按 savedAtMs 倒序（相同时间戳再按文件名倒序）。
+    for (let index = 1; index < listed.value.length; index += 1) {
+      const prev = listed.value[index - 1]!;
+      const curr = listed.value[index]!;
+      expect(prev.savedAtMs).toBeGreaterThanOrEqual(curr.savedAtMs);
+    }
+    const manualInfo = listed.value.find((item) => item.fileName === created.value.fileName)!;
+    expect(manualInfo.kind).toBe('manual');
+    expect(manualInfo.label).toBe('初稿');
+    const autoInfo = listed.value.find((item) => item.fileName === STORYBOARD_AUTO_VERSION_FILE_NAME)!;
+    expect(autoInfo.kind).toBe('auto');
+    expect(autoInfo.label).toBeNull();
+
+    // 只读读取版本内容。
+    const read = await repo.readVersion({
+      dir,
+      scriptId: SCRIPT_ID,
+      versionFileName: created.value.fileName,
+      traceId: TRACE,
+    });
+    expect(read.ok).toBe(true);
+    if (read.ok) expect(read.value.text).toBe(v2);
+
+    // 删除手动版本：快照与 sidecar 一并清理。
+    const removed = await repo.deleteVersion({
+      dir,
+      scriptId: SCRIPT_ID,
+      versionFileName: created.value.fileName,
+      traceId: TRACE,
+    });
+    expect(removed.ok).toBe(true);
+    const entriesAfter = await readdir(backupDir);
+    expect(entriesAfter).not.toContain(created.value.fileName);
+    expect(entriesAfter).not.toContain(`${created.value.fileName}${MANUAL_VERSION_META_SUFFIX}`);
+    // 其它手动版本不受影响。
+    expect(entriesAfter).toContain(second.value.fileName);
+  });
+
+  it('版本管理：删除自动快照后真实保存可重新生成；切换版本覆盖正文件并刷新自动快照；损坏版本拒绝且不改当前', async () => {
+    const { dir, repo } = await harness();
+    const fixture = makeStoryboardFixture();
+    const v1 = serializeStoryboard(fixture.storyboard);
+    const v2 = serializeStoryboard({
+      ...fixture.storyboard,
+      title: '第二稿',
+      shots: fixture.storyboard.shots.map((shot) => ({ ...shot, title: '第二稿镜头' })),
+    });
+    const save = (text: string) =>
+      repo.saveStoryboard({
+        dir,
+        scriptId: SCRIPT_ID,
+        text,
+        expectedStamp: null,
+        allowOverwrite: true,
+        createBackup: false,
+        assets: [],
+        traceId: TRACE,
+      });
+
+    await save(v1);
+    const backupDir = join(dir, BACKUP_DIR_NAME, SCRIPT_ID, STORYBOARD_BACKUP_SUBDIR);
+    const autoPath = join(backupDir, STORYBOARD_AUTO_VERSION_FILE_NAME);
+
+    // 删除自动版本：文件消失，列表不再包含它。
+    const deletedAuto = await repo.deleteVersion({
+      dir,
+      scriptId: SCRIPT_ID,
+      versionFileName: STORYBOARD_AUTO_VERSION_FILE_NAME,
+      traceId: TRACE,
+    });
+    expect(deletedAuto.ok).toBe(true);
+    await expect(stat(autoPath)).rejects.toThrow();
+    const listAfterDelete = await repo.listVersions({
+      dir,
+      scriptId: SCRIPT_ID,
+      traceId: TRACE,
+    });
+    expect(listAfterDelete.ok).toBe(true);
+    if (listAfterDelete.ok) expect(listAfterDelete.value).toHaveLength(0);
+
+    // 下次真实保存重新生成自动快照。
+    await save(v2);
+    expect(await readFile(autoPath, 'utf8')).toBe(v2);
+
+    // 保存手动版本（内容 = v2），再把正文件改成 v1，然后切换回手动版本。
+    const manual = await repo.createVersion({
+      dir,
+      scriptId: SCRIPT_ID,
+      label: '里程碑',
+      traceId: TRACE,
+    });
+    expect(manual.ok).toBe(true);
+    if (!manual.ok) return;
+    await save(v1);
+
+    const restored = await repo.restoreVersion({
+      dir,
+      scriptId: SCRIPT_ID,
+      versionFileName: manual.value.fileName,
+      traceId: TRACE,
+    });
+    expect(restored.ok).toBe(true);
+    if (!restored.ok) return;
+    expect(restored.value.text).toBe(v2);
+    expect(restored.value.fileName).toBe(storyboardFileNameFor(SCRIPT_ID));
+    const mainPath = join(dir, STORYBOARDS_DIR_NAME, storyboardFileNameFor(SCRIPT_ID));
+    expect(await readFile(mainPath, 'utf8')).toBe(v2);
+    expect(await readFile(autoPath, 'utf8')).toBe(v2);
+    const mainStat = await stat(mainPath);
+    expect(restored.value.stamp).toEqual({
+      mtimeMs: Math.floor(mainStat.mtimeMs),
+      size: mainStat.size,
+    });
+
+    // 损坏的版本文件：拒绝切换且当前正文件保持不变。
+    const corruptName = `${STORYBOARD_MANUAL_VERSION_PREFIX}corrupt.storyboard`;
+    await writeFile(join(backupDir, corruptName), '{"format":"storyboard","version":999}', 'utf8');
+    const corrupt = await repo.restoreVersion({
+      dir,
+      scriptId: SCRIPT_ID,
+      versionFileName: corruptName,
+      traceId: TRACE,
+    });
+    expect(corrupt.ok).toBe(false);
+    if (!corrupt.ok) {
+      expect(corrupt.error.code).toBe('SYSTEM_INVALID_INPUT');
+      expect(corrupt.error.message).toContain('损坏');
+    }
+    expect(await readFile(mainPath, 'utf8')).toBe(v2);
+
+    // 读取不存在的版本 → FS_NOT_FOUND。
+    const missing = await repo.readVersion({
+      dir,
+      scriptId: SCRIPT_ID,
+      versionFileName: 'sb-v-missing.storyboard',
+      traceId: TRACE,
+    });
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.error.code).toBe('FS_NOT_FOUND');
+  });
+
+  it('版本管理：非法标签 / 穿越文件名 / 非法 scriptId 被拒；当前分镜不存在时保存版本返回 FS_NOT_FOUND', async () => {
+    const { dir, repo } = await harness();
+    const badId = await repo.listVersions({ dir, scriptId: '../x', traceId: TRACE });
+    expect(badId.ok).toBe(false);
+    if (!badId.ok) expect(badId.error.code).toBe('SYSTEM_INVALID_INPUT');
+
+    const traversalRead = await repo.readVersion({
+      dir,
+      scriptId: SCRIPT_ID,
+      versionFileName: '../escape.storyboard',
+      traceId: TRACE,
+    });
+    expect(traversalRead.ok).toBe(false);
+    if (!traversalRead.ok) expect(traversalRead.error.code).toBe('SYSTEM_INVALID_INPUT');
+
+    const badName = await repo.readVersion({
+      dir,
+      scriptId: SCRIPT_ID,
+      versionFileName: 'random.storyboard',
+      traceId: TRACE,
+    });
+    expect(badName.ok).toBe(false);
+    if (!badName.ok) expect(badName.error.code).toBe('SYSTEM_INVALID_INPUT');
+
+    const metaDelete = await repo.deleteVersion({
+      dir,
+      scriptId: SCRIPT_ID,
+      versionFileName: 'sb-v-x.storyboard.meta.json',
+      traceId: TRACE,
+    });
+    expect(metaDelete.ok).toBe(false);
+    if (!metaDelete.ok) expect(metaDelete.error.code).toBe('SYSTEM_INVALID_INPUT');
+
+    // 当前分镜尚未落盘 → 保存版本 FS_NOT_FOUND。
+    const noCurrent = await repo.createVersion({
+      dir,
+      scriptId: SCRIPT_ID,
+      label: null,
+      traceId: TRACE,
+    });
+    expect(noCurrent.ok).toBe(false);
+    if (!noCurrent.ok) expect(noCurrent.error.code).toBe('FS_NOT_FOUND');
+
+    const fixture = makeStoryboardFixture();
+    await repo.saveStoryboard({
+      dir,
+      scriptId: SCRIPT_ID,
+      text: serializeStoryboard(fixture.storyboard),
+      expectedStamp: null,
+      allowOverwrite: true,
+      createBackup: false,
+      assets: [],
+      traceId: TRACE,
+    });
+
+    const tooLong = await repo.createVersion({
+      dir,
+      scriptId: SCRIPT_ID,
+      label: '长'.repeat(61),
+      traceId: TRACE,
+    });
+    expect(tooLong.ok).toBe(false);
+    if (!tooLong.ok) expect(tooLong.error.code).toBe('SYSTEM_INVALID_INPUT');
   });
 });

@@ -1,26 +1,34 @@
-import { mkdir, readFile, readdir, stat } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import type { Clock } from '@application/ports/clock';
 import type { StoryboardRepository } from '@application/ports/storyboard-repository';
 import { STORYBOARD_LIMITS } from '@core/storyboard/types';
 import type { StoryboardImageMime } from '@core/storyboard/types';
+import { parseStoryboard } from '@core/storyboard/format';
 import { parseStoryboardXlsx } from '@core/storyboard/xlsx';
 import { createAppError } from '@application/errors/app-error';
 import type { AppError } from '@shared/errors';
 import {
   BACKUP_DIR_NAME,
+  MANUAL_VERSION_META_SUFFIX,
+  MAX_VERSION_LABEL_LENGTH,
   STORYBOARD_ASSETS_DIR_NAME,
+  STORYBOARD_AUTO_VERSION_FILE_NAME,
   STORYBOARD_BACKUP_PREFIX,
   STORYBOARD_BACKUP_SUBDIR,
+  STORYBOARD_MANUAL_VERSION_PREFIX,
   STORYBOARDS_DIR_NAME,
 } from '@shared/constants';
 import {
+  isManualStoryboardVersionFileName,
   isSafeOpaqueId,
   isSafeStoryboardAssetFileName,
   isSafeStoryboardBackupFileName,
+  isStoryboardVersionFileName,
   storyboardFileNameFor,
 } from '@shared/file-name';
 import type {
+  BackupInfo,
   FileStamp,
   Result,
   StoryboardAssetPayload,
@@ -35,6 +43,7 @@ import type {
 } from '@shared/types';
 import { err, ok } from '@shared/types';
 import { atomicWriteFile } from '../persistence/atomic-writer';
+import { sanitizeTimestamp } from '../persistence/backup-rotator';
 import { mapReadError, mapWriteError } from '../persistence/fs-errors';
 
 /**
@@ -135,6 +144,68 @@ async function writeBackup(backupDir: string, content: Buffer, clock: Clock): Pr
   }
   await atomicWriteFile(join(backupDir, backupName), content);
   return backupName;
+}
+
+interface ManualStoryboardVersionMeta {
+  readonly label: string | null;
+  readonly createdAtMs: number;
+}
+
+/** 严格解析手动分镜版本 sidecar；缺失 / 非法 / 字段越界时返回 null（回退 mtimeMs 与 null）。 */
+function parseManualVersionMeta(raw: string): ManualStoryboardVersionMeta | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const obj = parsed as Record<string, unknown>;
+  if (obj.schemaVersion !== 1) return null;
+  if (
+    typeof obj.createdAtMs !== 'number' ||
+    !Number.isFinite(obj.createdAtMs) ||
+    obj.createdAtMs < 0
+  ) {
+    return null;
+  }
+  if (obj.label !== null && typeof obj.label !== 'string') return null;
+  if (
+    typeof obj.label === 'string' &&
+    (obj.label.length === 0 || obj.label.length > MAX_VERSION_LABEL_LENGTH)
+  ) {
+    return null;
+  }
+  return { label: obj.label, createdAtMs: obj.createdAtMs };
+}
+
+/** 为手动分镜版本挑选不与快照 / sidecar 重名的文件名；同毫秒冲突追加 `-1`、`-2`…。 */
+async function uniqueManualVersionPaths(
+  backupDir: string,
+  baseName: string,
+): Promise<{ snapshotName: string; metaName: string }> {
+  let snapshot = `${baseName}.storyboard`;
+  let meta = `${snapshot}${MANUAL_VERSION_META_SUFFIX}`;
+  let counter = 1;
+  while (
+    (await entryExists(join(backupDir, snapshot))) ||
+    (await entryExists(join(backupDir, meta)))
+  ) {
+    snapshot = `${baseName}-${counter}.storyboard`;
+    meta = `${snapshot}${MANUAL_VERSION_META_SUFFIX}`;
+    counter += 1;
+  }
+  return { snapshotName: snapshot, metaName: meta };
+}
+
+/** 校验手动版本标签：空白归一化为 null，超长 / 类型非法返回 'invalid'。 */
+function normalizeVersionLabel(label: string | null | undefined): string | null | 'invalid' {
+  if (label === null || label === undefined) return null;
+  if (typeof label !== 'string') return 'invalid';
+  const trimmed = label.trim();
+  if (trimmed.length === 0) return null;
+  if (trimmed.length > MAX_VERSION_LABEL_LENGTH) return 'invalid';
+  return trimmed;
 }
 
 /** 收集源文件同目录（非递归）的白名单图片，按文件名排序并受数量 / 累计大小上限约束；超限跳过不报错。 */
@@ -353,6 +424,20 @@ export function createFsStoryboardRepository(
         }
       }
 
+      // 每次真实保存先原子刷新唯一自动版本快照（内容 = 本次最新文本）；失败则不动正文件。
+      try {
+        const backupDir = join(
+          resolved.value,
+          BACKUP_DIR_NAME,
+          scriptId,
+          STORYBOARD_BACKUP_SUBDIR,
+        );
+        await mkdir(backupDir, { recursive: true });
+        await atomicWriteFile(join(backupDir, STORYBOARD_AUTO_VERSION_FILE_NAME), newBytes);
+      } catch (error) {
+        return err(createAppError({ code: 'SAVE_BACKUP_FAILED', traceId, cause: error }));
+      }
+
       try {
         await atomicWriteFile(mainTarget, text);
       } catch (error) {
@@ -566,6 +651,279 @@ export function createFsStoryboardRepository(
         return err(createAppError({ code: 'STORYBOARD_EXPORT_FAILED', traceId, cause: error }));
       }
       return ok<StoryboardExportPayload>({ filePath: targetPath });
+    },
+
+    async listVersions({ dir, scriptId, traceId }) {
+      const resolved = resolveProjectDir(dir, traceId);
+      if (!resolved.ok) return resolved;
+      if (!isSafeOpaqueId(scriptId)) {
+        return err(invalidInput(traceId, '分镜 ID 不合法'));
+      }
+      const backupDir = join(
+        resolved.value,
+        BACKUP_DIR_NAME,
+        scriptId,
+        STORYBOARD_BACKUP_SUBDIR,
+      );
+      let entries: string[];
+      try {
+        entries = await readdir(backupDir);
+      } catch (error) {
+        const code = (error as { code?: string }).code;
+        if (code === 'ENOENT') return ok<readonly BackupInfo[]>([]);
+        return err(mapReadError(error, traceId));
+      }
+      const versions: BackupInfo[] = [];
+      for (const name of entries) {
+        if (!isStoryboardVersionFileName(name)) continue;
+        let info;
+        try {
+          info = await stat(join(backupDir, name));
+        } catch (error) {
+          return err(mapReadError(error, traceId));
+        }
+        if (!info.isFile()) continue;
+        if (!isManualStoryboardVersionFileName(name)) {
+          versions.push({
+            fileName: name,
+            savedAtMs: Math.floor(info.mtimeMs),
+            sizeBytes: info.size,
+            kind: 'auto',
+            label: null,
+          });
+          continue;
+        }
+        let label: string | null = null;
+        let savedAtMs = Math.floor(info.mtimeMs);
+        try {
+          const raw = await readFile(join(backupDir, `${name}${MANUAL_VERSION_META_SUFFIX}`), 'utf8');
+          const meta = parseManualVersionMeta(raw);
+          if (meta !== null) {
+            label = meta.label;
+            savedAtMs = meta.createdAtMs;
+          }
+        } catch {
+          // sidecar 缺失 / 不可读 / 非法 → 回退 mtimeMs 与 null，不影响列表。
+        }
+        versions.push({
+          fileName: name,
+          savedAtMs,
+          sizeBytes: info.size,
+          kind: 'manual',
+          label,
+        });
+      }
+      versions.sort((a, b) => {
+        if (b.savedAtMs !== a.savedAtMs) return b.savedAtMs - a.savedAtMs;
+        return a.fileName < b.fileName ? 1 : a.fileName > b.fileName ? -1 : 0;
+      });
+      return ok(versions);
+    },
+
+    async readVersion({ dir, scriptId, versionFileName, traceId }) {
+      const resolved = resolveProjectDir(dir, traceId);
+      if (!resolved.ok) return resolved;
+      if (!isSafeOpaqueId(scriptId)) {
+        return err(invalidInput(traceId, '分镜 ID 不合法'));
+      }
+      if (!isStoryboardVersionFileName(versionFileName)) {
+        return err(invalidInput(traceId, '版本文件名不合法'));
+      }
+      const backupDir = join(
+        resolved.value,
+        BACKUP_DIR_NAME,
+        scriptId,
+        STORYBOARD_BACKUP_SUBDIR,
+      );
+      const target = safeJoin(backupDir, versionFileName);
+      if (target === null) {
+        return err(invalidPath(traceId, '版本文件名越界'));
+      }
+      let info;
+      try {
+        info = await stat(target);
+      } catch (error) {
+        return err(mapReadError(error, traceId));
+      }
+      if (!info.isFile()) {
+        return err(createAppError({ code: 'FS_NOT_FOUND', traceId }));
+      }
+      let text: string;
+      try {
+        text = await readFile(target, 'utf8');
+      } catch (error) {
+        return err(mapReadError(error, traceId));
+      }
+      return ok<StoryboardFilePayload>({
+        fileName: versionFileName,
+        text,
+        stamp: stampFromStat(info),
+      });
+    },
+
+    async createVersion({ dir, scriptId, label, traceId }) {
+      const resolved = resolveProjectDir(dir, traceId);
+      if (!resolved.ok) return resolved;
+      if (!isSafeOpaqueId(scriptId)) {
+        return err(invalidInput(traceId, '分镜 ID 不合法'));
+      }
+      const normalizedLabel = normalizeVersionLabel(label);
+      if (normalizedLabel === 'invalid') {
+        return err(invalidInput(traceId, '版本标签不合法'));
+      }
+      const fileName = storyboardFileNameFor(scriptId);
+      const mainTarget = safeJoin(join(resolved.value, STORYBOARDS_DIR_NAME), fileName);
+      if (mainTarget === null) {
+        return err(invalidPath(traceId, '分镜文件名越界'));
+      }
+      let bytes: Buffer;
+      try {
+        bytes = await readFile(mainTarget);
+      } catch (error) {
+        return err(mapReadError(error, traceId));
+      }
+
+      const backupDir = join(
+        resolved.value,
+        BACKUP_DIR_NAME,
+        scriptId,
+        STORYBOARD_BACKUP_SUBDIR,
+      );
+      try {
+        await mkdir(backupDir, { recursive: true });
+      } catch (error) {
+        return err(mapWriteError(error, traceId));
+      }
+      const baseName = `${STORYBOARD_MANUAL_VERSION_PREFIX}${sanitizeTimestamp(clock.nowIso())}`;
+      const { snapshotName, metaName } = await uniqueManualVersionPaths(backupDir, baseName);
+      const snapshotPath = join(backupDir, snapshotName);
+      const metaPath = join(backupDir, metaName);
+      const createdAtMs = clock.nowMs();
+      const metaJson = `${JSON.stringify(
+        { schemaVersion: 1, label: normalizedLabel, createdAtMs },
+        null,
+        2,
+      )}\n`;
+
+      try {
+        await atomicWriteFile(snapshotPath, bytes);
+      } catch (error) {
+        return err(mapWriteError(error, traceId));
+      }
+      try {
+        await atomicWriteFile(metaPath, metaJson);
+      } catch (error) {
+        await rm(snapshotPath, { force: true }).catch(() => undefined);
+        return err(mapWriteError(error, traceId));
+      }
+
+      return ok<BackupInfo>({
+        fileName: snapshotName,
+        savedAtMs: createdAtMs,
+        sizeBytes: bytes.length,
+        kind: 'manual',
+        label: normalizedLabel,
+      });
+    },
+
+    async deleteVersion({ dir, scriptId, versionFileName, traceId }) {
+      const resolved = resolveProjectDir(dir, traceId);
+      if (!resolved.ok) return resolved;
+      if (!isSafeOpaqueId(scriptId)) {
+        return err(invalidInput(traceId, '分镜 ID 不合法'));
+      }
+      if (!isStoryboardVersionFileName(versionFileName)) {
+        return err(invalidInput(traceId, '版本文件名不合法'));
+      }
+      const backupDir = join(
+        resolved.value,
+        BACKUP_DIR_NAME,
+        scriptId,
+        STORYBOARD_BACKUP_SUBDIR,
+      );
+      const target = safeJoin(backupDir, versionFileName);
+      if (target === null) {
+        return err(invalidPath(traceId, '版本文件名越界'));
+      }
+      try {
+        await rm(target, { force: false });
+      } catch (error) {
+        return err(mapReadError(error, traceId));
+      }
+      // 仅手动版本带 sidecar；删除自动快照 / 历史安全备份时只删快照本身。
+      if (isManualStoryboardVersionFileName(versionFileName)) {
+        const metaPath = join(backupDir, `${versionFileName}${MANUAL_VERSION_META_SUFFIX}`);
+        await rm(metaPath, { force: true }).catch(() => undefined);
+      }
+      return ok(null);
+    },
+
+    async restoreVersion({ dir, scriptId, versionFileName, traceId }) {
+      const resolved = resolveProjectDir(dir, traceId);
+      if (!resolved.ok) return resolved;
+      if (!isSafeOpaqueId(scriptId)) {
+        return err(invalidInput(traceId, '分镜 ID 不合法'));
+      }
+      if (!isStoryboardVersionFileName(versionFileName)) {
+        return err(invalidInput(traceId, '版本文件名不合法'));
+      }
+      const backupDir = join(
+        resolved.value,
+        BACKUP_DIR_NAME,
+        scriptId,
+        STORYBOARD_BACKUP_SUBDIR,
+      );
+      const sourcePath = safeJoin(backupDir, versionFileName);
+      if (sourcePath === null) {
+        return err(invalidPath(traceId, '版本文件名越界'));
+      }
+      let bytes: Buffer;
+      try {
+        bytes = await readFile(sourcePath);
+      } catch (error) {
+        return err(mapReadError(error, traceId));
+      }
+      const text = new TextDecoder('utf-8').decode(bytes);
+      const parsed = parseStoryboard(text);
+      if (!parsed.ok) {
+        return err(invalidInput(traceId, '版本内容已损坏，无法切换'));
+      }
+
+      const fileName = storyboardFileNameFor(scriptId);
+      const storyboardsDir = join(resolved.value, STORYBOARDS_DIR_NAME);
+      const mainTarget = safeJoin(storyboardsDir, fileName);
+      if (mainTarget === null) {
+        return err(invalidPath(traceId, '分镜文件名越界'));
+      }
+      try {
+        await mkdir(storyboardsDir, { recursive: true });
+      } catch (error) {
+        return err(mapWriteError(error, traceId));
+      }
+      // 同步刷新唯一自动快照（切换到手动版本后自动快照跟随最新已落盘内容）；失败则不动正文件。
+      if (versionFileName !== STORYBOARD_AUTO_VERSION_FILE_NAME) {
+        try {
+          await atomicWriteFile(join(backupDir, STORYBOARD_AUTO_VERSION_FILE_NAME), bytes);
+        } catch (error) {
+          return err(createAppError({ code: 'SAVE_BACKUP_FAILED', traceId, cause: error }));
+        }
+      }
+      try {
+        await atomicWriteFile(mainTarget, bytes);
+      } catch (error) {
+        return err(mapWriteError(error, traceId));
+      }
+      let newStat;
+      try {
+        newStat = await stat(mainTarget);
+      } catch (error) {
+        return err(mapReadError(error, traceId));
+      }
+      return ok<StoryboardFilePayload>({
+        fileName,
+        text,
+        stamp: stampFromStat(newStat),
+      });
     },
   };
 

@@ -56,6 +56,34 @@ const bridge: ScreenplayBridge = {
     pickImport: (input) => ipcRenderer.invoke(IPC_CHANNELS.storyboardPickImport, input),
     pickImage: (input) => ipcRenderer.invoke(IPC_CHANNELS.storyboardPickImage, input),
     export: (input) => ipcRenderer.invoke(IPC_CHANNELS.storyboardExport, input),
+    listVersions: (input) => ipcRenderer.invoke(IPC_CHANNELS.storyboardVersions, input),
+    readVersion: (input) => ipcRenderer.invoke(IPC_CHANNELS.storyboardReadVersion, input),
+    createVersion: (input) => ipcRenderer.invoke(IPC_CHANNELS.storyboardVersionCreate, input),
+    deleteVersion: (input) => ipcRenderer.invoke(IPC_CHANNELS.storyboardVersionDelete, input),
+    restoreVersion: (input) => ipcRenderer.invoke(IPC_CHANNELS.storyboardVersionRestore, input),
+  },
+  agent: {
+    configGet: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentConfigGet, input),
+    configUpdate: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentConfigUpdate, input),
+    secretSet: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentSecretSet, input),
+    secretClear: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentSecretClear, input),
+    testConnection: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentTestConnection, input),
+    sessionsList: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentSessionsList, input),
+    sessionGet: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentSessionGet, input),
+    sessionCreate: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentSessionCreate, input),
+    sessionDelete: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentSessionDelete, input),
+    runStart: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentRunStart, input),
+    runCancel: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentRunCancel, input),
+    approvalRespond: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentApprovalRespond, input),
+    onEvent: (listener) => {
+      const handler = (_event: IpcRendererEvent, payload: unknown): void => {
+        if (typeof payload === 'object' && payload !== null && typeof (payload as { type?: unknown }).type === 'string') {
+          listener(payload as Parameters<typeof listener>[0]);
+        }
+      };
+      ipcRenderer.on(IPC_CHANNELS.agentEvent, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.agentEvent, handler);
+    },
   },
   events: {
     onMenuCommand: (listener) => {

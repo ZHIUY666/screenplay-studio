@@ -1,5 +1,7 @@
-import type { FileStamp, Result } from '@shared/types';
 import type {
+  BackupInfo,
+  FileStamp,
+  Result,
   StoryboardAssetPayload,
   StoryboardExportFormat,
   StoryboardExportPayload,
@@ -71,4 +73,50 @@ export interface StoryboardRepository {
     readonly text: string;
     readonly traceId: string;
   }): Promise<Result<StoryboardExportPayload>>;
+
+  /**
+   * 列出分镜历史版本：`.backup/<scriptId>/storyboards/` 下的唯一自动快照 `autosave.storyboard`、
+   * 历史安全备份 `storyboard-v-*.storyboard`（均为 auto）与手动版本 `sb-v-*.storyboard`（manual，
+   * 标签取 sidecar，缺失回退 null），按 savedAtMs 倒序；目录不存在 → 空列表。
+   */
+  listVersions(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly traceId: string;
+  }): Promise<Result<readonly BackupInfo[]>>;
+
+  /** 读取指定分镜版本文本与版本戳；版本文件缺失 → FS_NOT_FOUND，非法文件名 → SYSTEM_INVALID_INPUT。 */
+  readVersion(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly versionFileName: string;
+    readonly traceId: string;
+  }): Promise<Result<StoryboardFilePayload>>;
+
+  /** 把当前已落盘的分镜文件复制为手动版本（快照 + `.meta.json` sidecar）；当前文件不存在 → FS_NOT_FOUND。 */
+  createVersion(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly label: string | null;
+    readonly traceId: string;
+  }): Promise<Result<BackupInfo>>;
+
+  /** 删除指定版本；手动版本连带清理 sidecar。 */
+  deleteVersion(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly versionFileName: string;
+    readonly traceId: string;
+  }): Promise<Result<null>>;
+
+  /**
+   * 切换到此版本：校验版本内容可解析后，覆盖 `.storyboard` 正文件并同步刷新自动快照，返回新文本与版本戳。
+   * 版本缺失 / 内容损坏 → 对应错误且不改动当前文件。
+   */
+  restoreVersion(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly versionFileName: string;
+    readonly traceId: string;
+  }): Promise<Result<StoryboardFilePayload>>;
 }

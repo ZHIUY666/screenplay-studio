@@ -47,5 +47,9 @@ export const STORYBOARDS_DIR_NAME = 'storyboards';
 export const STORYBOARD_ASSETS_DIR_NAME = 'assets';
 /** 分镜备份在 `.backup/<scriptId>/` 下的子目录名。 */
 export const STORYBOARD_BACKUP_SUBDIR = 'storyboards';
-/** 分镜备份文件名前缀：`storyboard-v-<timestamp>.storyboard`。 */
+/** 分镜备份文件名前缀：`storyboard-v-<timestamp>.storyboard`（历史安全备份，只读保留）。 */
 export const STORYBOARD_BACKUP_PREFIX = 'storyboard-v-';
+/** 分镜唯一自动版本快照文件名：`.backup/<scriptId>/storyboards/autosave.storyboard`。 */
+export const STORYBOARD_AUTO_VERSION_FILE_NAME = 'autosave.storyboard';
+/** 分镜手动版本文件名前缀：`sb-v-<timestamp>.storyboard`（sidecar 为 `<fileName>.meta.json`）。 */
+export const STORYBOARD_MANUAL_VERSION_PREFIX = 'sb-v-';

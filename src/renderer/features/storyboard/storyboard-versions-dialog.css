@@ -1,0 +1,108 @@
+/* 分镜版本预览补充样式：复用 versions-dialog.css 的列表 / 预览骨架，这里只管镜头表格。 */
+
+.sbv-preview-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.sbv-preview-title {
+  font-size: var(--ui-text-heading-sm-size, 15px);
+  font-weight: 600;
+  color: var(--ui-color-text);
+}
+
+.sbv-preview-empty {
+  margin: 0;
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text-muted, var(--ui-color-text-secondary, #888));
+}
+
+.sbv-preview-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+}
+
+.sbv-preview-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+}
+
+.sbv-preview-group-heading {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-space-2);
+  font-size: var(--ui-text-body-sm-size);
+  font-weight: 600;
+  color: var(--ui-color-text);
+}
+
+.sbv-preview-group-count {
+  font-weight: 400;
+  color: var(--ui-color-text-muted, var(--ui-color-text-secondary, #888));
+}
+
+.sbv-preview-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--ui-text-body-xs-size, 12px);
+  table-layout: fixed;
+}
+
+.sbv-preview-table th,
+.sbv-preview-table td {
+  padding: 4px 6px;
+  border: 1px solid var(--ui-color-border);
+  text-align: left;
+  vertical-align: top;
+  word-break: break-word;
+}
+
+.sbv-preview-table th {
+  background: var(--ui-color-surface, transparent);
+  font-weight: 600;
+  color: var(--ui-color-text-secondary, #666);
+}
+
+.sbv-preview-table th:nth-child(1),
+.sbv-preview-table td:nth-child(1) {
+  width: 44px;
+}
+
+.sbv-preview-table th:nth-child(2),
+.sbv-preview-table td:nth-child(2) {
+  width: 90px;
+}
+
+.sbv-preview-table th:nth-child(3),
+.sbv-preview-table td:nth-child(3),
+.sbv-preview-table th:nth-child(4),
+.sbv-preview-table td:nth-child(4) {
+  width: 58px;
+}
+
+.sbv-preview-table th:nth-child(5),
+.sbv-preview-table td:nth-child(5) {
+  width: 54px;
+}
+
+.sbv-preview-text {
+  white-space: pre-wrap;
+}
+
+.sb-export-menu-anchor {
+  display: inline-flex;
+  align-items: center;
+}
+
+.sb-export-menu-button[aria-expanded='true'] {
+  border-color: var(--ui-color-accent, #3b82f6);
+}
+
+.sb-toolbar-buttons {
+  flex-wrap: wrap;
+}

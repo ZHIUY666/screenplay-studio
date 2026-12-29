@@ -313,13 +313,22 @@
   .backup/
     <scriptId>/
       storyboards/
-        storyboard-v-<YYYYMMDD-HHmmss>.storyboard  # 导入替换/覆盖保存前的自动备份
+        autosave.storyboard                        # 唯一自动版本快照，随每次真实保存刷新（Round 11）
+        sb-v-<timestamp>.storyboard               # 手动版本快照（Round 11，长期保留）
+        sb-v-<timestamp>.storyboard.meta.json     # 手动版本 sidecar：{schemaVersion:1,label,createdAtMs}
+        storyboard-v-<YYYYMMDD-HHmmss>.storyboard # 导入替换/覆盖保存前的安全备份（历史兼容）
 ```
 
 - 创建项目时不预建 `storyboards/`，首次写入时惰性创建（兼容既有项目和种子项目）。
 - 已有剧本版本扫描（`listBackups`）只扫 `.backup/<scriptId>/` 下的 `.screenplay` 文件；`storyboards/` 子目录必须被忽略，且不破坏现有版本管理。
-- 备份文件名：`storyboard-v-<YYYYMMDD-HHmmss>.storyboard`；同秒冲突追加 `-1`、`-2`…；文件名必须通过备份文件名安全校验（不含 `..`、不以 `.` 开头，扩展名 `.storyboard`）。
-- 不自动删除资产文件；孤儿资产保留。
+- 备份文件名：安全备份 `storyboard-v-<YYYYMMDD-HHmmss>.storyboard`；同秒冲突追加 `-1`、`-2`…；文件名必须通过备份文件名安全校验（不含 `..`、不以 `.` 开头，扩展名 `.storyboard`）。
+- 分镜版本文件命名（Round 11）：
+  - 自动快照固定为 `autosave.storyboard`（唯一，覆盖写入），每次真实保存（内容有变化且写盘成功前）原子刷新；提交失败则不动正文件。
+  - 手动版本为 `sb-v-<YYYY-MM-DDTHH-MM-SS-mmmZ>.storyboard`（时间戳经 `sanitizeTimestamp`），同毫秒/重名追加 `-1`、`-2`…；同名前缀 sidecar `<fileName>.meta.json`，JSON `{ schemaVersion: 1, label: string | null, createdAtMs: number }`。
+  - 历史安全备份 `storyboard-v-*` 原样保留，读作 `kind: 'auto'`、`label: null`，版本列表 UI 标签显示「安全备份」；不得被版本管理误删/覆盖。
+  - 版本文件名校验 `isStoryboardVersionFileName`：必须通过 `isSafeStoryboardBackupFileName` 且属于 `autosave.storyboard` / `storyboard-v-*` / `sb-v-*` 三类之一；读取/删除/恢复经 `safeJoin` 限定在 `.backup/<scriptId>/storyboards/`，拒绝穿越与任意 `.storyboard` 名（`SYSTEM_INVALID_INPUT`）。
+  - 版本列表按 `savedAtMs` 倒序、同值按文件名倒序；手动版本 `savedAtMs`/`label` 优先取 sidecar，sidecar 缺失或非法回退文件 `mtimeMs` 与 `null`。
+  - 不自动删除资产文件；孤儿资产保留。
 
 ### 7.2 图片资产规则
 
@@ -349,6 +358,11 @@
 | `pickImport` | 弹系统对话框选择单个 `.storyboard` / `.csv` 文件（E2E 可经环境变量注入路径）；取消 → `ok(null)`；收集同目录图片；返回基础文件名、格式、文本、字节数与图片载荷，不回传绝对路径 |
 | `pickImage` | 弹系统对话框选择单张图片；取消 → `ok(null)`；复制到资产目录；返回资产文件名、MIME、base64 与字节数 |
 | `exportStoryboard` | 弹保存对话框（或 E2E 环境变量注入目录）；文件名净化并强制扩展名；原子写；取消 → `ok({ filePath: null })` |
+| `listVersions` | 扫描 `.backup/<scriptId>/storyboards/`：`autosave.storyboard` 与 `storyboard-v-*` 为 `auto`（`label: null`），`sb-v-*` 为 `manual`（读 sidecar 取 label/createdAtMs，缺失回退 mtime/`null`）；按 `savedAtMs` 倒序；目录不存在 → `ok([])` |
+| `readVersion` | 校验版本文件名与 `safeJoin` 后读取版本文本与文件戳；缺失 → `FS_NOT_FOUND` |
+| `createVersion` | 读取当前已落盘的 `<scriptId>.storyboard`（缺失 → `FS_NOT_FOUND`），原子写 `sb-v-*` 快照 + `.meta.json` sidecar（meta 写失败回滚快照）；标签空白归一化为 `null`、>60 字拒绝；返回 `BackupInfo` |
+| `deleteVersion` | 校验版本文件名后删除快照（缺失 → `FS_NOT_FOUND`）；手动版本 best-effort 删除 `.meta.json`；自动快照删除后下次真实保存重新生成 |
+| `restoreVersion` | 校验版本文件名、读取并 `parseStoryboard` 校验版本内容（损坏 → `SYSTEM_INVALID_INPUT` 且不改当前）；原子写回 `<scriptId>.storyboard`，并同步刷新 `autosave.storyboard`（内容 = 被切换版本）；返回新文本与文件戳 |
 
 ### 8.2 用例
 
@@ -361,7 +375,11 @@
 | `pickStoryboardImport` | 选择导入文件并读取载荷（含同目录图片）；取消返回 `null` |
 | `confirmStoryboardImport` | 确认导入并落盘；`replace` → `allowOverwrite: true, createBackup: true`；`append` → `allowOverwrite: false, createBackup: false`；成功记 `storyboard.imported`，失败记 `storyboard.import_failed` |
 | `pickStoryboardImage` / `readStoryboardAsset` | 选择镜头图片 / 读取资产图片用于镜头行预览 |
-| `exportStoryboard` | 导出 `.storyboard` / CSV / CSV 模板；成功记 `storyboard.exported`，失败记 `storyboard.export_failed` |
+| `exportStoryboard` | 导出 `.storyboard` / CSV / CSV 模板 / Excel；成功记 `storyboard.exported`，失败记 `storyboard.export_failed` |
+| `listStoryboardVersions` / `readStoryboardVersion` | 列出分镜版本（时间倒序）/ 读取指定版本文本用于只读预览；列表失败记 `storyboard.versions_failed`，读取失败记 `storyboard.version_read_failed` |
+| `createStoryboardVersion` | 校验目录 / `scriptId` / 标签并委托仓库保存手动版本；成功记 `storyboard.version_created`，失败记 `storyboard.version_create_failed`，输入拒绝记 `storyboard.version_rejected` |
+| `deleteStoryboardVersion` | 校验版本文件名并删除版本（手动连带 sidecar）；成功记 `storyboard.version_deleted`，失败记 `storyboard.version_delete_failed` |
+| `restoreStoryboardVersion` | 切换并覆盖当前分镜 + 刷新自动快照；成功记 `storyboard.version_restored`，失败记 `storyboard.version_restore_failed` |
 
 ### 8.3 IPC 通道
 
@@ -374,9 +392,19 @@
 | `storyboard:read-asset` | `dir`、`scriptId`、资产文件名、`traceId` | `StoryboardAssetPayload` |
 | `storyboard:pick-import` | `traceId` | `StoryboardImportPayload \| null` |
 | `storyboard:pick-image` | `dir`、`scriptId`、`shotId`、`traceId` | `StoryboardImagePayload \| null` |
-| `storyboard:export` | 文件名、格式（`storyboard` / `csv`）、文本、`traceId` | `StoryboardExportPayload` |
+| `storyboard:export` | 文件名、格式（`storyboard` / `csv` / `xlsx`）、文本、`traceId` | `StoryboardExportPayload` |
 
-入参校验要点：`dir` 非空且长度受限；`scriptId` / `shotId` 为不透明 id；资产文件名经资产文件名规则 refine；文本长度受限；`allowOverwrite` / `createBackup` 为布尔；资产数组张数与单个 base64 长度受限；导出文件名长度受限、格式为枚举。所有路径经安全拼接限定在项目目录内，拒绝 `..` / 越界（`FS_INVALID_PATH`）。
+Round 11 新增 5 个版本管理通道（均 Zod `strictObject`；`versionFileName` 经 `isStoryboardVersionFileName` refine 防穿越）：
+
+| 通道 | 请求摘要 | 响应 |
+| --- | --- | --- |
+| `storyboard:versions` | `dir`、`scriptId`、`traceId` | `readonly BackupInfo[]` |
+| `storyboard:read-version` | `dir`、`scriptId`、`versionFileName`、`traceId` | `StoryboardFilePayload` |
+| `storyboard:version-create` | `dir`、`scriptId`、`label: string \| null`、`traceId` | `BackupInfo` |
+| `storyboard:version-delete` | `dir`、`scriptId`、`versionFileName`、`traceId` | `null` |
+| `storyboard:version-restore` | `dir`、`scriptId`、`versionFileName`、`traceId` | `StoryboardFilePayload` |
+
+入参校验要点：`dir` 非空且长度受限；`scriptId` / `shotId` 为不透明 id；资产文件名经资产文件名规则 refine；版本文件名经 `isStoryboardVersionFileName` refine；文本长度受限；`allowOverwrite` / `createBackup` 为布尔；资产数组张数与单个 base64 长度受限；导出文件名长度受限、格式为枚举。所有路径经安全拼接限定在项目目录内，拒绝 `..` / 越界（`FS_INVALID_PATH`）。
 
 ## 9. 工作台交互
 
@@ -411,7 +439,7 @@
 
 ### 9.4 布局与主要操作
 
-- **页面工具栏**（独立分镜页顶栏）：分镜标题输入（失焦或 Enter 提交）；保存状态；按钮：新建镜头、重排镜号、导入分镜…、导出 `.storyboard`、导出 CSV、CSV 模板。统计 `N 镜 · M 场`（N = 镜头总数，M = 有镜头的场次数，不含未关联组）展示在底部状态栏。
+- **页面工具栏**（独立分镜页顶栏）：分镜标题输入（失焦或 Enter 提交）；保存状态；按钮：新建镜头、重排镜号、导入分镜…、版本管理（`sb-versions-button`）、导出下拉菜单（`sb-export-menu-button`）。统计 `N 镜 · M 场`（N = 镜头总数，M = 有镜头的场次数，不含未关联组）展示在底部状态栏。
 - **场次导航**（独立分镜页左侧栏）：按场景顺序列出各场景（场号 + 标题 + 镜头数；空场景标题显示「（空场景）」），点击设置活动场次并滚动到对应分组；有未关联镜头时末尾显示「未关联」项。初始活动场次为第一场（无场景则未关联）。左侧栏同时保留剧本列表，可在剧本间切换（切换前经 flush 门禁）。
 - **分镜表**：用语义化表格按视图顺序渲染分组——表头吸顶；每个场次一个分组标题行（场号/标题/镜头数/添加入口），其下为镜头行；无镜头显示「本场还没有镜头」+「新建镜头」。镜头行展示复选框、拖拽手柄、镜号、镜名（空显示「未命名镜头」）、图片缩略图（有图显示图片，无图占位「无图片」，缺失显示「图片文件缺失」）、景别、运镜、时长、画面内容（空显示「—」）、台词/声音、备注。
   - 点击行主体（非复选框）单选该镜头并在右侧编辑面板显示；复选框切换多选集合；多选集合与单选可并存，勾选 ≥1 个即显示批量条。
@@ -420,7 +448,7 @@
   - 批量条：已选计数（1 镜及以上）；目标场次下拉 + 「移动到该场」（`moveShotsToScene`）；「删除所选」（`deleteShots`）；「取消选择」。
 - **编辑面板**：未选中镜头显示「选择一行镜头开始编辑」；选中后展示「镜头 <镜号或序号>」与关闭按钮。受控字段：镜名、场次（select，切换 = 移动到目标场末尾，保留镜头 id 与内容）、镜号、景别、运镜、时长（0..3600，非法输入不提交，失焦规范化；>3600 截断 3600，<0 归 0）、画面描述、台词、备注、图片区（预览 + 「选择图片…」+ 「移除图片」）；操作按钮：上移、下移（组首/组尾禁用）、复制镜头、删除镜头。
   - 文本类字段使用 onChange 即时更新，避免失焦丢字；改动均经 `updateShot` 进入自动保存。
-- **导出**：导出 `.storyboard` 与 CSV 前先 flush 当前保存；文件名由剧本标题净化得到（去除 `\ / : * ? " < > |` 并 trim，空回退「分镜」），强制与格式一致的扩展名；CSV 模板文件名固定「分镜导入模板.csv」；用户取消不是错误；失败 toast 错误提示。
+- **导出**：顶栏统一为单一「导出」下拉菜单按钮 `sb-export-menu-button`（非 embedded 在 Workbench 工具栏，embedded 在 StoryboardPage 顶栏，不并列 5 个导出按钮）；菜单 `role="menu"`，项保留原 testId：`sb-export-button`（分镜文件 .storyboard）、`sb-export-xlsx-button`（Excel .xlsx）、`sb-export-csv-button`（CSV）、`sb-export-pdf-button`（PDF）、`sb-template-button`（CSV 导入模板）。导出 `.storyboard`、CSV、Excel 前先 flush 当前保存；文件名由剧本标题净化得到（去除 `\ / : * ? " < > |` 并 trim，空回退「分镜」），强制与格式一致的扩展名；CSV 模板文件名固定「分镜导入模板.csv」；用户取消不是错误；失败 toast 错误提示。详见 §15.1。
 
 ## 10. 错误处理
 
@@ -470,13 +498,22 @@
 | `storyboard.export_cancelled` | info | 用户取消分镜导出（取消不是错误；仅 `traceId`） |
 | `storyboard.exported` | info | 分镜导出成功（带 `durationMs`） |
 | `storyboard.export_failed` | error | 分镜导出失败（带 `errorCode`、`err` 摘要） |
+| `storyboard.version_rejected` | warn | 分镜版本操作输入校验拒绝（`errorCode: SYSTEM_INVALID_INPUT`；不含标签文本、文件名与目录） |
+| `storyboard.version_created` | info | 保存手动分镜版本成功（仅 `traceId` / `scriptId`） |
+| `storyboard.version_create_failed` | warn | 保存手动分镜版本失败（带 `scriptId`、`errorCode`） |
+| `storyboard.version_deleted` | info | 删除分镜版本成功（自动快照 / 安全备份 / 手动版本；仅 `traceId` / `scriptId`） |
+| `storyboard.version_delete_failed` | warn | 删除分镜版本失败（带 `scriptId`、`errorCode`） |
+| `storyboard.version_restored` | info | 切换分镜版本成功（仅 `traceId` / `scriptId`） |
+| `storyboard.version_restore_failed` | warn | 切换分镜版本失败（带 `scriptId`、`errorCode`） |
+| `storyboard.versions_failed` | warn | 列出分镜版本失败（带 `scriptId`、`errorCode`） |
+| `storyboard.version_read_failed` | warn | 读取分镜版本预览失败（带 `scriptId`、`errorCode`） |
 
 事件字段仅允许 `scriptId`、`traceId`、`durationMs`、`errorCode`、`err`（名称 + 消息，不含正文）。日志、错误信息与诊断不得包含分镜标题、镜名、台词、画面描述、备注、资产文件名与绝对路径。
 
 ## 12. 非目标
 
 - 时间轴 / 动态分镜 / 视频预览 / AI 生成；分镜 PDF 导出已由 Round 10 纳入（见 §14）。
-- 分镜版本管理 UI 与分镜级回收站；资产文件自动清理。
+- 分镜级回收站、自动多份滚动快照（仅保留唯一自动快照 + 手动版本长期保留）；资产文件自动清理。
 - 新应用菜单项、命令目录项与快捷键；`.screenplay` 语法与语义、美式版式预设、分页与 PDF 黄金值不变。
 
 ## 13. 验收与测试覆盖清单
@@ -488,8 +525,8 @@
 - **操作纯函数**：新建（各组自动镜号）、更新、删除、复制（新 id/副本名/紧邻）、上下移边界、同组/跨组/自身重排、跨场移动（冲突补号）、重排镜号、标题截断、快照同步、不变量校验；全部不改入参。
 - **CSV**：模板表头；导出/再导入往返；BOM/CRLF/LF；引号转义、字段内逗号/换行/引号；列乱序；未知列 warning；缺列/重复列/空文件/非法枚举/非法时长/非法图片名行错误；中文枚举与英文代码。
 - **导入**：原生/CSV 解析为草稿；`matchImportScenes`（ref/title/同名多场按序号/仅序号/标题不匹配不退回序号/空标题无序号）；apply 的 append/replace、`sceneChoices` 覆盖、新 id 全唯一、图片请求/扩展名/缺失告警、镜号冲突补号、快照同步、保留分镜元数据。
-- **存储与集成**：缺失读取 → `null`；保存布局正确、文本精度、文件戳；幂等 no-op（不写不备份）；冲突（戳不符、缺/多文件、`allowOverwrite`）；`createBackup: true` 覆盖前备份内容等于旧文本且命名合法；备份失败不覆盖原文件；资产写入/校验；路径穿越拒绝；6 个 IPC 通道 Zod 拒绝未知字段/非法 id/超限资产，合法请求路由到假端口。
-- **组件与 E2E**：分组/表格行/统计渲染；选中/多选/批量删除/批量移动；上移下移边界；复制；标题编辑；图片选择/移除/缺失提示/重开持久化；损坏态与备份重建；冲突横幅与覆盖/重载；导入预览、匹配默认值、改派统计、替换备份提示、确认携带备份标志与资产；导出三个按钮与 toast；保存状态流转；入口/返回独立页面不嵌套剧本壳层；flush 保护（未保存阻止离开）。
+- **存储与集成**：缺失读取 → `null`；保存布局正确、文本精度、文件戳；幂等 no-op（不写不备份）；每次真实保存刷新唯一自动快照 `autosave.storyboard`；冲突（戳不符、缺/多文件、`allowOverwrite`）；`createBackup: true` 覆盖前备份内容等于旧文本且命名合法；备份失败不覆盖原文件；资产写入/校验；路径穿越拒绝；6 个分镜通道 + 5 个版本管理通道 Zod 拒绝未知字段/非法 id/非法版本名/超限资产，合法请求路由到假端口；版本存储/列表倒序/sidecar/切换/删除/损坏拒绝见 §15.3。
+- **组件与 E2E**：分组/表格行/统计渲染；选中/多选/批量删除/批量移动；上移下移边界；复制；标题编辑；图片选择/移除/缺失提示/重开持久化；损坏态与备份重建；冲突横幅与覆盖/重载；导入预览、匹配默认值、改派统计、替换备份提示、确认携带备份标志与资产；导出下拉菜单（5 菜单项、外部/Esc/键盘、取消不报错）与 toast；版本管理对话框（列表、只读预览、保存、二次确认切换/删除、禁用态）见 §15.4；保存状态流转；入口/返回独立页面不嵌套剧本壳层；flush 保护（未保存阻止离开）。
 
 ## 14. Round 10 扩展：效率包（P0）与剧本-分镜联动（P1）
 
@@ -540,3 +577,40 @@
 - 渲染器：`tests/unit/renderer/use-storyboard-history.test.ts`；组件 `tests/component/app/storyboard-workbench.test.tsx`（P0/P1 共 40 例）。
 - 集成：`tests/integration/fs-storyboard-repository.test.ts`（xlsx 识别/拒绝/导出）、`tests/integration/ipc-contract.test.ts`（export xlsx、`clipboard:read-text`）。
 - E2E：`tests/e2e/storyboard.spec.ts` 共 20 条（含 P0 5 条、P1 5 条）。
+
+## 15. Round 11 扩展：导出菜单收拢与分镜版本管理
+
+> 本节覆盖 Round 11 增量；未改动 `.storyboard` 正文件格式、CSV 列定义与现有安全备份（`storyboard-v-*`）兼容。
+
+### 15.1 导出下拉菜单
+
+- 顶栏移除并列的「导出 .storyboard / 导出 CSV / CSV 模板 / 导出 PDF / 导出 Excel」按钮，统一为单一「导出」下拉按钮 `sb-export-menu-button`（`aria-haspopup="menu"`、`aria-expanded`）；非 embedded 模式在 Workbench 工具栏、embedded 模式在 StoryboardPage 顶栏，同一时刻 DOM 仅一处。
+- 复用 `src/renderer/ui/menu.tsx` 的 `Menu` 原语：菜单 `role="menu"`，`data-testid="sb-export-menu"`；打开时焦点落到首个菜单项，支持 `ArrowUp/Down`、`Home/End`、`Enter`、`Space` 导航；点击外部（`mousedown`）与 `Esc` 关闭；`Esc` 与选择菜单项后焦点回到触发按钮；菜单打开时再次点击触发按钮仅关闭不重开。
+- 菜单项顺序与 testId：分镜文件（.storyboard）`sb-export-button`、Excel（.xlsx）`sb-export-xlsx-button`、CSV `sb-export-csv-button`、PDF `sb-export-pdf-button`、CSV 导入模板 `sb-template-button`。
+- 各菜单项复用既有导出函数与 toast 文案；用户取消（`filePath: null`）不报错；组件 `src/renderer/features/storyboard/export-menu.tsx`（`StoryboardExportMenu` / `STORYBOARD_EXPORT_MENU_ITEMS`）。
+
+### 15.2 版本管理对话框与交互
+
+- 分镜页顶栏与独立模式工具栏提供「版本管理」按钮 `sb-versions-button`，调用 Workbench 句柄 `openVersions()`；对话框 `sb-versions-dialog` 由 Workbench 渲染（损坏态 / 加载失败态同样可打开，便于切回历史版本），`StoryboardWorkbenchHandle` 追加 `openVersions`。
+- **保存当前版本**：输入框 `sb-version-label-input`（可选，`maxLength=60`，placeholder 提示「手动版本」语义）与按钮 `sb-version-create-button`；空标签传 `null`，UI 缺省显示「手动版本」。未加载 / 损坏态 / 空分镜（0 镜头）或保存中禁用；点击先 `flush()`（失败在对话框内显示错误、不创建），成功调用 `createStoryboardVersion` 并 toast「已保存版本」、刷新列表并选中新版本。触发按钮 `Enter` 等价点击。
+- **版本列表**：`sb-versions-list` / `sb-versions-empty`；每项 `sb-version-item`（`data-version-file`、`data-version-kind`、选中标记 `data-selected`/`aria-current`），展示标签 `sb-version-item-label`（手动版本 `label ?? '手动版本'`；唯一自动快照「自动保存」；历史安全备份「安全备份」）、类型徽章 `sb-version-item-badge`、时间 `sb-version-item-time`、大小 `sb-version-item-size`；按时间倒序。列表加载失败显示错误横幅。
+- **只读预览**（`sb-version-preview`）：读取选中版本文本并在渲染层 `parseStoryboard`；加载态 `sb-version-preview-loading`、读取/解析失败 `sb-version-preview-error`；就绪内容 `sb-version-preview-content` 展示标签/徽章/时间、统计 `sb-version-preview-stats`（`N 镜 · M 场 · 总时长 <human>`）、分镜标题 `sb-version-preview-title`、按场次分组的镜头表格 `sb-version-preview-group` / `sb-version-preview-shot`（镜号、镜名、景别中文、运镜中文、时长、画面内容、台词/声音）；0 镜头版本展示 `sb-version-preview-empty-shots`「该版本为空分镜（0 个镜头）」而非报错；未选中显示 `sb-version-preview-empty`。预览读取用序号丢弃过期响应。
+- **切换到此版本**：`sb-version-restore-button` → 内联二次确认 `sb-version-restore-confirm-bar`（提示「切换后当前分镜将被此版本覆盖并写入磁盘，无法撤销（如需保留请先保存当前版本）。」）→ `sb-version-restore-confirm` 确认 / `sb-version-restore-cancel` 取消。确认流程：先 `flush()`（失败显示 `sb-versions-action-error` 且不调用恢复）→ `restoreStoryboardVersion`（主进程校验内容可解析后覆盖正文件并同步刷新自动快照）→ 渲染层解析返回文本，更新分镜/标题/文件戳/已保存基线，`autosave.reset()`，重置撤销重做历史、单选/多选、筛选、拖拽、右键菜单、批量条与编辑态，重新加载图片资产，关闭对话框并 toast「已切换到该版本」。切换后立即可编辑（后续编辑以新戳继续保存）；冲突/损坏场景不覆盖当前文件。
+- **删除版本**：`sb-version-delete-button` → 内联二次确认 `sb-version-delete-confirm-bar` → `sb-version-delete-confirm` / `sb-version-delete-cancel`。手动版本文案「删除后不可恢复。」；自动版本（含安全备份）文案「删除后不可恢复，下次保存分镜时会重新生成自动保存。」。确认后调用 `deleteStoryboardVersion`，toast「已删除版本」并刷新列表选中相邻版本（删空回到空态）。自动快照删除后下次真实保存重新生成；手动版本连带删除 `.meta.json`。
+- 对话框关闭（`Esc` / 关闭按钮）不修改分镜；业务状态与失败错误（`sb-versions-action-error`）由 Workbench 管理。
+
+### 15.3 版本存储、安全与兼容
+
+- 存储位置 `.backup/<scriptId>/storyboards/`；`autosave.storyboard` 为唯一自动快照，每次真实 `saveStoryboard`（内容有变化）在写正文件前原子刷新，写失败返回 `SAVE_BACKUP_FAILED` 且不动正文件；幂等 no-op 不刷新。
+- 手动版本 `sb-v-<timestamp>.storyboard` + `<fileName>.meta.json`（`{schemaVersion:1,label,createdAtMs}`）；`createVersion` 只复制当前已落盘分镜，meta 写失败回滚快照；标签 trim、空白→`null`、>60 字拒绝；同毫秒重名追加 `-1`、`-2`…。
+- 历史安全备份 `storyboard-v-*` 仍由替换导入（`createBackup: true`）与覆盖保存生成，`StoryboardSavePayload.backupFileName` 语义不变（正常保存为 `null`）；版本列表把它们与 `autosave.storyboard` 都作为 `kind: 'auto'` 展示，UI 区分「自动保存」与「安全备份」。
+- `restoreVersion` 读取版本 → `parseStoryboard` 校验（损坏返回 `SYSTEM_INVALID_INPUT`，消息「版本内容已损坏，无法切换」，不改动当前文件）→ 原子写正文件并同步刷新自动快照（切换目标为自动快照本身时无需重复写）；返回新文本与文件戳。
+- 版本文件名经 `isStoryboardVersionFileName` 校验 + `safeJoin` 限定目录，拒绝穿越、越界与任意 `.storyboard` 文件；错误码复用 `SYSTEM_INVALID_INPUT`、`FS_NOT_FOUND`、`FS_READ_FAILED`、`FS_WRITE_FAILED`、`FS_INVALID_PATH`、`SAVE_BACKUP_FAILED`（无新增错误码）。
+- 日志事件见 §11.2（新增 9 个 `storyboard.version*` 事件）；日志不含标签文本、版本文件名、目录与分镜正文；IPC 入参全 `strictObject`，preload 仅最小桥接 5 个方法。
+
+### 15.4 测试覆盖（Round 11）
+
+- 单元：`tests/unit/application/storyboard/versions.test.ts`（5 个版本用例的校验、归一化、日志事件、脱敏与错误透传）；`tests/unit/shared/file-name.test.ts`（版本文件名安全校验）。
+- 集成：`tests/integration/fs-storyboard-repository.test.ts`（自动快照刷新/删除重建、手动版本快照+sidecar、列表倒序、读取、切换覆盖与自动快照同步、损坏版本拒绝且不改当前、路径穿越/非法名/非法标签拒绝、缺当前文件 `FS_NOT_FOUND`）；`tests/integration/ipc-contract.test.ts`（5 个版本通道合法路由与非法入参拒绝）。
+- 组件：`tests/component/app/storyboard-workbench.test.tsx`（导出菜单先开后点）；`tests/component/app/storyboard-versions.test.tsx`（导出菜单交互与取消不报错；版本列表/预览/空分镜/空态/损坏态禁用/保存/二次确认切换与瞬态重置/flush 失败/删除/读取失败）。
+- E2E：`tests/e2e/storyboard.spec.ts`（既有导出用例改为先开菜单再点项；新增导出菜单交互与键盘用例、版本管理全流程用例）；共 22 条。

@@ -272,6 +272,35 @@ export class FakeStoryboardRepository implements StoryboardRepository {
       readonly text: string;
       readonly traceId: string;
     }) => Promise<Result<StoryboardExportPayload>>;
+    listVersions?: (input: {
+      readonly dir: string;
+      readonly scriptId: string;
+      readonly traceId: string;
+    }) => Promise<Result<readonly BackupInfo[]>>;
+    readVersion?: (input: {
+      readonly dir: string;
+      readonly scriptId: string;
+      readonly versionFileName: string;
+      readonly traceId: string;
+    }) => Promise<Result<StoryboardFilePayload>>;
+    createVersion?: (input: {
+      readonly dir: string;
+      readonly scriptId: string;
+      readonly label: string | null;
+      readonly traceId: string;
+    }) => Promise<Result<BackupInfo>>;
+    deleteVersion?: (input: {
+      readonly dir: string;
+      readonly scriptId: string;
+      readonly versionFileName: string;
+      readonly traceId: string;
+    }) => Promise<Result<null>>;
+    restoreVersion?: (input: {
+      readonly dir: string;
+      readonly scriptId: string;
+      readonly versionFileName: string;
+      readonly traceId: string;
+    }) => Promise<Result<StoryboardFilePayload>>;
   } = {};
 
   private async dispatch<T>(method: string, input: unknown, fallback: () => T): Promise<T> {
@@ -338,6 +367,62 @@ export class FakeStoryboardRepository implements StoryboardRepository {
     readonly traceId: string;
   }): Promise<Result<StoryboardExportPayload>> {
     return this.dispatch('exportStoryboard', input, () => ok({ filePath: null }));
+  }
+
+  listVersions(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly traceId: string;
+  }): Promise<Result<readonly BackupInfo[]>> {
+    return this.dispatch('listVersions', input, () => ok<readonly BackupInfo[]>([]));
+  }
+
+  readVersion(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly versionFileName: string;
+    readonly traceId: string;
+  }): Promise<Result<StoryboardFilePayload>> {
+    return this.dispatch('readVersion', input, () =>
+      ok({ fileName: input.versionFileName, text: '{}', stamp: this.stamp }),
+    );
+  }
+
+  createVersion(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly label: string | null;
+    readonly traceId: string;
+  }): Promise<Result<BackupInfo>> {
+    return this.dispatch('createVersion', input, () =>
+      ok({
+        fileName: 'sb-v-fake.storyboard',
+        savedAtMs: 0,
+        sizeBytes: 2,
+        kind: 'manual',
+        label: input.label,
+      }),
+    );
+  }
+
+  deleteVersion(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly versionFileName: string;
+    readonly traceId: string;
+  }): Promise<Result<null>> {
+    return this.dispatch('deleteVersion', input, () => ok(null));
+  }
+
+  restoreVersion(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly versionFileName: string;
+    readonly traceId: string;
+  }): Promise<Result<StoryboardFilePayload>> {
+    return this.dispatch('restoreVersion', input, () =>
+      ok({ fileName: `${input.scriptId}.storyboard`, text: '{}', stamp: this.stamp }),
+    );
   }
 
   /** 取某方法最近一次调用入参（测试断言用）。 */

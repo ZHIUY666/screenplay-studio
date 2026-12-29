@@ -15,6 +15,7 @@ import { err, ok } from '@shared/types';
 import { createIpcDispatcher, registerIpcListeners } from '../../src/main/ipc/handlers';
 import { IPC_REQUEST_SCHEMAS } from '../../src/main/ipc/contract';
 import type { FileLogger } from '../../src/main/logging/file-logger';
+import type { AgentRuntime } from '../../src/main/agent/runtime';
 
 const TRACE = 'tr-contract-1';
 
@@ -113,7 +114,61 @@ const VALID_PAYLOADS: { [K in IpcInvokeChannel]: IpcRequestMap[K] } = {
     text: 'x',
     traceId: TRACE,
   },
+  'storyboard:versions': { dir: '/tmp/proj', scriptId: 'sp_x', traceId: TRACE },
+  'storyboard:read-version': {
+    dir: '/tmp/proj',
+    scriptId: 'sp_x',
+    versionFileName: 'autosave.storyboard',
+    traceId: TRACE,
+  },
+  'storyboard:version-create': {
+    dir: '/tmp/proj',
+    scriptId: 'sp_x',
+    label: '第二稿',
+    traceId: TRACE,
+  },
+  'storyboard:version-delete': {
+    dir: '/tmp/proj',
+    scriptId: 'sp_x',
+    versionFileName: 'sb-v-2026-01-01T00-00-00-000Z.storyboard',
+    traceId: TRACE,
+  },
+  'storyboard:version-restore': {
+    dir: '/tmp/proj',
+    scriptId: 'sp_x',
+    versionFileName: 'storyboard-v-2026-01-01T00-00-00-000Z.storyboard',
+    traceId: TRACE,
+  },
   'clipboard:read-text': { traceId: TRACE },
+  'agent:config-get': { traceId: TRACE },
+  'agent:config-update': { patch: { enabled: true, baseUrl: 'http://127.0.0.1:11434/v1', model: 'mock', maxSteps: 8, privacyAccepted: true }, traceId: TRACE },
+  'agent:secret-set': { apiKey: 'sk-test-secret', traceId: TRACE },
+  'agent:secret-clear': { traceId: TRACE },
+  'agent:test-connection': { traceId: TRACE },
+  'agent:sessions-list': { projectId: 'prj_test', traceId: TRACE },
+  'agent:session-get': { projectId: 'prj_test', sessionId: 'sess_1', traceId: TRACE },
+  'agent:session-create': { projectId: 'prj_test', title: null, traceId: TRACE },
+  'agent:session-delete': { projectId: 'prj_test', sessionId: 'sess_1', traceId: TRACE },
+  'agent:run-start': {
+    projectId: 'prj_test',
+    dir: '/tmp/proj',
+    sessionId: 'sess_1',
+    userMessage: '你好',
+    activeContext: {
+      view: 'storyboard',
+      scriptFileName: 'a.screenplay',
+      scriptId: 'sp_x',
+      scriptTitle: '测试',
+      sceneId: 's01',
+      sceneHeading: 'INT. 便利店 - 夜',
+      storyboardTitle: '分镜',
+      storyboardExists: true,
+      selectionText: null,
+    },
+    traceId: TRACE,
+  },
+  'agent:run-cancel': { runId: 'run_1', traceId: TRACE },
+  'agent:approval-respond': { runId: 'run_1', toolCallId: 'call_1', decision: 'approve', traceId: TRACE },
 };
 
 interface FakeContext {
@@ -124,6 +179,7 @@ interface FakeContext {
   loggerRecords: LogEventInput[];
   appended: LogRecord[][];
   storyboardCalls: Record<string, unknown[]>;
+  agentCalls: Record<string, unknown[]>;
 }
 
 function makeContext(): FakeContext {
@@ -213,7 +269,37 @@ function makeContext(): FakeContext {
     pickImport: storyboardHandler('pickImport'),
     pickImage: storyboardHandler('pickImage'),
     exportStoryboard: storyboardHandler('exportStoryboard'),
+    listVersions: storyboardHandler('listVersions'),
+    readVersion: storyboardHandler('readVersion'),
+    createVersion: storyboardHandler('createVersion'),
+    deleteVersion: storyboardHandler('deleteVersion'),
+    restoreVersion: storyboardHandler('restoreVersion'),
   } as unknown as StoryboardRepository;
+
+  const agentCalls: Record<string, unknown[]> = {};
+  const agentAsync = (name: string) => async (...args: unknown[]) => {
+    agentCalls[name] = args;
+    return { marker: name };
+  };
+  const agent = {
+    getPublicConfig: () => {
+      agentCalls.getPublicConfig = [];
+      return { marker: 'getPublicConfig' };
+    },
+    updateConfig: agentAsync('updateConfig'),
+    setApiKey: agentAsync('setApiKey'),
+    clearApiKey: agentAsync('clearApiKey'),
+    testConnection: agentAsync('testConnection'),
+    listSessions: agentAsync('listSessions'),
+    getSession: agentAsync('getSession'),
+    createSession: agentAsync('createSession'),
+    deleteSession: agentAsync('deleteSession'),
+    startRun: agentAsync('startRun'),
+    cancelRun: agentAsync('cancelRun'),
+    respondApproval: agentAsync('respondApproval'),
+    subscribe: () => () => undefined,
+    dispose: () => undefined,
+  } as unknown as AgentRuntime;
 
   const deps = {
     projects,
@@ -230,8 +316,9 @@ function makeContext(): FakeContext {
     appVersion: '0.1.0',
     logsDir: '/tmp/logs',
     userDataDir: '/tmp/userdata',
+    agent,
   };
-  return { deps, repoCalls, catalogCalls, draftCalls, loggerRecords, appended, storyboardCalls };
+  return { deps, repoCalls, catalogCalls, draftCalls, loggerRecords, appended, storyboardCalls, agentCalls };
 }
 
 describe('IPC contract / dispatcher', () => {
@@ -262,6 +349,9 @@ describe('IPC contract / dispatcher', () => {
     expect(ctx.appended[0]?.[0]).toEqual(validRecord);
     expect(ctx.repoCalls['createVersion']?.[0]).toEqual(VALID_PAYLOADS['script:version-create']);
     expect(ctx.repoCalls['deleteVersion']?.[0]).toEqual(VALID_PAYLOADS['script:version-delete']);
+    expect(ctx.agentCalls['updateConfig']?.[0]).toEqual(VALID_PAYLOADS['agent:config-update'].patch);
+    expect(ctx.agentCalls['startRun']?.[0]).toEqual(VALID_PAYLOADS['agent:run-start']);
+    expect(ctx.agentCalls['respondApproval']?.[0]).toEqual(VALID_PAYLOADS['agent:approval-respond']);
   });
 
   it('script:version-delete 接受唯一自动快照名 autosave.screenplay 与历史自动备份名', async () => {
@@ -439,6 +529,36 @@ describe('IPC contract / dispatcher', () => {
         '非法导出格式',
       ],
       ['storyboard:export', { fileName: 'x', format: 'csv', text: '', traceId: 't' }, '空导出文本'],
+      [
+        'storyboard:read-version',
+        { dir: '/p', scriptId: 'sp_x', versionFileName: '../escape.storyboard', traceId: 't' },
+        '穿越版本文件名',
+      ],
+      [
+        'storyboard:read-version',
+        { dir: '/p', scriptId: 'sp_x', versionFileName: 'evil.meta.json', traceId: 't' },
+        '非法扩展名版本文件',
+      ],
+      [
+        'storyboard:version-delete',
+        { dir: '/p', scriptId: 'sp_x', versionFileName: 'random.storyboard', traceId: 't' },
+        '未登记前缀的版本文件',
+      ],
+      [
+        'storyboard:version-create',
+        { dir: '/p', scriptId: 'sp_x', label: '第二稿', traceId: 't', extra: 1 },
+        '版本创建未知字段',
+      ],
+      [
+        'storyboard:version-restore',
+        { dir: '/p', scriptId: 'sp_x', versionFileName: 'autosave.storyboard', traceId: 't', extra: 1 },
+        '版本恢复未知字段',
+      ],
+      ['agent:config-get', { traceId: 't', extra: 1 }, 'agent 配置查询未知字段'],
+      ['agent:secret-set', { apiKey: '', traceId: 't' }, 'agent 空 API Key'],
+      ['agent:session-get', { projectId: '../escape', sessionId: 'sess_1', traceId: 't' }, 'agent 非法 projectId'],
+      ['agent:run-start', { projectId: 'prj_test', dir: '/p', sessionId: 'sess_1', userMessage: '', activeContext: null, traceId: 't' }, 'agent 空消息'],
+      ['agent:approval-respond', { runId: 'run_1', toolCallId: 'call_1', decision: 'always', traceId: 't' }, 'agent 非法审批决定'],
     ];
     for (const [channel, payload, label] of invalidCases) {
       const response = await dispatcher.dispatch(channel, payload);
@@ -538,7 +658,7 @@ describe('IPC contract / dispatcher', () => {
     registerIpcListeners(fakeIpcMain, dispatcher);
 
     const invokeChannels = Object.values(IPC_CHANNELS).filter(
-      (c) => c !== IPC_CHANNELS.menuCommand,
+      (c) => c !== IPC_CHANNELS.menuCommand && c !== IPC_CHANNELS.agentEvent,
     );
     expect(captured.size).toBe(invokeChannels.length);
     for (const channel of invokeChannels) {
@@ -546,6 +666,7 @@ describe('IPC contract / dispatcher', () => {
     }
     // menu:command 是主→渲染单向通道，不应注册 invoke listener。
     expect(captured.has(IPC_CHANNELS.menuCommand)).toBe(false);
+    expect(captured.has(IPC_CHANNELS.agentEvent)).toBe(false);
 
     for (const channel of invokeChannels as IpcInvokeChannel[]) {
       const listener = captured.get(channel);
@@ -606,6 +727,11 @@ describe('IPC contract / dispatcher', () => {
       'storyboard:pick-import',
       'storyboard:pick-image',
       'storyboard:export',
+      'storyboard:versions',
+      'storyboard:read-version',
+      'storyboard:version-create',
+      'storyboard:version-delete',
+      'storyboard:version-restore',
     ] as IpcInvokeChannel[];
     for (const channel of storyboardChannels) {
       const response = await dispatcher.dispatch(channel, VALID_PAYLOADS[channel]);
@@ -620,6 +746,19 @@ describe('IPC contract / dispatcher', () => {
     expect(ctx.storyboardCalls['pickImage']?.[0]).toEqual(VALID_PAYLOADS['storyboard:pick-image']);
     expect(ctx.storyboardCalls['exportStoryboard']?.[0]).toEqual(
       VALID_PAYLOADS['storyboard:export'],
+    );
+    expect(ctx.storyboardCalls['listVersions']?.[0]).toEqual(VALID_PAYLOADS['storyboard:versions']);
+    expect(ctx.storyboardCalls['readVersion']?.[0]).toEqual(
+      VALID_PAYLOADS['storyboard:read-version'],
+    );
+    expect(ctx.storyboardCalls['createVersion']?.[0]).toEqual(
+      VALID_PAYLOADS['storyboard:version-create'],
+    );
+    expect(ctx.storyboardCalls['deleteVersion']?.[0]).toEqual(
+      VALID_PAYLOADS['storyboard:version-delete'],
+    );
+    expect(ctx.storyboardCalls['restoreVersion']?.[0]).toEqual(
+      VALID_PAYLOADS['storyboard:version-restore'],
     );
   });
 

@@ -143,6 +143,46 @@ function defaultUseCases(bridge: ScreenplayBridge): UseCases {
     async exportStoryboard() {
       return ok({ filePath: null });
     },
+    async listStoryboardVersions({ dir, scriptId }) {
+      const resp = await bridge.storyboard.listVersions({ dir, scriptId, traceId: TRACE });
+      return unwrapIpcResponse(resp, TRACE);
+    },
+    async readStoryboardVersion({ dir, scriptId, versionFileName }) {
+      const resp = await bridge.storyboard.readVersion({
+        dir,
+        scriptId,
+        versionFileName,
+        traceId: TRACE,
+      });
+      return unwrapIpcResponse(resp, TRACE);
+    },
+    async createStoryboardVersion({ dir, scriptId, label }) {
+      const resp = await bridge.storyboard.createVersion({
+        dir,
+        scriptId,
+        label: label ?? null,
+        traceId: TRACE,
+      });
+      return unwrapIpcResponse(resp, TRACE);
+    },
+    async deleteStoryboardVersion({ dir, scriptId, versionFileName }) {
+      const resp = await bridge.storyboard.deleteVersion({
+        dir,
+        scriptId,
+        versionFileName,
+        traceId: TRACE,
+      });
+      return unwrapIpcResponse(resp, TRACE);
+    },
+    async restoreStoryboardVersion({ dir, scriptId, versionFileName }) {
+      const resp = await bridge.storyboard.restoreVersion({
+        dir,
+        scriptId,
+        versionFileName,
+        traceId: TRACE,
+      });
+      return unwrapIpcResponse(resp, TRACE);
+    },
   };
 }
 

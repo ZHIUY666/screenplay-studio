@@ -21,6 +21,7 @@
 - **分镜创作台与外部分镜导入（本轮）**：剧本编辑台顶栏「分镜」入口进入独立分镜页面（自带顶栏/侧栏/主区/底栏，与剧本编辑台互不嵌套）；按场次分组的表格镜头行（新建/复制/删除/上下移/拖拽排序（含跨场插入）/跨场移动/单选与多选批量删除/移动/镜号重排/标题编辑/可选图片）；导出 `.storyboard`、CSV 与 CSV 模板；原生 `.storyboard` 与 CSV 导入，场次按 ref/标题/序号自动匹配并可逐组改派，追加/替换（替换前自动备份），缺失图片告警跳过、镜头保留。
 - **分镜效率包与剧本联动（Round 10）**：分镜撤销/重做（深度 50、同字段 800ms 合并、输入控件内不劫持快捷键）、表格 8 字段内联编辑、搜索 + 景别/运镜/图片筛选（视图态不落盘）、底栏与场次分组时长统计、分镜 PDF 导出；右侧「剧本原文」与「定位到剧本」跳转（先 flush 再切回剧本页并滚动定位）；规则化剧本拆镜对话框（候选预览/勾选/改字段/一键插入场末，一次撤销回退）；`.xlsx` 导入/导出（最小 OOXML，11 列与 CSV 一致，沿用追加/替换/备份链路）；多选拖拽跨场插入；剪贴板 TSV/CSV/纯文本批量粘贴（`Ctrl/Cmd+V`）。
 - **本地 MCP Server（Round 10）**：独立 Node.js stdio JSON-RPC 2.0 服务（`dist/mcp/server.cjs`），绑定单个项目目录，提供 16 个工具（项目/剧本/分镜读取、分镜与镜头写操作、规则拆镜、storyboard/csv/xlsx 导入导出）；支持 stamp 冲突检测、只读模式、原子写与替换前备份，供外部 Agent（Claude Desktop / Cursor 等 MCP 客户端）直接调用；规范见 [`docs/spec/mcp-server.md`](docs/spec/mcp-server.md)。
+- **内置 Agent（Phase 0–2）**：主进程编排的本地助手，经 OpenAI 兼容协议接入外部模型，复用同一套 16 个工作区工具；只读操作自动执行，写/破坏性/导出逐次人工批准，写前干跑出 Diff、stamp 乐观锁防覆盖、批准后复用既有备份链路；会话按项目本地持久化、中断不重放；API Key 仅主进程加密持有、不回显、不进日志；规范见 [`docs/spec/agent.md`](docs/spec/agent.md)，决策见 ADR-0006。
 - 自动保存、手动保存、原子写入、唯一自动快照副本（`autosave.screenplay`）；格式解析失败或版本不兼容时不覆盖原文件。
 - 本地 JSONL 日志、错误边界、诊断包导出；远程错误上报默认关闭，用户显式开启后才启用。
 
@@ -144,6 +145,7 @@ npm run pack:win   # 先构建，再组装便携版到 release/纸游的工作�
 - Round 8 标题稳定性修复：`%title` / `%author` 引号与转义序列化/解析互逆，含空格等特殊字符的标题反复保存不再叠加引号/反斜杠；兼容历史重复转义损坏文件（打开即恢复干净标题）；重命名剧本后继续编辑保存按新标题写盘，侧边栏/顶栏/状态栏标题不回退。
 - Round 9 分镜创作台与外部分镜导入：`.storyboard` 原生格式、CSV 导入/导出/模板、场次联动分组、镜头 CRUD 与多选批量、可选图片、冲突/损坏保护、替换前自动备份、6 个分镜 IPC 通道（规范见 [`docs/spec/storyboard.md`](docs/spec/storyboard.md)）。
 - Round 10 分镜 P0/P1 与本地 MCP Server：撤销/重做、内联编辑、搜索筛选、时长统计、分镜 PDF 导出；剧本原文联动与跳转、规则化拆镜、`.xlsx` 导入/导出、多选拖拽、剪贴板批量粘贴；新增 `clipboard:read-text` IPC；独立 stdio MCP Server（16 个工具，`dist/mcp/server.cjs` 随便携版收录，规范见 [`docs/spec/mcp-server.md`](docs/spec/mcp-server.md)）。
+- Agent Phase 0–2：主进程运行时、OpenAI 兼容 Provider 适配器、配置/密钥/会话存储、审批状态机、结构化 Diff 与上下文预算；单元/集成测试覆盖只读、审批、stale、步数上限、会话恢复与错误码映射（规范见 [`docs/spec/agent.md`](docs/spec/agent.md)，ADR-0006）。
 
 未纳入一期（非目标）：实时协作、云同步、账号体系、修订模式、批注、行内富文本、插件系统、`.fdx` / `.fountain` 直编、严格分页的可编辑富文本、SQLite 等数据库（项目数据管理采用 JSON 注册表，见 ADR-0005）。
 
@@ -160,6 +162,7 @@ npm run pack:win   # 先构建，再组装便携版到 release/纸游的工作�
 - 粗稿导入规范：[`docs/spec/draft-import.md`](docs/spec/draft-import.md)
 - 分镜创作台与外部分镜导入规范：[`docs/spec/storyboard.md`](docs/spec/storyboard.md)（含 §14 Round 10 效率包与剧本联动扩展）
 - 本地 MCP Server 规范：[`docs/spec/mcp-server.md`](docs/spec/mcp-server.md)
+- 内置 Agent 规范：[`docs/spec/agent.md`](docs/spec/agent.md)
 - Round 10 设计文档（P0/P1 + MCP）：[`docs/development/round10-p0p1-mcp-design.md`](docs/development/round10-p0p1-mcp-design.md)
 - Round 9（Phase 0 + Phase 1）编辑器写作效率：行间距 24px 修正；查找替换、场景导航/大纲与整场操作、多选批量、粘贴智能识别、写作统计/每日目标/专注模式/字号缩放（设计文档 [`docs/development/round9-p0p1-design.md`](docs/development/round9-p0p1-design.md)，含后续阶段导出互通与版本数据/快捷键发布冻结设计）。
 - 版本管理规范：[`docs/spec/version-management.md`](docs/spec/version-management.md)

@@ -96,8 +96,17 @@
 | `storyboard.export_cancelled` | info | 用户取消分镜导出（取消不是错误；仅 `traceId`） |
 | `storyboard.exported` | info | 分镜导出成功（带 `durationMs`） |
 | `storyboard.export_failed` | error | 分镜导出失败（带 `errorCode`、`err` 摘要） |
+| `storyboard.version_rejected` | warn | 分镜版本操作被输入校验拒绝，`errorCode: SYSTEM_INVALID_INPUT`；不含标签文本、文件名与目录 |
+| `storyboard.version_created` | info | 保存手动分镜版本成功（仅 `traceId` / `scriptId`） |
+| `storyboard.version_create_failed` | warn | 保存手动分镜版本失败（带 `scriptId`、`errorCode`） |
+| `storyboard.version_deleted` | info | 删除分镜版本成功（自动快照 / 历史安全备份 / 手动版本；仅 `traceId` / `scriptId`） |
+| `storyboard.version_delete_failed` | warn | 删除分镜版本失败（带 `scriptId`、`errorCode`） |
+| `storyboard.version_restored` | info | 切换分镜版本成功（仅 `traceId` / `scriptId`） |
+| `storyboard.version_restore_failed` | warn | 切换分镜版本失败（带 `scriptId`、`errorCode`） |
+| `storyboard.versions_failed` | warn | 列出分镜版本失败（带 `scriptId`、`errorCode`） |
+| `storyboard.version_read_failed` | warn | 读取分镜版本预览失败（带 `scriptId`、`errorCode`） |
 
-> 分镜链路隐私边界：事件字段仅允许 `scriptId`、`traceId`、`durationMs`、`errorCode`、`err`；不记录分镜标题、镜名、台词、画面描述、备注、资产文件名与绝对路径。
+> 分镜链路隐私边界：事件字段仅允许 `scriptId`、`traceId`、`durationMs`、`errorCode`、`err`；不记录分镜标题、镜名、台词、画面描述、备注、资产文件名、版本标签、版本文件名与绝对路径。
 
 ### 2.4 粗稿导入
 
@@ -139,6 +148,22 @@
 | `main.unhandled_rejection` | error | 主进程未处理的 Promise 拒绝 |
 | `error_report.queued` | error | 开启远程上报后，一条异常进入上报队列（白名单字段） |
 
+### 2.8 内置 Agent
+
+| 事件名 | 级别 | 含义 |
+| --- | --- | --- |
+| `agent.config_updated` | info | Agent 配置或密钥状态更新；仅记 `provider` 标识，不含 Base URL、模型名之外的密钥与正文 |
+| `agent.run_started` | info | 一次助手运行开始（`runId` / `sessionId` / `provider` / `model` / `promptVersion`） |
+| `agent.model_request_failed` | warn | 模型请求失败（`errorCode` / `durationMs` / `runId` / `sessionId`）；不含请求正文、API Key 与绝对路径 |
+| `agent.tool_proposed` | info | 模型提出一个工具调用（`toolName` / `risk` / `exposure`）；不含工具参数正文 |
+| `agent.tool_executed` | info | 工具执行成功（`toolName` / `durationMs`）；回填模型的工具结果经裁剪，不进日志 |
+| `agent.tool_rejected` | info | 待批准工具被人工拒绝（`toolName`）；不记录工具参数与 Diff 正文 |
+| `agent.tool_failed` | warn / error | 工具执行、参数校验或审批失败（`toolName` / `errorCode`）；不含文件正文与绝对路径 |
+| `agent.run_completed` | info | 运行正常收尾（`runId` / `sessionId` / `durationMs` / `steps` / `inputTokens` / `outputTokens`） |
+| `agent.run_cancelled` | info | 运行被用户取消（`runId` / `sessionId` / `durationMs`）；取消不是错误 |
+
+> Agent 链路隐私边界：日志字段仅允许 `traceId`、`runId`、`sessionId`、`projectId`、`scriptId`、`provider`、`model`、`toolName`、`risk`、`exposure`、`durationMs`、`steps`、`inputTokens`、`outputTokens`、`errorCode`；禁止记录剧本/分镜正文、工具参数、API Key、Base URL 中的凭据与绝对路径。
+
 ## 3. 错误码与用户文案
 
 错误码集中定义在 `src/shared/errors.ts`，按命名空间分组；面向用户的标题与可行动提示在 `application/errors/user-messages.ts` 穷尽映射。错误提示只展示错误码、短 `traceId` 与文案，不展示原始堆栈。
@@ -152,6 +177,7 @@
 | `IPC_*` | `IPC_INVALID_PAYLOAD`、`IPC_HANDLER_FAILED`、`IPC_UNAVAILABLE` |
 | `IMPORT_*` | `IMPORT_FILE_TOO_LARGE`、`IMPORT_UNSUPPORTED_FORMAT`、`IMPORT_EMPTY_FILE`、`IMPORT_INVALID_DOCX`、`IMPORT_READ_FAILED` |
 | `STORYBOARD_*` | `STORYBOARD_IMPORT_UNSUPPORTED`、`STORYBOARD_IMPORT_TOO_LARGE`、`STORYBOARD_EXPORT_FAILED` |
+| `AGENT_*` | `AGENT_DISABLED`、`AGENT_NOT_CONFIGURED`、`AGENT_AUTH_FAILED`、`AGENT_RATE_LIMITED`、`AGENT_NETWORK_FAILED`、`AGENT_REQUEST_TIMEOUT`、`AGENT_PROVIDER_INVALID_RESPONSE`、`AGENT_TOOL_INPUT_INVALID`、`AGENT_APPROVAL_STALE`、`AGENT_LIMIT_EXCEEDED`、`AGENT_SESSION_FAILED` |
 | `SYSTEM_*` | `SYSTEM_INVALID_INPUT`、`SYSTEM_PROJECT_INVALID`、`SYSTEM_UNEXPECTED` |
 
 `IMPORT_*` 触发场景：
@@ -167,6 +193,20 @@
 - `STORYBOARD_IMPORT_UNSUPPORTED`：选择的分镜导入文件扩展名不在 `.storyboard` / `.csv` / `.xlsx` 白名单（`.xlsm` 等仍拒绝），或 `.xlsx` 无法解析/无工作表（Round 10 起 xlsx 解析失败复用此码，核心诊断码为文件级 `XLSX_PARSE_FAILED`），或选择的图片扩展名不在 png / jpg / jpeg / webp 白名单。
 - `STORYBOARD_IMPORT_TOO_LARGE`：导入 `.storyboard` / CSV / `.xlsx` 文件超 2 MB；单张图片超 5 MB；图片超 40 张；图片累计超 30 MB；资产输入不合规。
 - `STORYBOARD_EXPORT_FAILED`：导出 `.storyboard` / CSV / `.xlsx` / CSV 模板写入失败（目标位置不可写等）。
+
+`AGENT_*` 触发场景：
+
+- `AGENT_DISABLED`：Agent 功能开关处于关闭状态，运行被拒绝。
+- `AGENT_NOT_CONFIGURED`：未同意隐私说明，或缺少 Base URL / 模型 / API Key，模型请求前被拒绝。
+- `AGENT_AUTH_FAILED`：Provider 返回 401 / 403，凭据无效或无权限。
+- `AGENT_RATE_LIMITED`：Provider 返回 429，请求被限流。
+- `AGENT_NETWORK_FAILED`：无法连接 Provider（网络不可达、连接被拒绝等），或响应读取失败。
+- `AGENT_REQUEST_TIMEOUT`：单次模型请求超过超时上限，或运行被终止导致的请求中断。
+- `AGENT_PROVIDER_INVALID_RESPONSE`：Provider 响应不是合法 JSON、缺少 `choices` 或格式不符合 OpenAI 兼容协议。
+- `AGENT_TOOL_INPUT_INVALID`：模型返回的工具参数不通过 Zod 校验，或不是合法 JSON。
+- `AGENT_APPROVAL_STALE`：批准写入前分镜文件已被外部修改（stamp 不一致），提议过期，未覆盖磁盘。
+- `AGENT_LIMIT_EXCEEDED`：达到最大工具调用步数，或同一时刻已有一个运行在执行。
+- `AGENT_SESSION_FAILED`：Agent 会话不存在、损坏或读写失败。
 
 ## 4. `traceId` 关联
 
@@ -207,3 +247,9 @@
 - **无新增错误码与日志事件**：分镜 PDF/Excel 导出复用 `storyboard.exported` / `storyboard.export_cancelled` / `storyboard.export_failed`（`durationMs` 等字段口径不变）；xlsx 导入复用 `storyboard.imported` / `storyboard.import_failed`（失败事件 `errorCode` 为 `STORYBOARD_IMPORT_UNSUPPORTED`）；剪贴板读取与粘贴为纯渲染层/主进程 IO，不写结构化日志、不记录剪贴板文本。`XLSX_PARSE_FAILED` 是导入文件级诊断码（`StoryboardImportDiagnostic`），不是 `AppError` 错误码。
 - **`clipboard:read-text` IPC**：入参非法按既有 `IPC_INVALID_PAYLOAD`；主进程读取异常收敛为 `IPC_HANDLER_FAILED`；日志只含 `traceId` / `errorCode`，不记录剪贴板内容。
 - **本地 MCP Server（`src/mcp`）**：不写用户数据目录、不写 `logs/*.jsonl`，所有启动错误、协议/工具错误与未处理异常只输出到 stderr；stdout 仅输出 JSON-RPC 帧。MCP 工具错误以业务错误码返回（`NOT_FOUND` / `CONFLICT` / `INVALID_INPUT` / `PARSE_FAILED` / `READ_ONLY` / `UNKNOWN_TOOL` / `FILE_EXISTS` / `WRITE_FAILED`），错误消息不得包含绝对路径或读写的文件正文（详见 `docs/spec/mcp-server.md`）。
+
+## 10. Round 11 补充
+
+- **分镜版本管理日志事件（无新增错误码）**：新增 `storyboard.version_rejected`、`storyboard.version_created`、`storyboard.version_create_failed`、`storyboard.version_deleted`、`storyboard.version_delete_failed`、`storyboard.version_restored`、`storyboard.version_restore_failed`、`storyboard.versions_failed`、`storyboard.version_read_failed`（均见 §2.3）。版本标签、版本文件名、目录与分镜正文一律不进入日志；成功事件仅含 `traceId` / `scriptId`，失败事件追加 `errorCode`。错误码复用 `SYSTEM_INVALID_INPUT`、`FS_NOT_FOUND`、`FS_READ_FAILED`、`FS_WRITE_FAILED`、`FS_INVALID_PATH`、`SAVE_BACKUP_FAILED`。
+- **分镜版本 IPC**：新增 `storyboard:versions`、`storyboard:read-version`、`storyboard:version-create`、`storyboard:version-delete`、`storyboard:version-restore`；全部 Zod `strictObject` 入参，`versionFileName` 经版本文件名白名单 refine；主进程再次校验版本文件名 + `safeJoin` 防穿越。preload 仅最小桥接 5 个方法，不暴露路径或原始文件系统能力。
+- **导出菜单收拢**：纯渲染层交互调整，不新增 IPC、错误码或日志事件；5 个菜单项复用既有导出用例与日志事件。

@@ -32,6 +32,13 @@ import {
   readStoryboardAsset as readStoryboardAssetUseCase,
 } from '@application/use-cases/storyboard/storyboard-assets';
 import { exportStoryboard as exportStoryboardUseCase } from '@application/use-cases/storyboard/export-storyboard';
+import {
+  listStoryboardVersions as listStoryboardVersionsUseCase,
+  readStoryboardVersion as readStoryboardVersionUseCase,
+  createStoryboardVersion as createStoryboardVersionUseCase,
+  deleteStoryboardVersion as deleteStoryboardVersionUseCase,
+  restoreStoryboardVersion as restoreStoryboardVersionUseCase,
+} from '@application/use-cases/storyboard/storyboard-versions';
 import type { CreateScriptOutcome } from '@application/use-cases/project/create-script';
 import type { RenameScriptOutcome } from '@application/use-cases/project/rename-script';
 import type { LoadScriptOutcome } from '@application/use-cases/script/load-script';
@@ -64,6 +71,7 @@ import type {
   StoryboardAssetPayload,
   StoryboardExportFormat,
   StoryboardExportPayload,
+  StoryboardFilePayload,
   StoryboardImagePayload,
   StoryboardImportPayload,
   StoryboardSaveAsset,
@@ -172,6 +180,30 @@ export interface UseCases {
     format: StoryboardExportFormat;
     text: string;
   }): Promise<Result<StoryboardExportPayload>>;
+  listStoryboardVersions(input: {
+    dir: string;
+    scriptId: string;
+  }): Promise<Result<readonly BackupInfo[]>>;
+  readStoryboardVersion(input: {
+    dir: string;
+    scriptId: string;
+    versionFileName: string;
+  }): Promise<Result<StoryboardFilePayload>>;
+  createStoryboardVersion(input: {
+    dir: string;
+    scriptId: string;
+    label?: string | null;
+  }): Promise<Result<BackupInfo>>;
+  deleteStoryboardVersion(input: {
+    dir: string;
+    scriptId: string;
+    versionFileName: string;
+  }): Promise<Result<null>>;
+  restoreStoryboardVersion(input: {
+    dir: string;
+    scriptId: string;
+    versionFileName: string;
+  }): Promise<Result<StoryboardFilePayload>>;
 }
 
 export interface UseCaseDeps {
@@ -386,6 +418,41 @@ export function bindUseCases(deps: UseCaseDeps): UseCases {
       const traceId = ids.nextTraceId();
       return exportStoryboardUseCase(
         { fileName, format, text, traceId },
+        { storyboards, logger, ids, clock },
+      );
+    },
+    async listStoryboardVersions({ dir, scriptId }) {
+      const traceId = ids.nextTraceId();
+      return listStoryboardVersionsUseCase(
+        { dir, scriptId, traceId },
+        { storyboards, logger, ids, clock },
+      );
+    },
+    async readStoryboardVersion({ dir, scriptId, versionFileName }) {
+      const traceId = ids.nextTraceId();
+      return readStoryboardVersionUseCase(
+        { dir, scriptId, versionFileName, traceId },
+        { storyboards, logger, ids, clock },
+      );
+    },
+    async createStoryboardVersion({ dir, scriptId, label }) {
+      const traceId = ids.nextTraceId();
+      return createStoryboardVersionUseCase(
+        { dir, scriptId, label: label ?? null, traceId },
+        { storyboards, logger, ids, clock },
+      );
+    },
+    async deleteStoryboardVersion({ dir, scriptId, versionFileName }) {
+      const traceId = ids.nextTraceId();
+      return deleteStoryboardVersionUseCase(
+        { dir, scriptId, versionFileName, traceId },
+        { storyboards, logger, ids, clock },
+      );
+    },
+    async restoreStoryboardVersion({ dir, scriptId, versionFileName }) {
+      const traceId = ids.nextTraceId();
+      return restoreStoryboardVersionUseCase(
+        { dir, scriptId, versionFileName, traceId },
         { storyboards, logger, ids, clock },
       );
     },

@@ -7,6 +7,7 @@ import {
   isSafeOpaqueId,
   isSafeScriptFileName,
   isSafeStoryboardAssetFileName,
+  isStoryboardVersionFileName,
 } from '@shared/file-name';
 
 /**
@@ -15,6 +16,7 @@ import {
  */
 
 const traceId = z.string().min(1).max(100);
+const agentId = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/, 'ID 不合法');
 const dirString = z.string().min(1).max(4096);
 const nameString = z.string().min(1).max(200);
 const scriptFileName = z.string().refine(isSafeScriptFileName, { message: '文件名不合法' });
@@ -23,6 +25,9 @@ const backupFileName = z.string().refine(isSafeBackupFileName, { message: '备�
 const versionFileName = z.string().refine(isSafeBackupFileName, { message: '版本文件名不合法' });
 const storyboardAssetFileName = z.string().refine(isSafeStoryboardAssetFileName, {
   message: '分镜图片文件名不合法',
+});
+const storyboardVersionFileName = z.string().refine(isStoryboardVersionFileName, {
+  message: '分镜版本文件名不合法',
 });
 
 const stamp = z.strictObject({
@@ -48,6 +53,17 @@ const logRecord = z.strictObject({
   durationMs: z.number().optional(),
   errorCode: z.enum(ERROR_CODES).optional(),
   err: logErrorInfo.optional(),
+  runId: z.string().optional(),
+  sessionId: z.string().optional(),
+  provider: z.string().optional(),
+  model: z.string().optional(),
+  promptVersion: z.string().optional(),
+  toolName: z.string().optional(),
+  risk: z.string().optional(),
+  exposure: z.string().optional(),
+  steps: z.number().optional(),
+  inputTokens: z.number().optional(),
+  outputTokens: z.number().optional(),
 });
 
 const rawSchemas: Record<IpcInvokeChannel, z.ZodType<unknown>> = {
@@ -157,6 +173,80 @@ const rawSchemas: Record<IpcInvokeChannel, z.ZodType<unknown>> = {
     fileName: z.string().min(1).max(255),
     format: z.enum(['storyboard', 'csv', 'xlsx']),
     text: z.string().min(1).max(8_000_000),
+    traceId,
+  }),
+  'storyboard:versions': z.strictObject({ dir: dirString, scriptId: opaqueId, traceId }),
+  'storyboard:read-version': z.strictObject({
+    dir: dirString,
+    scriptId: opaqueId,
+    versionFileName: storyboardVersionFileName,
+    traceId,
+  }),
+  'storyboard:version-create': z.strictObject({
+    dir: dirString,
+    scriptId: opaqueId,
+    label: z.string().nullable(),
+    traceId,
+  }),
+  'storyboard:version-delete': z.strictObject({
+    dir: dirString,
+    scriptId: opaqueId,
+    versionFileName: storyboardVersionFileName,
+    traceId,
+  }),
+  'storyboard:version-restore': z.strictObject({
+    dir: dirString,
+    scriptId: opaqueId,
+    versionFileName: storyboardVersionFileName,
+    traceId,
+  }),
+  'agent:config-get': z.strictObject({ traceId }),
+  'agent:config-update': z.strictObject({
+    patch: z.strictObject({
+      enabled: z.boolean().optional(),
+      baseUrl: z.string().max(2048).optional(),
+      model: z.string().max(120).optional(),
+      maxSteps: z.number().int().min(1).max(24).optional(),
+      privacyAccepted: z.boolean().optional(),
+    }),
+    traceId,
+  }),
+  'agent:secret-set': z.strictObject({ apiKey: z.string().min(1).max(4096), traceId }),
+  'agent:secret-clear': z.strictObject({ traceId }),
+  'agent:test-connection': z.strictObject({ traceId }),
+  'agent:sessions-list': z.strictObject({ projectId: agentId, traceId }),
+  'agent:session-get': z.strictObject({ projectId: agentId, sessionId: agentId, traceId }),
+  'agent:session-create': z.strictObject({
+    projectId: agentId,
+    title: z.string().max(80).nullable(),
+    traceId,
+  }),
+  'agent:session-delete': z.strictObject({ projectId: agentId, sessionId: agentId, traceId }),
+  'agent:run-start': z.strictObject({
+    projectId: agentId,
+    dir: dirString,
+    sessionId: agentId,
+    userMessage: z.string().min(1).max(8000),
+    activeContext: z
+      .strictObject({
+        view: z.enum(['script', 'storyboard']),
+        scriptFileName: z.string().nullable(),
+        scriptId: z.string().nullable(),
+        scriptTitle: z.string().nullable(),
+        sceneId: z.string().nullable(),
+        sceneHeading: z.string().nullable(),
+        storyboardTitle: z.string().nullable(),
+        storyboardExists: z.boolean(),
+        selectionText: z.string().nullable(),
+      })
+      .nullable(),
+    traceId,
+  }),
+  'agent:run-cancel': z.strictObject({ runId: agentId, traceId }),
+  'agent:approval-respond': z.strictObject({
+    runId: agentId,
+    toolCallId: z.string().min(1).max(200),
+    decision: z.enum(['approve', 'reject']),
     traceId,
   }),
   'clipboard:read-text': z.strictObject({ traceId }),

@@ -1,4 +1,5 @@
-import { app, BrowserWindow, clipboard, dialog, Menu, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, Menu, net, safeStorage, shell } from 'electron';
+import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { APP_NAME } from '@shared/constants';
 import { IPC_CHANNELS } from '@shared/ipc';
@@ -17,6 +18,13 @@ import { registerIpcHandlers, type IpcDispatcherDeps } from './ipc/handlers';
 import { createMainDraftPicker } from './import/main-draft-picker';
 import { createFsStoryboardRepository } from './storyboard/fs-storyboard-repository';
 import { buildAppMenu } from './menu/app-menu';
+import { FileSystemProjectWorkspace } from './project-workspace/fs-project-workspace';
+import { createAgentConfigStore } from './agent/config-store';
+import { createAgentSecretStore } from './agent/secret-store';
+import { createAgentSessionStore } from './agent/session-store';
+import { createAgentEventBus } from './agent/event-bus';
+import { createOpenAiCompatibleProvider } from './agent/providers/openai-compatible';
+import { createAgentRuntime, type AgentRuntime } from './agent/runtime';
 
 /**
  * 主进程组合根：初始化目录、日志、设置、仓库、导出器，注册 IPC 与应用菜单，创建主窗口。
@@ -153,6 +161,40 @@ async function bootstrap(): Promise<void> {
     fileLogger,
   });
 
+  const agentEvents = createAgentEventBus();
+  const agentConfigStore = createAgentConfigStore(path.join(userDataDir, 'agent-config.json'));
+  const agentSecretStore = createAgentSecretStore({
+    filePath: path.join(userDataDir, 'agent-secrets.json'),
+    safeStorage,
+  });
+  const agentSessionStore = createAgentSessionStore({
+    rootDir: path.join(userDataDir, 'agent', 'sessions'),
+    now: () => Date.now(),
+    newId: () => randomBytes(8).toString('hex'),
+  });
+  const agentFetch = (input: string, init?: RequestInit): Promise<Response> =>
+    net.fetch(input, init as never) as unknown as Promise<Response>;
+  const agentProvider = createOpenAiCompatibleProvider({ fetchImpl: agentFetch });
+  const agent: AgentRuntime = createAgentRuntime({
+    configStore: agentConfigStore,
+    secretStore: agentSecretStore,
+    sessionStore: agentSessionStore,
+    workspaceFactory: async (dir) => {
+      const workspace = new FileSystemProjectWorkspace(dir, false);
+      await workspace.loadProject();
+      return workspace;
+    },
+    provider: agentProvider,
+    fetchImpl: agentFetch,
+    logger: fileLogger,
+    events: agentEvents,
+    now: () => Date.now(),
+    newId: () => randomBytes(8).toString('hex'),
+  });
+  agentEvents.subscribe((event) => {
+    mainWindow?.webContents.send(IPC_CHANNELS.agentEvent, event);
+  });
+
   const deps: IpcDispatcherDeps = {
     projects,
     catalog,
@@ -173,6 +215,7 @@ async function bootstrap(): Promise<void> {
     appVersion: app.getVersion(),
     logsDir,
     userDataDir,
+    agent,
   };
   await registerIpcHandlers(deps);
 

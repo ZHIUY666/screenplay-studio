@@ -11,7 +11,12 @@ import {
   type StoryboardRailItem,
   type StoryboardWorkbenchHandle,
 } from '@renderer/features/storyboard';
+import {
+  StoryboardExportMenu,
+  type StoryboardExportAction,
+} from '@renderer/features/storyboard/export-menu';
 import type { StoryboardSaveStatus } from '@renderer/features/storyboard/storyboard-autosave';
+import { useAgentOptional } from '@renderer/features/agent/use-agent';
 import './storyboard-page.css';
 
 /** 暴露给剧本编辑台壳层的命令式接口：离开分镜页前等待落盘。 */
@@ -29,6 +34,8 @@ export interface StoryboardPageProps {
   readonly onSwitchScript: (fileName: string) => void;
   readonly onToast: (message: string, kind: 'info' | 'error') => void;
   readonly onOpenScriptScene?: ((sceneId: string) => void) | undefined;
+  /** 助手写盘期间锁定：阻止编辑交互并显示遮罩。 */
+  readonly locked?: boolean;
 }
 
 const SAVE_STATUS_TEXT: Readonly<Record<StoryboardSaveStatus, string>> = {
@@ -55,9 +62,11 @@ export const StoryboardPage = forwardRef<StoryboardPageHandle, StoryboardPagePro
       onSwitchScript,
       onToast,
       onOpenScriptScene,
+      locked = false,
     },
     ref,
   ) {
+    const agent = useAgentOptional();
     const workbenchRef = useRef<StoryboardWorkbenchHandle | null>(null);
     const mainRef = useRef<HTMLDivElement | null>(null);
 
@@ -114,6 +123,30 @@ export const StoryboardPage = forwardRef<StoryboardPageHandle, StoryboardPagePro
       workbenchRef.current?.commitTitle(draft);
     }, []);
 
+    const handleExportAction = useCallback((action: StoryboardExportAction) => {
+      const workbench = workbenchRef.current;
+      if (workbench === null) return;
+      switch (action) {
+        case 'storyboard':
+          void workbench.exportFile('storyboard');
+          break;
+        case 'xlsx':
+          void workbench.exportXlsx();
+          break;
+        case 'csv':
+          void workbench.exportFile('csv');
+          break;
+        case 'pdf':
+          workbench.exportPdf();
+          break;
+        case 'template':
+          void workbench.exportFile('template');
+          break;
+        default:
+          break;
+      }
+    }, []);
+
     return (
       <div className="sbp-page" data-testid="storyboard-page">
         <header className="sbp-topbar" role="banner">
@@ -160,6 +193,11 @@ export const StoryboardPage = forwardRef<StoryboardPageHandle, StoryboardPagePro
             />
           </div>
           <div className="sbp-topbar-actions">
+            {agent !== null ? (
+              <Button testId="agent-toggle-button" size="sm" onClick={agent.togglePanel}>
+                助手
+              </Button>
+            ) : null}
             <span className="sbp-save-status" data-testid="sb-save-status" data-status={saveStatus}>
               {SAVE_STATUS_TEXT[saveStatus]}
             </span>
@@ -185,40 +223,13 @@ export const StoryboardPage = forwardRef<StoryboardPageHandle, StoryboardPagePro
               导入分镜…
             </Button>
             <Button
-              testId="sb-export-button"
+              testId="sb-versions-button"
               size="sm"
-              onClick={() => void workbenchRef.current?.exportFile('storyboard')}
+              onClick={() => workbenchRef.current?.openVersions()}
             >
-              导出 .storyboard
+              版本管理
             </Button>
-            <Button
-              testId="sb-export-csv-button"
-              size="sm"
-              onClick={() => void workbenchRef.current?.exportFile('csv')}
-            >
-              导出 CSV
-            </Button>
-            <Button
-              testId="sb-template-button"
-              size="sm"
-              onClick={() => void workbenchRef.current?.exportFile('template')}
-            >
-              CSV 模板
-            </Button>
-            <Button
-              testId="sb-export-pdf-button"
-              size="sm"
-              onClick={() => workbenchRef.current?.exportPdf()}
-            >
-              导出 PDF
-            </Button>
-            <Button
-              testId="sb-export-xlsx-button"
-              size="sm"
-              onClick={() => void workbenchRef.current?.exportXlsx()}
-            >
-              导出 Excel
-            </Button>
+            <StoryboardExportMenu onExport={handleExportAction} />
           </div>
         </header>
 
@@ -295,6 +306,12 @@ export const StoryboardPage = forwardRef<StoryboardPageHandle, StoryboardPagePro
             {`总时长 ${formatDurationHuman(stats.totalSec)}`}
           </span>
         </footer>
+
+        {locked ? (
+          <div className="sbp-lock-overlay" data-testid="sbp-lock-overlay" role="status">
+            助手正在写入分镜，当前已锁定
+          </div>
+        ) : null}
       </div>
     );
   },
