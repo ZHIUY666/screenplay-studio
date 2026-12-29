@@ -14,6 +14,12 @@ import type {
   SaveScriptPayload,
   ScriptFilePayload,
   ScriptSummary,
+  StoryboardAssetPayload,
+  StoryboardExportPayload,
+  StoryboardFilePayload,
+  StoryboardImagePayload,
+  StoryboardImportPayload,
+  StoryboardSavePayload,
   TrashProjectPayload,
 } from '@shared/types';
 
@@ -168,6 +174,9 @@ export interface FakeBridgeOverrides {
   }) => IpcResponse<PdfExportPayload>;
   readonly exportDiagnostics?: (input: { traceId: string }) => IpcResponse<DiagnosticsExportPayload>;
   readonly updateSettings?: (patch: Partial<AppSettings>) => void;
+  readonly clipboardReadText?: (input: {
+    readonly traceId: string;
+  }) => IpcResponse<{ readonly text: string }> | Promise<IpcResponse<{ readonly text: string }>>;
 }
 
 /** 构造记录型假 bridge；未覆盖的方法返回空成功响应。 */
@@ -324,8 +333,47 @@ export function createFakeBridge(overrides: FakeBridgeOverrides = {}): {
         return overrides.draftPick ? overrides.draftPick(input) : OK(null);
       },
     },
+    storyboard: {
+      read: async (input) => {
+        record('storyboard.read', input);
+        return OK<StoryboardFilePayload | null>(null);
+      },
+      save: async (input) => {
+        record('storyboard.save', input);
+        return OK<StoryboardSavePayload>({
+          fileName: 'sb_fake.storyboard',
+          stamp: { mtimeMs: 1, size: 2 },
+          backupFileName: null,
+          savedAtMs: 0,
+        });
+      },
+      readAsset: async (input) => {
+        record('storyboard.readAsset', input);
+        return OK<StoryboardAssetPayload>({ mimeType: 'image/png', base64: '' });
+      },
+      pickImport: async (input) => {
+        record('storyboard.pickImport', input);
+        return OK<StoryboardImportPayload | null>(null);
+      },
+      pickImage: async (input) => {
+        record('storyboard.pickImage', input);
+        return OK<StoryboardImagePayload | null>(null);
+      },
+      export: async (input) => {
+        record('storyboard.export', input);
+        return OK<StoryboardExportPayload>({ filePath: null });
+      },
+    },
     events: {
       onMenuCommand: () => () => undefined,
+    },
+    clipboard: {
+      readText: async (input) => {
+        record('clipboard.readText', input);
+        return overrides.clipboardReadText
+          ? overrides.clipboardReadText(input)
+          : OK({ text: '' });
+      },
     },
   };
 

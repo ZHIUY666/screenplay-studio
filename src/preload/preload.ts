@@ -49,6 +49,14 @@ const bridge: ScreenplayBridge = {
   draft: {
     pick: (input) => ipcRenderer.invoke(IPC_CHANNELS.draftPick, input),
   },
+  storyboard: {
+    read: (input) => ipcRenderer.invoke(IPC_CHANNELS.storyboardRead, input),
+    save: (input) => ipcRenderer.invoke(IPC_CHANNELS.storyboardSave, input),
+    readAsset: (input) => ipcRenderer.invoke(IPC_CHANNELS.storyboardReadAsset, input),
+    pickImport: (input) => ipcRenderer.invoke(IPC_CHANNELS.storyboardPickImport, input),
+    pickImage: (input) => ipcRenderer.invoke(IPC_CHANNELS.storyboardPickImage, input),
+    export: (input) => ipcRenderer.invoke(IPC_CHANNELS.storyboardExport, input),
+  },
   events: {
     onMenuCommand: (listener) => {
       const handler = (_event: IpcRendererEvent, commandId: unknown): void => {
@@ -57,6 +65,9 @@ const bridge: ScreenplayBridge = {
       ipcRenderer.on(IPC_CHANNELS.menuCommand, handler);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.menuCommand, handler);
     },
+  },
+  clipboard: {
+    readText: (input) => ipcRenderer.invoke(IPC_CHANNELS.clipboardReadText, input),
   },
 };
 

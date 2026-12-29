@@ -101,6 +101,16 @@ export function XIcon(props: IconProps) {
   );
 }
 
+/** 左箭头：返回上一页。 */
+export function ArrowLeftIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m12 19-7-7 7-7" />
+      <path d="M19 12H5" />
+    </Svg>
+  );
+}
+
 /** 警告 / 错误提示三角。 */
 export function AlertIcon(props: IconProps) {
   return (

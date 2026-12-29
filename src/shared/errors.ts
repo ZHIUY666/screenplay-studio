@@ -1,6 +1,6 @@
 /**
  * 错误码与 AppError —— 唯一权威定义。
- * 命名空间：FORMAT_ / FS_ / SAVE_ / EXPORT_ / IPC_ / SYSTEM_ / IMPORT_。
+ * 命名空间：FORMAT_ / FS_ / SAVE_ / EXPORT_ / IPC_ / IMPORT_ / STORYBOARD_ / SYSTEM_。
  * 面向用户的文案与重试语义在 `application/errors/user-messages.ts` 中按此表穷尽映射。
  */
 
@@ -42,6 +42,10 @@ export const ERROR_CODES = [
   'IMPORT_EMPTY_FILE',
   'IMPORT_INVALID_DOCX',
   'IMPORT_READ_FAILED',
+  // STORYBOARD_* —— 分镜文件导入 / 导出
+  'STORYBOARD_IMPORT_UNSUPPORTED',
+  'STORYBOARD_IMPORT_TOO_LARGE',
+  'STORYBOARD_EXPORT_FAILED',
   // SYSTEM_* —— 输入校验与意外异常
   'SYSTEM_INVALID_INPUT',
   'SYSTEM_PROJECT_INVALID',

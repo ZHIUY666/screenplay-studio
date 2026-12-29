@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, Menu, shell } from 'electron';
 import path from 'node:path';
 import { APP_NAME } from '@shared/constants';
 import { IPC_CHANNELS } from '@shared/ipc';
@@ -15,6 +15,7 @@ import { createPrintPdfExporter } from './export/print-pdf-exporter';
 import { createDiagnosticsExporter } from './export/diagnostics-exporter';
 import { registerIpcHandlers, type IpcDispatcherDeps } from './ipc/handlers';
 import { createMainDraftPicker } from './import/main-draft-picker';
+import { createFsStoryboardRepository } from './storyboard/fs-storyboard-repository';
 import { buildAppMenu } from './menu/app-menu';
 
 /**
@@ -128,6 +129,7 @@ async function bootstrap(): Promise<void> {
   attachCrashHandlers(fileLogger);
 
   const projects = createFsProjectRepository({ clock: systemClock, ids: createSystemIdGenerator() });
+  const storyboards = createFsStoryboardRepository({ clock: systemClock });
   const registry = createProjectRegistryStore(path.join(userDataDir, 'projects.json'));
   const catalog = createFsProjectCatalog({
     registry,
@@ -159,7 +161,14 @@ async function bootstrap(): Promise<void> {
     settings,
     pdfExporter,
     diagnosticsExporter,
+    storyboards,
     chooseDirectory,
+    readClipboardText: async () => {
+      // 自动化测试可经环境变量注入剪贴板文本，避免依赖真实系统剪贴板。
+      const e2eClipboard = process.env.SCREENPLAY_E2E_CLIPBOARD_TEXT;
+      if (e2eClipboard !== undefined) return e2eClipboard;
+      return clipboard.readText();
+    },
     draftPicker: createMainDraftPicker({ dialog, getMainWindow: () => mainWindow }),
     appVersion: app.getVersion(),
     logsDir,

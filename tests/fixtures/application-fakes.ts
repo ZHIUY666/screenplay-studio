@@ -20,6 +20,7 @@ import type {
   RenameScriptRepoInput,
   SaveScriptRepoInput,
 } from '@application/ports/project-repository';
+import type { StoryboardRepository } from '@application/ports/storyboard-repository';
 import { createAppError } from '@application/errors/app-error';
 import type { AppError, ErrorCode } from '@shared/errors';
 import type {
@@ -33,6 +34,14 @@ import type {
   PdfExportPayload,
   Result,
   ScriptSummary,
+  StoryboardAssetPayload,
+  StoryboardExportFormat,
+  StoryboardExportPayload,
+  StoryboardFilePayload,
+  StoryboardImagePayload,
+  StoryboardImportPayload,
+  StoryboardSaveAsset,
+  StoryboardSavePayload,
   TrashProjectPayload,
 } from '@shared/types';
 import { err, ok } from '@shared/types';
@@ -78,6 +87,8 @@ export class SequentialIdGenerator implements IdGenerator {
   private projectCount = 0;
   private scriptCount = 0;
   private elementCount = 0;
+  private storyboardCount = 0;
+  private shotCount = 0;
   private traceCount = 0;
 
   nextProjectId(): string {
@@ -93,6 +104,16 @@ export class SequentialIdGenerator implements IdGenerator {
   nextElementId(kind: string): string {
     this.elementCount += 1;
     return `${kind}_${this.elementCount}`;
+  }
+
+  nextStoryboardId(): string {
+    this.storyboardCount += 1;
+    return `sb_${this.storyboardCount}`;
+  }
+
+  nextShotId(): string {
+    this.shotCount += 1;
+    return `sh_${this.shotCount}`;
   }
 
   nextTraceId(): string {
@@ -197,6 +218,126 @@ export class FakeProjectRepository implements ProjectRepository {
 
   deleteVersion(input: DeleteVersionRepoInput): Promise<Result<null>> {
     return this.dispatch('deleteVersion', input, () => ok(null));
+  }
+
+  /** 取某方法最近一次调用入参（测试断言用）。 */
+  lastInput<T = unknown>(method: string): T {
+    const last = [...this.calls].reverse().find((c) => c.method === method);
+    if (last === undefined) throw new Error(`仓库未被调用：${method}`);
+    return last.input as T;
+  }
+
+  callCount(method: string): number {
+    return this.calls.filter((c) => c.method === method).length;
+  }
+}
+
+/** 内存版分镜仓库：记录每次调用入参，单方法可注入定制结果。 */
+export class FakeStoryboardRepository implements StoryboardRepository {
+  readonly calls: FakeRepoCall[] = [];
+  stamp: FileStamp = { mtimeMs: 100, size: 42 };
+
+  readonly handlers: {
+    readStoryboard?: (input: {
+      readonly dir: string;
+      readonly scriptId: string;
+      readonly traceId: string;
+    }) => Promise<Result<StoryboardFilePayload | null>>;
+    saveStoryboard?: (input: {
+      readonly dir: string;
+      readonly scriptId: string;
+      readonly text: string;
+      readonly expectedStamp: FileStamp | null;
+      readonly allowOverwrite: boolean;
+      readonly createBackup: boolean;
+      readonly assets: readonly StoryboardSaveAsset[];
+      readonly traceId: string;
+    }) => Promise<Result<StoryboardSavePayload>>;
+    readAsset?: (input: {
+      readonly dir: string;
+      readonly scriptId: string;
+      readonly assetFileName: string;
+      readonly traceId: string;
+    }) => Promise<Result<StoryboardAssetPayload>>;
+    pickImport?: (input: { readonly traceId: string }) => Promise<Result<StoryboardImportPayload | null>>;
+    pickImage?: (input: {
+      readonly dir: string;
+      readonly scriptId: string;
+      readonly shotId: string;
+      readonly traceId: string;
+    }) => Promise<Result<StoryboardImagePayload | null>>;
+    exportStoryboard?: (input: {
+      readonly fileName: string;
+      readonly format: StoryboardExportFormat;
+      readonly text: string;
+      readonly traceId: string;
+    }) => Promise<Result<StoryboardExportPayload>>;
+  } = {};
+
+  private async dispatch<T>(method: string, input: unknown, fallback: () => T): Promise<T> {
+    this.calls.push({ method, input });
+    const handlers = this.handlers as Record<string, (handlerInput: unknown) => Promise<unknown>>;
+    const handler = handlers[method];
+    return handler === undefined ? fallback() : (handler(input) as Promise<T>);
+  }
+
+  readStoryboard(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly traceId: string;
+  }): Promise<Result<StoryboardFilePayload | null>> {
+    return this.dispatch('readStoryboard', input, () => ok(null));
+  }
+
+  saveStoryboard(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly text: string;
+    readonly expectedStamp: FileStamp | null;
+    readonly allowOverwrite: boolean;
+    readonly createBackup: boolean;
+    readonly assets: readonly StoryboardSaveAsset[];
+    readonly traceId: string;
+  }): Promise<Result<StoryboardSavePayload>> {
+    return this.dispatch('saveStoryboard', input, () =>
+      ok({
+        fileName: `${input.scriptId}.storyboard`,
+        stamp: this.stamp,
+        backupFileName: null,
+        savedAtMs: 0,
+      }),
+    );
+  }
+
+  readAsset(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly assetFileName: string;
+    readonly traceId: string;
+  }): Promise<Result<StoryboardAssetPayload>> {
+    return this.dispatch('readAsset', input, () => ok({ mimeType: 'image/png', base64: '' }));
+  }
+
+  pickImport(input: { readonly traceId: string }): Promise<Result<StoryboardImportPayload | null>> {
+    return this.dispatch('pickImport', input, () => ok(null));
+  }
+
+  pickImage(input: {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly shotId: string;
+    readonly traceId: string;
+  }): Promise<Result<StoryboardImagePayload | null>> {
+    return this.dispatch('pickImage', input, () => ok(null));
+  }
+
+  exportStoryboard(input: {
+    readonly fileName: string;
+    readonly format: StoryboardExportFormat;
+    readonly text: string;
+    readonly traceId: string;
+  }): Promise<Result<StoryboardExportPayload>> {
+    return this.dispatch('exportStoryboard', input, () => ok({ filePath: null }));
   }
 
   /** 取某方法最近一次调用入参（测试断言用）。 */

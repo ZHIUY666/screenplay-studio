@@ -2,6 +2,7 @@ import type { Logger } from '@application/ports/logger';
 import { createAppError } from '@application/errors';
 import type { Screenplay } from '@core/model/screenplay';
 import { createEmptyScreenplay } from '@core/model/screenplay';
+import type { Storyboard } from '@core/storyboard/types';
 import { ok, err, type Result, type ScriptSummary } from '@shared/types';
 import type { ScreenplayBridge } from '@shared/bridge';
 import type { AppError } from '@shared/errors';
@@ -11,6 +12,17 @@ import type { UseCases } from '@renderer/services/use-cases';
 import { createFakeBridge, type FakeBridgeOverrides } from './fake-bridge';
 
 export const TEST_SCREENPLAY: Screenplay = createEmptyScreenplay({ id: 'sp_test', title: '测试剧本' });
+
+const FAKE_STORYBOARD: Storyboard = {
+  format: 'storyboard',
+  version: 1,
+  id: 'sb_fake',
+  scriptId: 'sp_test',
+  scriptTitle: '测试剧本',
+  title: '测试剧本 分镜',
+  updatedAtMs: 0,
+  shots: [],
+};
 
 const TRACE = 'tr_test';
 
@@ -108,6 +120,27 @@ function defaultUseCases(bridge: ScreenplayBridge): UseCases {
       return ok({ filePath: null });
     },
     async exportDiagnostics() {
+      return ok({ filePath: null });
+    },
+    async loadStoryboard() {
+      return ok({ status: 'empty', storyboard: FAKE_STORYBOARD, stamp: null });
+    },
+    async saveStoryboard() {
+      return ok({ fileName: 'sp_test.storyboard', stamp: { mtimeMs: 1, size: 2 }, backupFileName: null, savedAtMs: 0 });
+    },
+    async pickStoryboardImport() {
+      return ok(null);
+    },
+    async confirmStoryboardImport() {
+      return ok({ fileName: 'sp_test.storyboard', stamp: { mtimeMs: 1, size: 2 }, backupFileName: null, savedAtMs: 0 });
+    },
+    async pickStoryboardImage() {
+      return ok(null);
+    },
+    async readStoryboardAsset() {
+      return ok({ mimeType: 'image/png', base64: '' });
+    },
+    async exportStoryboard() {
       return ok({ filePath: null });
     },
   };

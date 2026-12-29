@@ -23,6 +23,7 @@ const distDir = path.join(root, 'dist');
 await assertFile(path.join(distDir, 'main', 'main.cjs'), '主进程');
 await assertFile(path.join(distDir, 'preload', 'preload.cjs'), 'preload');
 await assertFile(path.join(distDir, 'renderer', 'index.html'), 'renderer');
+await assertFile(path.join(distDir, 'mcp', 'server.cjs'), 'MCP');
 
 const electronDir = path.join(root, 'node_modules', 'electron', 'dist');
 const sourceExeName = process.platform === 'win32' ? 'electron.exe' : 'electron';

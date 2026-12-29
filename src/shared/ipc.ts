@@ -14,6 +14,14 @@ import type {
   SaveScriptPayload,
   ScriptFilePayload,
   ScriptSummary,
+  StoryboardAssetPayload,
+  StoryboardExportFormat,
+  StoryboardExportPayload,
+  StoryboardFilePayload,
+  StoryboardImagePayload,
+  StoryboardImportPayload,
+  StoryboardSaveAsset,
+  StoryboardSavePayload,
   TrashProjectPayload,
 } from './types';
 
@@ -48,6 +56,14 @@ export const IPC_CHANNELS = {
   dialogChooseDirectory: 'dialog:choose-directory',
   /** 选择并读取粗稿文件（txt/md/docx）；用户取消返回 null。 */
   draftPick: 'draft:pick',
+  storyboardRead: 'storyboard:read',
+  storyboardSave: 'storyboard:save',
+  storyboardReadAsset: 'storyboard:read-asset',
+  storyboardPickImport: 'storyboard:pick-import',
+  storyboardPickImage: 'storyboard:pick-image',
+  storyboardExport: 'storyboard:export',
+  /** 读取系统剪贴板纯文本（主进程 Electron clipboard；E2E 可经 SCREENPLAY_E2E_CLIPBOARD_TEXT 覆盖）。 */
+  clipboardReadText: 'clipboard:read-text',
   /** 主进程 → 渲染进程：应用菜单/快捷键触发命令。payload 为 CommandId 字符串。 */
   menuCommand: 'menu:command',
 } as const;
@@ -121,6 +137,41 @@ export interface IpcRequestMap {
   'settings:update': { readonly patch: Readonly<Partial<AppSettings>>; readonly traceId: string };
   'dialog:choose-directory': { readonly title: string; readonly traceId: string };
   'draft:pick': { readonly traceId: string };
+  'storyboard:read': {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly traceId: string;
+  };
+  'storyboard:save': {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly text: string;
+    readonly expectedStamp: FileStamp | null;
+    readonly allowOverwrite: boolean;
+    readonly createBackup: boolean;
+    readonly assets: readonly StoryboardSaveAsset[];
+    readonly traceId: string;
+  };
+  'storyboard:read-asset': {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly assetFileName: string;
+    readonly traceId: string;
+  };
+  'storyboard:pick-import': { readonly traceId: string };
+  'storyboard:pick-image': {
+    readonly dir: string;
+    readonly scriptId: string;
+    readonly shotId: string;
+    readonly traceId: string;
+  };
+  'storyboard:export': {
+    readonly fileName: string;
+    readonly format: StoryboardExportFormat;
+    readonly text: string;
+    readonly traceId: string;
+  };
+  'clipboard:read-text': { readonly traceId: string };
 }
 
 export interface IpcResponseMap {
@@ -149,6 +200,13 @@ export interface IpcResponseMap {
   'settings:update': AppSettings;
   'dialog:choose-directory': { readonly path: string | null };
   'draft:pick': DraftFilePayload | null;
+  'storyboard:read': StoryboardFilePayload | null;
+  'storyboard:save': StoryboardSavePayload;
+  'storyboard:read-asset': StoryboardAssetPayload;
+  'storyboard:pick-import': StoryboardImportPayload | null;
+  'storyboard:pick-image': StoryboardImagePayload | null;
+  'storyboard:export': StoryboardExportPayload;
+  'clipboard:read-text': { readonly text: string };
 }
 
 /** 统一响应封套：成功带 value，失败带结构化 error（不含堆栈）。 */
@@ -248,6 +306,34 @@ export interface IpcContractMap {
   [IPC_CHANNELS.draftPick]: {
     req: IpcRequestMap['draft:pick'];
     res: IpcResponseMap['draft:pick'];
+  };
+  [IPC_CHANNELS.storyboardRead]: {
+    req: IpcRequestMap['storyboard:read'];
+    res: IpcResponseMap['storyboard:read'];
+  };
+  [IPC_CHANNELS.storyboardSave]: {
+    req: IpcRequestMap['storyboard:save'];
+    res: IpcResponseMap['storyboard:save'];
+  };
+  [IPC_CHANNELS.storyboardReadAsset]: {
+    req: IpcRequestMap['storyboard:read-asset'];
+    res: IpcResponseMap['storyboard:read-asset'];
+  };
+  [IPC_CHANNELS.storyboardPickImport]: {
+    req: IpcRequestMap['storyboard:pick-import'];
+    res: IpcResponseMap['storyboard:pick-import'];
+  };
+  [IPC_CHANNELS.storyboardPickImage]: {
+    req: IpcRequestMap['storyboard:pick-image'];
+    res: IpcResponseMap['storyboard:pick-image'];
+  };
+  [IPC_CHANNELS.storyboardExport]: {
+    req: IpcRequestMap['storyboard:export'];
+    res: IpcResponseMap['storyboard:export'];
+  };
+  [IPC_CHANNELS.clipboardReadText]: {
+    req: IpcRequestMap['clipboard:read-text'];
+    res: IpcResponseMap['clipboard:read-text'];
   };
 }
 

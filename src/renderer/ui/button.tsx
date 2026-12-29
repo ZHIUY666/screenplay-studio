@@ -13,6 +13,8 @@ export interface ButtonProps {
   readonly size?: ButtonSize;
   /** 追加到按钮上的额外类名，用于页面级微调；不含公共原语类。 */
   readonly className?: string;
+  /** 原生 `title` 提示（快捷键说明等）。 */
+  readonly title?: string;
   readonly children: ReactNode;
 }
 
@@ -31,6 +33,7 @@ export function Button({
   type = 'button',
   size = 'md',
   className,
+  title,
   children,
 }: ButtonProps) {
   const classes = ['btn', `btn-${kind}`, SIZE_CLASS[size]];
@@ -41,6 +44,7 @@ export function Button({
       data-testid={testId}
       data-kind={kind}
       disabled={disabled}
+      title={title}
       onClick={onClick}
       className={classes.filter(Boolean).join(' ')}
     >

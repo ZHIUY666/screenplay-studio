@@ -2,7 +2,12 @@ import { z } from 'zod';
 import type { IpcInvokeChannel, IpcRequestMap } from '@shared/ipc';
 import { ERROR_CODES } from '@shared/errors';
 import { LOG_BATCH_MAX } from '@shared/constants';
-import { isSafeBackupFileName, isSafeOpaqueId, isSafeScriptFileName } from '@shared/file-name';
+import {
+  isSafeBackupFileName,
+  isSafeOpaqueId,
+  isSafeScriptFileName,
+  isSafeStoryboardAssetFileName,
+} from '@shared/file-name';
 
 /**
  * IPC 入参 Zod 契约：与 `@shared/ipc` 的请求类型同源，编译期覆盖全部 invoke 通道。
@@ -16,6 +21,9 @@ const scriptFileName = z.string().refine(isSafeScriptFileName, { message: '文�
 const opaqueId = z.string().refine(isSafeOpaqueId, { message: 'ID 不合法' });
 const backupFileName = z.string().refine(isSafeBackupFileName, { message: '备份文件名不合法' });
 const versionFileName = z.string().refine(isSafeBackupFileName, { message: '版本文件名不合法' });
+const storyboardAssetFileName = z.string().refine(isSafeStoryboardAssetFileName, {
+  message: '分镜图片文件名不合法',
+});
 
 const stamp = z.strictObject({
   // 非负有限数即可（仓库层已归一化为整数毫秒）；仍拒绝负数 / NaN / Infinity。
@@ -114,6 +122,44 @@ const rawSchemas: Record<IpcInvokeChannel, z.ZodType<unknown>> = {
   }),
   'dialog:choose-directory': z.strictObject({ title: z.string().min(1).max(100), traceId }),
   'draft:pick': z.strictObject({ traceId }),
+  'storyboard:read': z.strictObject({ dir: dirString, scriptId: opaqueId, traceId }),
+  'storyboard:save': z.strictObject({
+    dir: dirString,
+    scriptId: opaqueId,
+    text: z.string().max(8_000_000),
+    expectedStamp: stamp.nullable(),
+    allowOverwrite: z.boolean(),
+    createBackup: z.boolean(),
+    assets: z
+      .array(
+        z.strictObject({
+          fileName: storyboardAssetFileName,
+          base64: z.string().min(1).max(7_000_000),
+        }),
+      )
+      .max(40),
+    traceId,
+  }),
+  'storyboard:read-asset': z.strictObject({
+    dir: dirString,
+    scriptId: opaqueId,
+    assetFileName: storyboardAssetFileName,
+    traceId,
+  }),
+  'storyboard:pick-import': z.strictObject({ traceId }),
+  'storyboard:pick-image': z.strictObject({
+    dir: dirString,
+    scriptId: opaqueId,
+    shotId: opaqueId,
+    traceId,
+  }),
+  'storyboard:export': z.strictObject({
+    fileName: z.string().min(1).max(255),
+    format: z.enum(['storyboard', 'csv', 'xlsx']),
+    text: z.string().min(1).max(8_000_000),
+    traceId,
+  }),
+  'clipboard:read-text': z.strictObject({ traceId }),
 };
 
 /** 编译期覆盖全部 invoke 通道；Zod 可选字段的输出类型与 exactOptional 目标类型存在方差差异，这里统一收敛。 */

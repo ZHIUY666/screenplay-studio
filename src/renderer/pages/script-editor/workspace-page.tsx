@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createAppError } from '@application/errors';
 import {
   createAutosaveController,
@@ -76,6 +76,10 @@ import {
   type EditorSelectionInfo,
 } from '@renderer/features/script-editor';
 import { SceneNavigator } from '@renderer/features/script-editor/components/SceneNavigator';
+import {
+  StoryboardPage,
+  type StoryboardPageHandle,
+} from '@renderer/pages/storyboard/storyboard-page';
 import { WritingStatsPanel } from '@renderer/features/project/writing-stats-panel';
 import './workspace.css';
 
@@ -153,6 +157,9 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
   const [sceneNavOpen, setSceneNavOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
+  const [workspaceMode, setWorkspaceMode] = useState<'script' | 'storyboard'>('script');
+  const storyboardPageRef = useRef<StoryboardPageHandle | null>(null);
+  const workspaceModeRef = useRef(workspaceMode);
   const [fontScale, setFontScale] = useState<EditorFontScale>(() => readFontScale());
   const [dailyGoal, setDailyGoal] = useState<number>(() => readDailyGoal());
   const [dailyRecord, setDailyRecord] = useState<DailyWritingRecord>(() => readDailyWriting());
@@ -246,8 +253,49 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     [services, dir, projectId, refreshScripts],
   );
 
+  /** 离开分镜页前先落盘；仍有未保存 / 冲突内容则阻止切换。 */
+  const flushStoryboardGate = useCallback(async (): Promise<boolean> => {
+    if (workspaceModeRef.current !== 'storyboard' || storyboardPageRef.current === null)
+      return true;
+    const saved = await storyboardPageRef.current.flush();
+    if (!saved) {
+      pushToast('分镜尚未保存，已取消切换', 'error');
+      return false;
+    }
+    return true;
+  }, [pushToast]);
+
+  /** 分镜页返回剧本编辑台：先落盘分镜，失败则留在分镜页。 */
+  const handleBackToScript = useCallback(async () => {
+    const ready = await flushStoryboardGate();
+    if (!ready) return;
+    setWorkspaceMode('script');
+  }, [flushStoryboardGate]);
+
+  /** 从分镜面板跳回剧本并定位到指定场次；先落盘分镜，编辑器挂载后重试滚动定位。 */
+  const handleOpenScriptScene = useCallback(
+    async (sceneId: string) => {
+      const ready = await flushStoryboardGate();
+      if (!ready) return;
+      setWorkspaceMode('script');
+      let attempts = 0;
+      const scroll = () => {
+        if (editorRef.current !== null) {
+          editorRef.current.scrollToElement(sceneId, true);
+          return;
+        }
+        attempts += 1;
+        if (attempts < 10) window.requestAnimationFrame(scroll);
+      };
+      window.requestAnimationFrame(scroll);
+    },
+    [flushStoryboardGate],
+  );
+
   const openScript = useCallback(
     async (fileName: string) => {
+      const storyboardReady = await flushStoryboardGate();
+      if (!storyboardReady) return;
       disposeAutosave();
       resetVersionsState();
       dispatch({ type: 'SET_LOADING', loading: true });
@@ -318,6 +366,7 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     [
       disposeAutosave,
       resetVersionsState,
+      flushStoryboardGate,
       dispatch,
       services,
       dir,
@@ -378,7 +427,12 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     writeDailyGoal(normalized);
   }, []);
 
-  const toggleFocusMode = useCallback(() => setFocusMode((prev) => !prev), []);
+  const toggleFocusMode = useCallback(() => {
+    setFocusMode((prev) => {
+      if (!prev) setWorkspaceMode('script');
+      return !prev;
+    });
+  }, []);
   const exitFocusMode = useCallback(() => setFocusMode(false), []);
 
   const retrySave = useCallback(() => {
@@ -413,23 +467,29 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
       if (activeRef.current?.fileName === target) return;
       const ready = await prepareToLeaveCurrent();
       if (ready === 'blocked') return;
+      const storyboardReady = await flushStoryboardGate();
+      if (!storyboardReady) return;
       if (window.innerWidth < NARROW_WIDTH_PX) setDrawerOpen(false);
       await openScript(target);
     },
-    [prepareToLeaveCurrent, openScript],
+    [prepareToLeaveCurrent, flushStoryboardGate, openScript],
   );
 
   const handleOpenOtherProject = useCallback(async () => {
     const ready = await prepareToLeaveCurrent();
     if (ready === 'blocked') return;
+    const storyboardReady = await flushStoryboardGate();
+    if (!storyboardReady) return;
     onOpenOtherProject();
-  }, [prepareToLeaveCurrent, onOpenOtherProject]);
+  }, [prepareToLeaveCurrent, flushStoryboardGate, onOpenOtherProject]);
 
   const handleExitProject = useCallback(async () => {
     const ready = await prepareToLeaveCurrent();
     if (ready === 'blocked') return;
+    const storyboardReady = await flushStoryboardGate();
+    if (!storyboardReady) return;
     onExit();
-  }, [prepareToLeaveCurrent, onExit]);
+  }, [prepareToLeaveCurrent, flushStoryboardGate, onExit]);
 
   // ---- 新建 / 重命名 / 删除 ----
 
@@ -879,11 +939,13 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     async (summary: ManagedProjectSummary) => {
       const ready = await prepareToLeaveCurrent();
       if (ready === 'blocked') return;
+      const storyboardReady = await flushStoryboardGate();
+      if (!storyboardReady) return;
       const opened = await services.useCases.openProject({ dir: summary.dir });
       if (opened.ok) dispatch({ type: 'ENTER_PROJECT', project: opened.value });
       else pushToast(opened.error.message, 'error');
     },
-    [prepareToLeaveCurrent, services, dispatch, pushToast],
+    [prepareToLeaveCurrent, flushStoryboardGate, services, dispatch, pushToast],
   );
 
   const handleRevealProject = useCallback(async () => {
@@ -1036,11 +1098,14 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     return () => window.removeEventListener('beforeunload', handler);
   }, [state.saveStatus]);
 
-  useEffect(() => () => disposeAutosave(), [disposeAutosave]);
-
-  useEffect(() => {
+  // 用 layout effect 同步最新值：DOM 提交后立即生效，
+  // 避免刚打开剧本 / 切换模式就立刻点击版本管理等按钮时异步回调读到旧 ref。
+  useLayoutEffect(() => {
     activeRef.current = active;
-  }, [active]);
+    workspaceModeRef.current = workspaceMode;
+  }, [active, workspaceMode]);
+
+  useEffect(() => () => disposeAutosave(), [disposeAutosave]);
 
   // 待处理导航：进入项目后自动打开指定剧本 / 新建剧本对话框，消费后清空。
   // 打开剧本会驱动编辑器挂载与 store 状态更新，属于进入项目后的一次性导航副作用，
@@ -1097,6 +1162,31 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
   if (project === null) return null;
 
   const repairView = active !== null && active.repair !== null;
+  const modeDisabled = active === null || active.repair !== null || active.scriptId === '';
+  const effectiveMode = modeDisabled ? 'script' : workspaceMode;
+
+  if (effectiveMode === 'storyboard' && active !== null && !repairView) {
+    return (
+      <>
+        <StoryboardPage
+          ref={storyboardPageRef}
+          active={active}
+          screenplay={screenplay ?? active.initialScreenplay}
+          scripts={state.scripts}
+          dir={dir}
+          projectName={project.project.name}
+          onBack={() => void handleBackToScript()}
+          onSwitchScript={(fileName) => void handleSwitchScript(fileName)}
+          onToast={pushToast}
+          onOpenScriptScene={handleOpenScriptScene}
+        />
+        <ToastQueue
+          toasts={state.toasts}
+          onDismiss={(id) => dispatch({ type: 'DISMISS_TOAST', id })}
+        />
+      </>
+    );
+  }
 
   const moreEntries: MenuEntry[] = [
     { id: 'save-now-button', label: '立即保存', testId: 'save-now-button' },
@@ -1323,6 +1413,14 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
             onRetry={retrySave}
             onOpenConflict={() => dispatch({ type: 'SET_DIALOG', dialog: 'conflict' })}
           />
+          <Button
+            testId="storyboard-entry-button"
+            size="sm"
+            disabled={modeDisabled}
+            onClick={() => setWorkspaceMode('storyboard')}
+          >
+            分镜
+          </Button>
           <button
             type="button"
             data-testid="scene-nav-toggle-button"
@@ -1486,7 +1584,7 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
             </EditorErrorBoundary>
           )}
 
-          {state.previewVisible && layout !== null ? (
+          {effectiveMode === 'script' && state.previewVisible && layout !== null ? (
             <div className="preview-area">
               <PaginatedPreview layout={layout} preset={US_FEATURE_PRESET} />
             </div>

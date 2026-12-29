@@ -1,4 +1,5 @@
 import type { Project } from '@core/model/project';
+import type { StoryboardImageMime } from '@core/storyboard/types';
 import type { AppError, ErrorCode } from './errors';
 
 /** Result 形状：预期失败一律通过返回值表达，不用异常。 */
@@ -183,4 +184,66 @@ export interface LogEventInput {
   readonly durationMs?: number;
   readonly errorCode?: ErrorCode;
   readonly err?: LogErrorInfo;
+}
+
+/** `storyboard:read` 的响应值：分镜原生文件内容与版本戳；文件不存在时为 null。 */
+export interface StoryboardFilePayload {
+  readonly fileName: string;
+  readonly text: string;
+  readonly stamp: FileStamp;
+}
+
+/** `storyboard:save` 入参中的镜头图片资产：基础文件名 + base64 内容。 */
+export interface StoryboardSaveAsset {
+  readonly fileName: string;
+  readonly base64: string;
+}
+
+/** `storyboard:save` 的响应值。 */
+export interface StoryboardSavePayload {
+  readonly fileName: string;
+  readonly stamp: FileStamp;
+  readonly backupFileName: string | null;
+  readonly savedAtMs: number;
+}
+
+/** `storyboard:read-asset` 的响应值：图片 MIME 与 base64 内容。 */
+export interface StoryboardAssetPayload {
+  readonly mimeType: StoryboardImageMime;
+  readonly base64: string;
+}
+
+/** `storyboard:pick-image` 的响应值：落盘后的资产文件名、MIME、base64 与字节数。 */
+export interface StoryboardImagePayload {
+  readonly assetFileName: string;
+  readonly mimeType: StoryboardImageMime;
+  readonly base64: string;
+  readonly sizeBytes: number;
+}
+
+/** 分镜导入 / 导出支持的格式：原生 `.storyboard`、CSV 与 Excel `.xlsx`。 */
+export type StoryboardExportFormat = 'storyboard' | 'csv' | 'xlsx';
+
+/** 外部分镜导入时随文件一并收集的同目录图片。 */
+export interface StoryboardImportImage {
+  /** 同目录图片文件名（basename，作为 imageRef 匹配键）。 */
+  readonly ref: string;
+  readonly mimeType: StoryboardImageMime;
+  readonly base64: string;
+  readonly sizeBytes: number;
+}
+
+/** `storyboard:pick-import` 的响应值：源文件内容与同目录图片集合；取消时为 null。 */
+export interface StoryboardImportPayload {
+  /** 仅基础文件名（不含目录）。 */
+  readonly fileName: string;
+  readonly format: StoryboardExportFormat;
+  readonly text: string;
+  readonly sizeBytes: number;
+  readonly images: readonly StoryboardImportImage[];
+}
+
+/** `storyboard:export` 的响应值：导出文件绝对路径；null 表示用户取消（取消不是错误）。 */
+export interface StoryboardExportPayload {
+  readonly filePath: string | null;
 }

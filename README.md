@@ -18,6 +18,9 @@
 - **粗稿导入（Round 4）**：从 txt / md / docx 粗稿文件解析六类元素，预览核对类型、删行、改标题后落盘；重名自动追加 -2 / -3 不覆盖，导入成功后自动打开新剧本；默认离线，不发起网络请求。
 - **版本管理与自动保存优化（Round 5 / Round 7）**：仅真实修改才触发自动保存（打开/查看/切换预览不写盘）；每次保存只保留唯一一份自动快照 `autosave.screenplay`（内容 = 当前修改后的最新版本），手动里程碑版本 `v-*.screenplay` + `.meta.json` 长期保留；两者在同一时间线列出，可预览并切换（预览区操作栏固定可见、版本项支持点击与键盘操作）；可保存带可选说明的手动版本，自动版本与手动版本均可删除。
 - **编辑器写作效率（Round 9 Phase 1）**：编辑区行高按预设行高 × 1.5（12pt → 24px）显示，中文多行不重叠且不影响分页预览/PDF；查找替换（`Ctrl+F` 浮层：即时高亮、计数、上下跳转、替换当前/全部替换一步撤销、`Esc` 关闭）；场景导航/大纲（顶栏按钮/更多菜单/视图菜单开关，列出场号、标题与字数，点击定位并高亮当前场；整场上移/下移/复制/删除与拖拽排序，均一步撤销）；多选批量（`Shift+点击` 或跨块文本选区派生，批量上移/下移/删除/六类转换）；粘贴智能识别（多行纯文本按粗稿规则识别为六类元素插入或替换选中块，toast 提示「已识别粘贴 N 个元素」，一步撤销）；写作统计面板（总字数/场数/页数/元素数/各场字数/今日字数与每日目标，设置存于渲染层 `localStorage`）；专注模式（`Ctrl+Shift+F`，隐藏侧栏与非必要 chrome，仅保留退出按钮、标题与保存状态，`Esc` 退出并恢复布局）；字号缩放（90/100/110/120%，仅编辑区观感）。全部纯 renderer/core 实现，无新增 IPC 与依赖，不改变 `.screenplay` 格式。
+- **分镜创作台与外部分镜导入（本轮）**：剧本编辑台顶栏「分镜」入口进入独立分镜页面（自带顶栏/侧栏/主区/底栏，与剧本编辑台互不嵌套）；按场次分组的表格镜头行（新建/复制/删除/上下移/拖拽排序（含跨场插入）/跨场移动/单选与多选批量删除/移动/镜号重排/标题编辑/可选图片）；导出 `.storyboard`、CSV 与 CSV 模板；原生 `.storyboard` 与 CSV 导入，场次按 ref/标题/序号自动匹配并可逐组改派，追加/替换（替换前自动备份），缺失图片告警跳过、镜头保留。
+- **分镜效率包与剧本联动（Round 10）**：分镜撤销/重做（深度 50、同字段 800ms 合并、输入控件内不劫持快捷键）、表格 8 字段内联编辑、搜索 + 景别/运镜/图片筛选（视图态不落盘）、底栏与场次分组时长统计、分镜 PDF 导出；右侧「剧本原文」与「定位到剧本」跳转（先 flush 再切回剧本页并滚动定位）；规则化剧本拆镜对话框（候选预览/勾选/改字段/一键插入场末，一次撤销回退）；`.xlsx` 导入/导出（最小 OOXML，11 列与 CSV 一致，沿用追加/替换/备份链路）；多选拖拽跨场插入；剪贴板 TSV/CSV/纯文本批量粘贴（`Ctrl/Cmd+V`）。
+- **本地 MCP Server（Round 10）**：独立 Node.js stdio JSON-RPC 2.0 服务（`dist/mcp/server.cjs`），绑定单个项目目录，提供 16 个工具（项目/剧本/分镜读取、分镜与镜头写操作、规则拆镜、storyboard/csv/xlsx 导入导出）；支持 stamp 冲突检测、只读模式、原子写与替换前备份，供外部 Agent（Claude Desktop / Cursor 等 MCP 客户端）直接调用；规范见 [`docs/spec/mcp-server.md`](docs/spec/mcp-server.md)。
 - 自动保存、手动保存、原子写入、唯一自动快照副本（`autosave.screenplay`）；格式解析失败或版本不兼容时不覆盖原文件。
 - 本地 JSONL 日志、错误边界、诊断包导出；远程错误上报默认关闭，用户显式开启后才启用。
 
@@ -43,6 +46,32 @@ npm test            # Vitest 单元 / 集成 / 组件测试
 npm run test:e2e   # Playwright _electron 全链路（先自动执行 build）
 ```
 
+## 外部 Agent 接入（本地 MCP Server）
+
+`npm run build` 会同时构建 `dist/mcp/server.cjs`（独立 Node.js CLI，stdio 传输，逐行 JSON-RPC 2.0）。每个 Server 进程绑定一个项目目录，不依赖 Electron 窗口或 UI：
+
+```bash
+node dist/mcp/server.cjs --project "<项目目录绝对路径>"            # 读写模式
+node dist/mcp/server.cjs --project "<项目目录绝对路径>" --read-only # 只读模式（所有写工具与导出返回 READ_ONLY）
+```
+
+也可用环境变量 `PAPER_STUDIO_PROJECT_DIR=<项目目录>` 与 `PAPER_STUDIO_MCP_READ_ONLY=1`。MCP 客户端（Claude Desktop / Cursor 等）配置示例：
+
+```json
+{
+  "mcpServers": {
+    "paper-studio": {
+      "command": "node",
+      "args": ["<应用绝对路径>/dist/mcp/server.cjs", "--project", "<项目目录绝对路径>"]
+    }
+  }
+}
+```
+
+- 工具清单（16 个）：`project_info`、`list_scripts`、`read_script`、`list_storyboards`、`read_storyboard`、`create_storyboard`、`set_storyboard_title`、`add_shot`、`add_shots`、`update_shot`、`delete_shots`、`move_shots`、`renumber_shots`、`breakdown_scene`、`import_storyboard`、`export_storyboard`。
+- 写工具使用 stamp（`mtimeMs` + `size`）乐观锁，过期写入返回 `CONFLICT` 不覆盖文件；替换导入前备份到 `.backup/<scriptId>/storyboards/`；导出固定写到 `<项目目录>/exports/`，默认不覆盖（`overwrite:true` 才覆盖）；stdout 只输出协议帧，诊断只写 stderr。
+- 详细协议、工具参数/返回结构、错误码表与便携版 `ELECTRON_RUN_AS_NODE=1` 启动示例见 [`docs/spec/mcp-server.md`](docs/spec/mcp-server.md)。
+
 ## 便携版打包与启动（Windows）
 
 ```bash
@@ -55,22 +84,24 @@ npm run pack:win   # 先构建，再组装便携版到 release/纸游的工作�
 
 ## 常用脚本
 
-| 命令                       | 作用                                                                         |
-| -------------------------- | ---------------------------------------------------------------------------- |
-| `npm run dev`              | 构建主进程/preload 后启动 Vite 开发服务器                                    |
-| `npm run build`            | 构建 renderer 与 main/preload 到 `dist/`                                     |
-| `npm run build:renderer`   | 仅构建 renderer（Vite）                                                      |
-| `npm run build:main`       | 仅构建 main/preload（esbuild）                                               |
-| `npm start`                | 以 Electron 启动已构建应用                                                   |
+| 命令                       | 作用                                                                                 |
+| -------------------------- | ------------------------------------------------------------------------------------ |
+| `npm run dev`              | 构建主进程/preload 后启动 Vite 开发服务器                                            |
+| `npm run build`            | 构建 renderer、main/preload 与 MCP Server 到 `dist/`                                 |
+| `npm run build:renderer`   | 仅构建 renderer（Vite）                                                              |
+| `npm run build:main`       | 仅构建 main/preload（esbuild）                                                       |
+| `npm run build:mcp`        | 仅构建 MCP Server（esbuild → `dist/mcp/server.cjs`）                                 |
+| `npm run mcp`              | 以 Node 运行已构建的 MCP Server（需配合 `--` 传入 `--project <dir>`）                |
+| `npm start`                | 以 Electron 启动已构建应用                                                           |
 | `npm run pack:win`         | 构建并打包 Windows 免安装便携版（`release/纸游的工作站-win32-x64/纸游的工作站.exe`） |
-| `npm run typecheck`        | `tsc --noEmit` 全仓库类型检查                                                |
-| `npm run lint`             | ESLint 全仓库检查                                                            |
-| `npm test`                 | Vitest 运行 `tests/unit`、`tests/integration`、`tests/component`             |
-| `npm run test:unit`        | 仅运行单元测试                                                               |
-| `npm run test:integration` | 仅运行集成测试                                                               |
-| `npm run test:component`   | 仅运行组件测试                                                               |
-| `npm run test:e2e`         | 先 `build`，再用 Playwright 启动 Electron 跑 E2E（串行，`workers: 1`）       |
-| `npm run verify`           | 依次执行 `typecheck → lint → test`                                           |
+| `npm run typecheck`        | `tsc --noEmit` 全仓库类型检查                                                        |
+| `npm run lint`             | ESLint 全仓库检查                                                                    |
+| `npm test`                 | Vitest 运行 `tests/unit`、`tests/integration`、`tests/component`                     |
+| `npm run test:unit`        | 仅运行单元测试                                                                       |
+| `npm run test:integration` | 仅运行集成测试                                                                       |
+| `npm run test:component`   | 仅运行组件测试                                                                       |
+| `npm run test:e2e`         | 先 `build`，再用 Playwright 启动 Electron 跑 E2E（串行，`workers: 1`）               |
+| `npm run verify`           | 依次执行 `typecheck → lint → test`                                                   |
 
 ## 目录结构概览
 
@@ -84,6 +115,7 @@ npm run pack:win   # 先构建，再组装便携版到 release/纸游的工作�
 │  ├─ main/                     # Electron 主进程：特权 IO、原子写、备份、日志、菜单
 │  ├─ preload/                   # 最小 contextBridge 桥接
 │  ├─ renderer/                 # React 页面、特性组件、编辑器适配、组合根
+│  ├─ mcp/                      # 独立 Node.js 本地 MCP Server（stdio JSON-RPC，不依赖 Electron）
 │  └─ shared/                   # IPC 线类型、Result 形状、纯常量
 ├─ tests/
 │  ├─ fixtures/                  # 测试替身与固定夹具
@@ -110,6 +142,8 @@ npm run pack:win   # 先构建，再组装便携版到 release/纸游的工作�
 - Round 5 稿纸修复：长剧本稿纸随内容自动增高（`flex: 0 0 auto; height: auto; min-height: 11in`），纵向滚动由编辑区容器承担，文字不再溢出稿纸外。
 - Round 7 自动保存优化：打开旧文件 `idAssigned` 不标脏；保存幂等 no-op；每次真实保存先原子写唯一自动快照 `autosave.screenplay`（内容 = 当前修改后的最新版本，不再 20 份 / 7 天轮转），`listBackups` 读取前迁移清理历史多余自动备份；自动版本可删除；切换版本内容相同不写盘、不同才自动保存。
 - Round 8 标题稳定性修复：`%title` / `%author` 引号与转义序列化/解析互逆，含空格等特殊字符的标题反复保存不再叠加引号/反斜杠；兼容历史重复转义损坏文件（打开即恢复干净标题）；重命名剧本后继续编辑保存按新标题写盘，侧边栏/顶栏/状态栏标题不回退。
+- Round 9 分镜创作台与外部分镜导入：`.storyboard` 原生格式、CSV 导入/导出/模板、场次联动分组、镜头 CRUD 与多选批量、可选图片、冲突/损坏保护、替换前自动备份、6 个分镜 IPC 通道（规范见 [`docs/spec/storyboard.md`](docs/spec/storyboard.md)）。
+- Round 10 分镜 P0/P1 与本地 MCP Server：撤销/重做、内联编辑、搜索筛选、时长统计、分镜 PDF 导出；剧本原文联动与跳转、规则化拆镜、`.xlsx` 导入/导出、多选拖拽、剪贴板批量粘贴；新增 `clipboard:read-text` IPC；独立 stdio MCP Server（16 个工具，`dist/mcp/server.cjs` 随便携版收录，规范见 [`docs/spec/mcp-server.md`](docs/spec/mcp-server.md)）。
 
 未纳入一期（非目标）：实时协作、云同步、账号体系、修订模式、批注、行内富文本、插件系统、`.fdx` / `.fountain` 直编、严格分页的可编辑富文本、SQLite 等数据库（项目数据管理采用 JSON 注册表，见 ADR-0005）。
 
@@ -124,6 +158,9 @@ npm run pack:win   # 先构建，再组装便携版到 release/纸游的工作�
 - 版式规范：[`docs/spec/us-feature-layout.md`](docs/spec/us-feature-layout.md)
 - 交互与快捷键规范：[`docs/spec/editor-and-shortcuts.md`](docs/spec/editor-and-shortcuts.md)
 - 粗稿导入规范：[`docs/spec/draft-import.md`](docs/spec/draft-import.md)
+- 分镜创作台与外部分镜导入规范：[`docs/spec/storyboard.md`](docs/spec/storyboard.md)（含 §14 Round 10 效率包与剧本联动扩展）
+- 本地 MCP Server 规范：[`docs/spec/mcp-server.md`](docs/spec/mcp-server.md)
+- Round 10 设计文档（P0/P1 + MCP）：[`docs/development/round10-p0p1-mcp-design.md`](docs/development/round10-p0p1-mcp-design.md)
 - Round 9（Phase 0 + Phase 1）编辑器写作效率：行间距 24px 修正；查找替换、场景导航/大纲与整场操作、多选批量、粘贴智能识别、写作统计/每日目标/专注模式/字号缩放（设计文档 [`docs/development/round9-p0p1-design.md`](docs/development/round9-p0p1-design.md)，含后续阶段导出互通与版本数据/快捷键发布冻结设计）。
 - 版本管理规范：[`docs/spec/version-management.md`](docs/spec/version-management.md)
 - 可观测性：[`docs/ops/observability.md`](docs/ops/observability.md)

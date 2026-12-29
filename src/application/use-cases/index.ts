@@ -20,3 +20,8 @@ export * from './script/migrate-script';
 export * from './script/autosave-script';
 export * from './export/export-pdf';
 export * from './export/export-diagnostics';
+export * from './storyboard/load-storyboard';
+export * from './storyboard/save-storyboard';
+export * from './storyboard/import-storyboard';
+export * from './storyboard/storyboard-assets';
+export * from './storyboard/export-storyboard';

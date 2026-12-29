@@ -710,3 +710,47 @@
     - 字号缩放：`r9-08-zoom-120.png`（120% 时 `--sp-font-size: 14.4pt`、`--sp-line-height: 29px`、按钮「字号 120%」，循环回 100%）。
   - 清理：`test-results/`、`%TEMP%\sp-e2e-*`、视觉复核临时项目与用户数据目录已清理；保留 `%TEMP%\sp-r9-visual\` 截图与 `out.json`。
   - 未完成项（仅后续阶段）：导出互通（FDX/Fountain/DOCX、导出选项、按版本导出）、版本与数据（差异对比、旧版本另存、切换前另存、项目级备份/恢复、回收站、会话恢复、窗口标题）、快捷键自定义与发布（CI/抗抖动/性能基准）——均已在设计文档冻结，本轮无半成品；未执行 `git commit` / `pack:win`。
+
+### J. 分镜创作台与外部分镜导入（文档阶段记录，2026-12-29）
+
+- **冻结设计**：`docs/development/storyboard-workbench-design.md`（§1–§13，模块划分、`.storyboard` 格式、CSV、场次匹配、追加/替换/备份、磁盘布局、图片规则、端口/用例/IPC、UI 与错误处理、测试计划）。本轮文档代理仅依据该冻结设计写文档，代码与测试由并行实现落地。
+- **文档改动**：新增 `docs/spec/storyboard.md`（工作台交互、`.storyboard` 字段表与示例、CSV 列说明与模板、场次匹配规则、追加/替换/备份语义、磁盘布局、图片资产规则、损坏/冲突/缺失图片错误处理）；同步 `docs/architecture/overview.md`（`core/storyboard`、`main/storyboard`、`renderer/features/storyboard` 模块条目，`StoryboardRepository` 端口，6 个 `storyboard:*` IPC 通道，主进程分镜存储/备份/图片边界，测试分层）、`docs/product/scope-and-acceptance.md`（本轮范围条目与验收项 17）、`docs/ops/observability.md`（3 个 `STORYBOARD_*` 错误码、分镜链路 13 个 `storyboard.*` 日志事件、分镜隐私边界）、`CHANGELOG.md`、`README.md`。
+- **契约要点**：`.storyboard` v1 UTF-8 JSON、确定性序列化与严格解析诊断；CSV 11 列（导出 BOM/CRLF，解析容忍 BOM/换行/列乱序）；场次匹配优先级 ref → title → ordinal → none；`append` / `replace`，`replace` 落盘前自动备份到 `.backup/<scriptId>/storyboards/`，备份失败不覆盖原文件；图片仅存 basename，规则与大小/张数/总量上限见规范；损坏态、冲突粘滞、缺失图片占位均不静默覆盖。
+- **待对齐与未完成项**：src 实现、测试夹具（`fake-bridge` / `fake-services` / `application-fakes`）、单元/集成/组件/E2E 由并行实现落地；错误码、事件名、通道名与载荷以代码最终定义为准，`tests/unit/docs/` 一致性测试需在代码合入后核对通过。本轮未运行全量测试、未 `git commit`、未 `pack:win`。
+
+### K. Round 10 实施记录（2026-12-29）｜分镜 P0 效率包 + P1 剧本联动 + 本地 MCP Server
+
+- **冻结设计**：`docs/development/round10-p0p1-mcp-design.md`（§1 约束、§2 P0、§3 P1、§4 MCP、§5 模块拆分与文件所有权、§6 验收清单）。按模块拆分并行落地，UI P0 与 P1 由同一执行者串行完成以避免同一批 UI 文件冲突。
+- **M1 核心领域（`src/core/storyboard/`）**：
+  - 新增 `stats.ts`（`formatDurationHuman` / `sumShotDuration` / `storyboardDurationStats` / `UNLINKED_DURATION_KEY='unlinked'`）、`filter.ts`（`StoryboardFilter` / `EMPTY_STORYBOARD_FILTER` / `isStoryboardFilterActive` / `matchesStoryboardFilter` / `filterStoryboardView`）、`script-link.ts`（`sceneScriptLines` / `shotSceneStatus`）、`breakdown.ts`（`ShotCandidate` 含 `shotNo` 字段 / `breakdownScene`）、`xlsx.ts`（`serializeStoryboardXlsx` / `parseStoryboardXlsx`，最小 OOXML + `fflate`）、`clipboard.ts`（`parseClipboardShots`）、`print.ts`（`buildStoryboardPrintHtml`）。
+  - `operations.ts` 追加 `moveShotsRelative`；`csv.ts` 抽出共享 `storyboardExportRows` 供 CSV/XLSX 同源行构造；`import.ts` 的 `parseStoryboardImport` 接受 `'xlsx'`（走 CSV 文本路径）；`index.ts` 桶导出新模块。
+  - 设计取舍：拆镜运镜「移」映射为 `track`（`CAMERA_MOVES` 无 `dolly`）；对白候选 description 取之前最近动作前 16 字或「对白镜头」；`ShotCandidate` 补 `shotNo` 字段以承载剪贴板「镜号」列。
+  - 测试：`tests/unit/core/storyboard/{stats,filter,script-link,breakdown,xlsx,clipboard,print}.test.ts`，`operations.test.ts` 追加 `moveShotsRelative` 5 例、`import.test.ts` 追加 xlsx 1 例。
+- **M2 契约/IPC/主进程/应用层**：
+  - `StoryboardExportFormat = 'storyboard' | 'csv' | 'xlsx'`（shared types/bridge/ipc、application 端口/用例、renderer services 同步）；`storyboard:export` Zod 枚举增 `'xlsx'`。
+  - `fs-storyboard-repository.ts`：`pickImport` 白名单加 `.xlsx`（2 MB 上限、`parseStoryboardXlsx` 转 `csvText`，`severity==='error'` 诊断 → `STORYBOARD_IMPORT_UNSUPPORTED`，`.xlsm` 拒绝）；`exportStoryboard` xlsx 时 `Buffer.from(text,'base64')` 解码后二进制 `atomicWriteFile`，文件名强制 `.xlsx`。
+  - 测试：`fs-storyboard-repository.test.ts`（xlsx 识别/损坏与 `.xlsm` 拒绝/导出字节一致）、`ipc-contract.test.ts`（三格式合法/非法）、`export-storyboard.test.ts`（xlsx 透传）、`application-fakes.ts` 签名同步。
+- **M3/M4 分镜 UI（同一执行者串行 P0 → P1）**：
+  - 新增 `use-storyboard-history.ts`（纯状态机工厂 + React 薄包装，深度 50、800ms 同键合并、重置清空）与 `inline-edit.ts`（字段类型/文本取值/`normalizeDuration`）。
+  - `StoryboardWorkbench.tsx`：统一 `persist` 入口接入历史；常驻 `.sb-action-bar` 渲染撤销/重做、搜索、景别/运镜/图片筛选、计数、清空、拆镜、粘贴控件（embedded 与非 embedded 均可用且 testid 唯一）；`onStatsChange` 上抛 `totalSec`；多选拖拽集合化走 `moveShotsRelative`；剪贴板粘贴与 `Ctrl/Cmd+V` 拦截（输入控件内不劫持）；PDF/Excel 导出流程（`flush` → 生成 → `exportPdf` / `exportStoryboard`）；新增 `onOpenScriptScene` 透传。
+  - `shot-card.tsx`：8 字段内联编辑（`sb-cell-<field>` / `sb-inline-<field>`，独立 `InlineEditor` 子组件挂载即初始化）；`shot-inspector.tsx`：`sb-script-excerpt`（40 行上限/空态）与 `sb-script-jump-button`；新增 `storyboard-breakdown-dialog.tsx`（`sb-breakdown-*`）。
+  - `pages/storyboard/storyboard-page.tsx`：embedded 顶栏 PDF/Excel 按钮、底栏 `sb-duration-summary`、`onOpenScriptScene` 透传；`workspace-page.tsx`：`handleOpenScriptScene`（`flushStoryboardGate` 失败留原页 → `setWorkspaceMode('script')` → rAF 最多 10 帧重试 `scrollToElement`）。
+  - 集成期修正 E2E：撤销测试改为「新增镜头后撤销可用、重做不可用」（新建镜头按规格进入历史）；时长测试显式设置 4s + 2s 汇总 6s（`createShot` 默认时长 0）；剧本联动首行断言改为场次标题行且原文含动作行。
+- **M5 MCP Server（`src/mcp/**` + `scripts/build-mcp.mjs`）**：
+  - `protocol.ts`（行帧/版本协商/响应构造）、`errors.ts`（`NOT_FOUND`/`CONFLICT`/`INVALID_INPUT`/`PARSE_FAILED`/`READ_ONLY`/`UNKNOWN_TOOL`/`FILE_EXISTS`/`WRITE_FAILED`）、`ids.ts`、`project.ts`（项目绑定、stamp 读取、冲突校验、原子写、备份、导出、路径安全）、`tools.ts`（16 工具 Zod 校验 + JSON Schema + 处理器）、`server.ts`（串行 Promise 队列 + stdio）、`main.ts`（CLI/env）。
+  - 构建：`scripts/build-mcp.mjs` esbuild（node/cjs/node22/bundle，alias `@core/@application/@shared`）→ `dist/mcp/server.cjs`；`package.json` scripts 增 `build:mcp`/`mcp` 并串联进 `build`；`scripts/pack-app.mjs` 断言 `dist/mcp/server.cjs`；`tsconfig.json`/`vitest.config.ts` 增 `@mcp/*` 别名。
+  - 工具数量以设计 §4.3 表格为准共 16 个；设计文档文字中的「17 个」为笔误，按表逐行实现。
+  - 测试：`tests/unit/mcp/protocol.test.ts`（15 例）、`tests/integration/mcp-server.test.ts`（30 例，子进程 stdio 全工具落盘/冲突/只读/路径穿越/备份/三格式导出/`FILE_EXISTS`）。
+- **集成期新增（组织者）**：为剪贴板粘贴补齐主进程 IPC `clipboard:read-text`（`shared/ipc.ts`、`main/ipc/contract.ts`、`handlers.ts` 依赖 `readClipboardText`、`main.ts` 用 Electron `clipboard.readText()` 并支持 `SCREENPLAY_E2E_CLIPBOARD_TEXT` 覆盖、`preload.ts`/`shared/bridge.ts` 暴露 `clipboard.readText`、`renderer/services/services.ts` 提供 `readClipboardText()`：有 bridge 走 IPC，无 bridge 回退 `navigator.clipboard`；`fake-bridge` 增 `clipboardReadText` 覆盖与默认记录）；`ipc-contract.test.ts` 增 `VALID_PAYLOADS` 与路由断言。
+- **文档**：新增 `docs/spec/mcp-server.md`；同步 `docs/spec/storyboard.md` §14、`docs/architecture/overview.md`、`docs/product/scope-and-acceptance.md`（验收 18–20）、`docs/ops/observability.md` §9、`README.md`、`CHANGELOG.md`。
+- **协调方验收记录（Round 10）**：
+  - `npm run verify`（typecheck + eslint + vitest）：exit 0；Vitest **124 files / 1071 tests passed**。
+  - `npm run build`：exit 0；产出 `dist/renderer`、`dist/main/main.cjs`、`dist/preload/preload.cjs`、`dist/mcp/server.cjs`（约 888 KB）。
+  - `npx playwright test tests/e2e/storyboard.spec.ts`：**20 passed**（原 10 + P0 5 + P1 5）。
+  - `npx playwright test` 全量：**53 passed (3.0m)**，无回归。
+  - 未改 `.screenplay` / `.storyboard` 格式、CSV 列定义、美式版式预设与分页/PDF 黄金值；未新增 npm 依赖；未执行 `git commit`；按要求未执行 `npm run pack:win`。
+- **已知边界/偏离**：
+  - 剪贴板 `Ctrl/Cmd+V` 在非输入控件聚焦时于 keydown 一律 `preventDefault` 后异步读取解析（单行纯文本按单列候选模式尝试解析），输入控件内不拦截。
+  - 拆镜对话框未提供备注列编辑（候选 `note` 原样保留）。
+  - MCP 导入不复制/校验图片资产文件（仅校验 `image` 文件名合法性）；MCP 损坏分镜在 `list_storyboards` 中 `exists:true` 但标题/计数置空，读取/写入返回 `PARSE_FAILED`。
+  - MCP 工具数量按设计表为 16 个；`pack:win` 未在本轮执行（`pack-app.mjs` 已断言收录 `dist/mcp/server.cjs`）。

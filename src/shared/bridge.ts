@@ -5,6 +5,7 @@ import type {
   BackupInfo,
   DiagnosticsExportPayload,
   DraftFilePayload,
+  FileStamp,
   LogRecord,
   ManagedProjectSummary,
   OpenedProject,
@@ -13,6 +14,14 @@ import type {
   SaveScriptPayload,
   ScriptFilePayload,
   ScriptSummary,
+  StoryboardAssetPayload,
+  StoryboardExportFormat,
+  StoryboardExportPayload,
+  StoryboardFilePayload,
+  StoryboardImagePayload,
+  StoryboardImportPayload,
+  StoryboardSaveAsset,
+  StoryboardSavePayload,
   TrashProjectPayload,
 } from './types';
 
@@ -120,9 +129,51 @@ export interface ScreenplayBridge {
     /** 选择并读取粗稿文件；用户取消返回 null（取消不是错误）。 */
     pick(input: { traceId: string }): Promise<IpcResponse<DraftFilePayload | null>>;
   };
+  readonly storyboard: {
+    /** 读取分镜原生文件；不存在返回 null。 */
+    read(input: {
+      dir: string;
+      scriptId: string;
+      traceId: string;
+    }): Promise<IpcResponse<StoryboardFilePayload | null>>;
+    save(input: {
+      dir: string;
+      scriptId: string;
+      text: string;
+      expectedStamp: FileStamp | null;
+      allowOverwrite: boolean;
+      createBackup: boolean;
+      assets: readonly StoryboardSaveAsset[];
+      traceId: string;
+    }): Promise<IpcResponse<StoryboardSavePayload>>;
+    readAsset(input: {
+      dir: string;
+      scriptId: string;
+      assetFileName: string;
+      traceId: string;
+    }): Promise<IpcResponse<StoryboardAssetPayload>>;
+    /** 选择并读取外部分镜文件；用户取消返回 null（取消不是错误）。 */
+    pickImport(input: { traceId: string }): Promise<IpcResponse<StoryboardImportPayload | null>>;
+    pickImage(input: {
+      dir: string;
+      scriptId: string;
+      shotId: string;
+      traceId: string;
+    }): Promise<IpcResponse<StoryboardImagePayload | null>>;
+    export(input: {
+      fileName: string;
+      format: StoryboardExportFormat;
+      text: string;
+      traceId: string;
+    }): Promise<IpcResponse<StoryboardExportPayload>>;
+  };
   readonly events: {
     /** 订阅应用菜单/全局快捷键触发的命令 ID；返回取消订阅函数。 */
     onMenuCommand(listener: (commandId: string) => void): () => void;
+  };
+  readonly clipboard: {
+    /** 读取系统剪贴板纯文本（E2E 可经 SCREENPLAY_E2E_CLIPBOARD_TEXT 覆盖）。 */
+    readText(input: { traceId: string }): Promise<IpcResponse<{ text: string }>>;
   };
 }
 

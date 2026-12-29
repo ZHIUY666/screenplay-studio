@@ -8,6 +8,7 @@ import type {
   PdfExporter,
   ProjectCatalog,
   ProjectRepository,
+  StoryboardRepository,
 } from '@application/ports';
 import type { MeasureText } from '@core/layout/types';
 import type { ScreenplayBridge } from '@shared/bridge';
@@ -23,6 +24,7 @@ import { IpcProjectRepository } from './project-repository';
 import { IpcProjectCatalog } from './project-catalog';
 import { IpcDraftPicker } from './draft-picker';
 import { IpcDiagnosticsExporter, IpcPdfExporter } from './exporters';
+import { IpcStoryboardRepository } from './storyboard-repository';
 import { RendererErrorReporter } from './error-reporter';
 import { createCanvasTextMeasurer } from './text-measurer';
 import { bindUseCases, type UseCases } from './use-cases';
@@ -32,6 +34,7 @@ export interface Services {
   readonly bridge: ScreenplayBridge | null;
   readonly logger: Logger;
   readonly projects: ProjectRepository;
+  readonly storyboards: StoryboardRepository;
   readonly draftPicker: DraftPicker;
   readonly catalog: ProjectCatalog;
   readonly pdfExporter: PdfExporter;
@@ -41,6 +44,8 @@ export interface Services {
   readonly measurer: MeasureText;
   readonly reporter: ErrorReporter;
   readonly chooseDirectory: (title: string) => Promise<Result<{ path: string | null }>>;
+  /** 读取系统剪贴板纯文本（优先 navigator.clipboard 失败时走主进程 IPC；E2E 可经环境变量覆盖）。 */
+  readonly readClipboardText: () => Promise<Result<{ readonly text: string }>>;
   readonly useCases: UseCases;
 }
 
@@ -60,6 +65,7 @@ export function createServices(input: CreateServicesInput = {}): Services {
   const appVersion = input.appVersion ?? '0.0.0';
   const logger = new IpcLogger(bridge, appVersion, clock);
   const projects = new IpcProjectRepository(bridge);
+  const storyboards = new IpcStoryboardRepository(bridge);
   const draftPicker = input.draftPicker ?? new IpcDraftPicker(bridge);
   const catalog = new IpcProjectCatalog(bridge);
   const pdfExporter = new IpcPdfExporter(bridge);
@@ -71,7 +77,17 @@ export function createServices(input: CreateServicesInput = {}): Services {
     appVersion,
     platform: input.platform ?? 'unknown',
   });
-  const useCases = bindUseCases({ projects, draftPicker, logger, ids, clock, pdfExporter, diagnosticsExporter, catalog });
+  const useCases = bindUseCases({
+    projects,
+    storyboards,
+    draftPicker,
+    logger,
+    ids,
+    clock,
+    pdfExporter,
+    diagnosticsExporter,
+    catalog,
+  });
 
   const chooseDirectory: Services['chooseDirectory'] = (title) => {
     const traceId = ids.nextTraceId();
@@ -83,10 +99,40 @@ export function createServices(input: CreateServicesInput = {}): Services {
       .then((resp) => unwrapIpcResponse(resp, traceId));
   };
 
+  const readClipboardText: Services['readClipboardText'] = async (): Promise<
+    Result<{ readonly text: string }>
+  > => {
+    const traceId = ids.nextTraceId();
+    // 桌面端优先走主进程 Electron clipboard（稳定、可被 E2E 环境变量覆盖）；
+    // 无 bridge 的浏览器开发模式回退 navigator.clipboard。
+    if (bridge !== null) {
+      const resp = await bridge.clipboard.readText({ traceId });
+      const unwrapped = unwrapIpcResponse(resp, traceId);
+      if (unwrapped.ok) return unwrapped;
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+          return { ok: true, value: { text: await navigator.clipboard.readText() } };
+        }
+      } catch {
+        // 回退也失败时返回原 IPC 错误。
+      }
+      return unwrapped;
+    }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+        return { ok: true, value: { text: await navigator.clipboard.readText() } };
+      }
+    } catch {
+      // 忽略并返回 IPC_UNAVAILABLE。
+    }
+    return err(createAppError({ code: 'IPC_UNAVAILABLE', traceId }));
+  };
+
   return {
     bridge,
     logger,
     projects,
+    storyboards,
     draftPicker,
     catalog,
     pdfExporter,
@@ -96,6 +142,7 @@ export function createServices(input: CreateServicesInput = {}): Services {
     measurer,
     reporter,
     chooseDirectory,
+    readClipboardText,
     useCases,
   };
 }

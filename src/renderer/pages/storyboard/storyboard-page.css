@@ -1,0 +1,221 @@
+/* 独立分镜创作台页面：纸墨编辑台壳层，全部引用 --ui-* token，禁止字面量颜色。 */
+
+.sbp-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--ui-color-desk);
+}
+
+/* ---- 顶栏（44px）---- */
+
+.sbp-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  height: var(--ui-size-topbar-height);
+  flex-shrink: 0;
+  padding: 0 var(--ui-space-3);
+  border-bottom: 1px solid var(--ui-color-border);
+  background: var(--ui-color-topbar);
+}
+
+.sbp-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+.sbp-back-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  flex-shrink: 0;
+}
+
+.sbp-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  min-width: 0;
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.sbp-breadcrumb-root,
+.sbp-breadcrumb-project,
+.sbp-breadcrumb-current,
+.sbp-breadcrumb-storyboard {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sbp-breadcrumb-current,
+.sbp-breadcrumb-storyboard {
+  color: var(--ui-color-text);
+  font-weight: 500;
+}
+
+.sbp-breadcrumb-sep {
+  flex-shrink: 0;
+}
+
+.sbp-title-input {
+  width: 200px;
+  height: 32px;
+  padding: 0 var(--ui-space-2);
+  border: 1px solid var(--ui-color-border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-color-raised);
+  color: var(--ui-color-text);
+  font-size: var(--ui-text-body-sm-size);
+}
+
+.sbp-topbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  flex-shrink: 0;
+}
+
+.sbp-save-status {
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.sbp-save-status[data-status='saved'] {
+  color: var(--ui-color-success);
+}
+
+.sbp-save-status[data-status='dirty'],
+.sbp-save-status[data-status='saving'] {
+  color: var(--ui-color-warning);
+}
+
+.sbp-save-status[data-status='error'],
+.sbp-save-status[data-status='conflict'] {
+  color: var(--ui-color-danger);
+}
+
+/* ---- 主体 ---- */
+
+.sbp-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.sbp-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  width: var(--ui-size-sidebar-width);
+  flex-shrink: 0;
+  overflow-y: auto;
+  padding: var(--ui-space-3) var(--ui-space-2);
+  border-right: 1px solid var(--ui-color-border);
+  background: var(--ui-color-panel);
+}
+
+.sbp-sidebar-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+}
+
+.sbp-sidebar-section-title {
+  padding: 0 var(--ui-space-2);
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.sbp-script-list,
+.sbp-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+}
+
+.sbp-script-empty {
+  padding: var(--ui-space-2);
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text-disabled);
+}
+
+.sbp-script-item,
+.sbp-rail-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  width: 100%;
+  padding: var(--ui-space-2);
+  border: none;
+  border-left: 2px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-color-text);
+  cursor: pointer;
+  text-align: left;
+  font-size: var(--ui-text-body-sm-size);
+}
+
+.sbp-script-item:hover,
+.sbp-rail-item:hover {
+  background: var(--ui-color-hover);
+}
+
+.sbp-script-item[data-active='true'],
+.sbp-rail-item[data-active='true'] {
+  background: var(--ui-color-selected);
+  border-left-color: var(--ui-color-accent);
+}
+
+.sbp-script-title,
+.sbp-rail-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sbp-rail-count {
+  flex-shrink: 0;
+  color: var(--ui-color-text-secondary);
+  font-size: var(--ui-text-caption-size);
+}
+
+.sbp-main {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* ---- 底栏（28px）---- */
+
+.sbp-footer {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  height: var(--ui-size-statusbar-height);
+  flex-shrink: 0;
+  padding: 0 var(--ui-space-3);
+  border-top: 1px solid var(--ui-color-border);
+  background: var(--ui-color-panel);
+  color: var(--ui-color-text-secondary);
+  font-size: var(--ui-text-caption-size);
+}
+
+.sbp-duration-summary {
+  color: var(--ui-color-text-secondary);
+}
+
+@media (max-width: 1180px) {
+  .sbp-sidebar {
+    width: 200px;
+  }
+}

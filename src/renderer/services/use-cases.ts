@@ -21,10 +21,22 @@ import { createScriptVersion as createScriptVersionUseCase } from '@application/
 import { deleteScriptVersion as deleteScriptVersionUseCase } from '@application/use-cases/script/delete-version';
 import { exportPdf as exportPdfUseCase } from '@application/use-cases/export/export-pdf';
 import { exportDiagnostics as exportDiagnosticsUseCase } from '@application/use-cases/export/export-diagnostics';
+import { loadStoryboard as loadStoryboardUseCase } from '@application/use-cases/storyboard/load-storyboard';
+import { saveStoryboard as saveStoryboardUseCase } from '@application/use-cases/storyboard/save-storyboard';
+import {
+  pickStoryboardImport as pickStoryboardImportUseCase,
+  confirmStoryboardImport as confirmStoryboardImportUseCase,
+} from '@application/use-cases/storyboard/import-storyboard';
+import {
+  pickStoryboardImage as pickStoryboardImageUseCase,
+  readStoryboardAsset as readStoryboardAssetUseCase,
+} from '@application/use-cases/storyboard/storyboard-assets';
+import { exportStoryboard as exportStoryboardUseCase } from '@application/use-cases/storyboard/export-storyboard';
 import type { CreateScriptOutcome } from '@application/use-cases/project/create-script';
 import type { RenameScriptOutcome } from '@application/use-cases/project/rename-script';
 import type { LoadScriptOutcome } from '@application/use-cases/script/load-script';
 import type { RecoverBackupOutcome } from '@application/use-cases/script/recover-backup';
+import type { LoadStoryboardOutcome } from '@application/use-cases/storyboard/load-storyboard';
 import type {
   Clock,
   DiagnosticsExporter,
@@ -34,8 +46,10 @@ import type {
   PdfExporter,
   ProjectCatalog,
   ProjectRepository,
+  StoryboardRepository,
 } from '@application/ports';
 import type { Screenplay } from '@core/model/screenplay';
+import type { Storyboard } from '@core/storyboard/types';
 import type {
   BackupInfo,
   DiagnosticsExportPayload,
@@ -47,6 +61,13 @@ import type {
   Result,
   SaveScriptPayload,
   ScriptSummary,
+  StoryboardAssetPayload,
+  StoryboardExportFormat,
+  StoryboardExportPayload,
+  StoryboardImagePayload,
+  StoryboardImportPayload,
+  StoryboardSaveAsset,
+  StoryboardSavePayload,
   TrashProjectPayload,
 } from '@shared/types';
 
@@ -113,10 +134,49 @@ export interface UseCases {
   }): Promise<Result<ImportDraftOutcome>>;
   exportPdf(input: { html: string; suggestedFileName: string }): Promise<Result<PdfExportPayload>>;
   exportDiagnostics(): Promise<Result<DiagnosticsExportPayload>>;
+  loadStoryboard(input: {
+    dir: string;
+    scriptId: string;
+    scriptTitle: string;
+  }): Promise<Result<LoadStoryboardOutcome>>;
+  saveStoryboard(input: {
+    dir: string;
+    scriptId: string;
+    storyboard: Storyboard;
+    expectedStamp: FileStamp | null;
+    allowOverwrite?: boolean;
+    createBackup?: boolean;
+    assets?: readonly StoryboardSaveAsset[];
+  }): Promise<Result<StoryboardSavePayload>>;
+  pickStoryboardImport(): Promise<Result<StoryboardImportPayload | null>>;
+  confirmStoryboardImport(input: {
+    dir: string;
+    scriptId: string;
+    storyboard: Storyboard;
+    expectedStamp: FileStamp | null;
+    mode: 'append' | 'replace';
+    assets?: readonly StoryboardSaveAsset[];
+  }): Promise<Result<StoryboardSavePayload>>;
+  pickStoryboardImage(input: {
+    dir: string;
+    scriptId: string;
+    shotId: string;
+  }): Promise<Result<StoryboardImagePayload | null>>;
+  readStoryboardAsset(input: {
+    dir: string;
+    scriptId: string;
+    assetFileName: string;
+  }): Promise<Result<StoryboardAssetPayload>>;
+  exportStoryboard(input: {
+    fileName: string;
+    format: StoryboardExportFormat;
+    text: string;
+  }): Promise<Result<StoryboardExportPayload>>;
 }
 
 export interface UseCaseDeps {
   readonly projects: ProjectRepository;
+  readonly storyboards: StoryboardRepository;
   readonly draftPicker: DraftPicker;
   readonly logger: Logger;
   readonly ids: IdGenerator;
@@ -128,8 +188,17 @@ export interface UseCaseDeps {
 
 /** 绑定应用层用例到渲染进程依赖；traceId 由这里统一生成。 */
 export function bindUseCases(deps: UseCaseDeps): UseCases {
-  const { projects, draftPicker, logger, ids, clock, pdfExporter, diagnosticsExporter, catalog } =
-    deps;
+  const {
+    projects,
+    storyboards,
+    draftPicker,
+    logger,
+    ids,
+    clock,
+    pdfExporter,
+    diagnosticsExporter,
+    catalog,
+  } = deps;
   const projectDeps = { projects, logger, ...(catalog !== undefined ? { catalog } : {}) };
   return {
     async createProject({ parentDir, name }) {
@@ -248,6 +317,77 @@ export function bindUseCases(deps: UseCaseDeps): UseCases {
     async exportDiagnostics() {
       const traceId = ids.nextTraceId();
       return exportDiagnosticsUseCase({ traceId }, { diagnosticsExporter, logger });
+    },
+    async loadStoryboard({ dir, scriptId, scriptTitle }) {
+      const traceId = ids.nextTraceId();
+      return loadStoryboardUseCase(
+        { dir, scriptId, scriptTitle, traceId },
+        { storyboards, logger, ids, clock },
+      );
+    },
+    async saveStoryboard({
+      dir,
+      scriptId,
+      storyboard,
+      expectedStamp,
+      allowOverwrite,
+      createBackup,
+      assets,
+    }) {
+      const traceId = ids.nextTraceId();
+      return saveStoryboardUseCase(
+        {
+          dir,
+          scriptId,
+          storyboard,
+          expectedStamp,
+          ...(allowOverwrite !== undefined ? { allowOverwrite } : {}),
+          ...(createBackup !== undefined ? { createBackup } : {}),
+          ...(assets !== undefined ? { assets } : {}),
+          traceId,
+        },
+        { storyboards, logger, ids, clock },
+      );
+    },
+    async pickStoryboardImport() {
+      const traceId = ids.nextTraceId();
+      return pickStoryboardImportUseCase({ traceId }, { storyboards, logger, ids, clock });
+    },
+    async confirmStoryboardImport({ dir, scriptId, storyboard, expectedStamp, mode, assets }) {
+      const traceId = ids.nextTraceId();
+      return confirmStoryboardImportUseCase(
+        {
+          dir,
+          scriptId,
+          storyboard,
+          expectedStamp,
+          mode,
+          ...(assets !== undefined ? { assets } : {}),
+          traceId,
+        },
+        { storyboards, logger, ids, clock },
+      );
+    },
+    async pickStoryboardImage({ dir, scriptId, shotId }) {
+      const traceId = ids.nextTraceId();
+      return pickStoryboardImageUseCase(
+        { dir, scriptId, shotId, traceId },
+        { storyboards, logger, ids, clock },
+      );
+    },
+    async readStoryboardAsset({ dir, scriptId, assetFileName }) {
+      const traceId = ids.nextTraceId();
+      return readStoryboardAssetUseCase(
+        { dir, scriptId, assetFileName, traceId },
+        { storyboards, logger, ids, clock },
+      );
+    },
+    async exportStoryboard({ fileName, format, text }) {
+      const traceId = ids.nextTraceId();
+      return exportStoryboardUseCase(
+        { fileName, format, text, traceId },
+        { storyboards, logger, ids, clock },
+      );
     },
   };
 }

@@ -7,6 +7,7 @@ import type { ProjectCatalog } from '@application/ports/project-catalog';
 import type { DraftPicker } from '@application/ports/draft-picker';
 import type { PdfExporter } from '@application/ports/pdf-exporter';
 import type { DiagnosticsExporter } from '@application/ports/diagnostics-exporter';
+import type { StoryboardRepository } from '@application/ports/storyboard-repository';
 import { createAppError } from '@application/errors/app-error';
 import { IPC_CHANNELS, type IpcInvokeChannel, type IpcRequestMap } from '@shared/ipc';
 import type { AppSettings, LogEventInput, LogRecord } from '@shared/types';
@@ -82,6 +83,37 @@ const VALID_PAYLOADS: { [K in IpcInvokeChannel]: IpcRequestMap[K] } = {
   'settings:update': { patch: { debugLoggingEnabled: true }, traceId: TRACE },
   'dialog:choose-directory': { title: '选择目录', traceId: TRACE },
   'draft:pick': { traceId: TRACE },
+  'storyboard:read': { dir: '/tmp/proj', scriptId: 'sp_x', traceId: TRACE },
+  'storyboard:save': {
+    dir: '/tmp/proj',
+    scriptId: 'sp_x',
+    text: 'x',
+    expectedStamp: null,
+    allowOverwrite: false,
+    createBackup: false,
+    assets: [],
+    traceId: TRACE,
+  },
+  'storyboard:read-asset': {
+    dir: '/tmp/proj',
+    scriptId: 'sp_x',
+    assetFileName: 'sh_x.png',
+    traceId: TRACE,
+  },
+  'storyboard:pick-import': { traceId: TRACE },
+  'storyboard:pick-image': {
+    dir: '/tmp/proj',
+    scriptId: 'sp_x',
+    shotId: 'sh_x',
+    traceId: TRACE,
+  },
+  'storyboard:export': {
+    fileName: '夜班.storyboard',
+    format: 'storyboard',
+    text: 'x',
+    traceId: TRACE,
+  },
+  'clipboard:read-text': { traceId: TRACE },
 };
 
 interface FakeContext {
@@ -91,6 +123,7 @@ interface FakeContext {
   draftCalls: Array<{ traceId: string }>;
   loggerRecords: LogEventInput[];
   appended: LogRecord[][];
+  storyboardCalls: Record<string, unknown[]>;
 }
 
 function makeContext(): FakeContext {
@@ -168,6 +201,20 @@ function makeContext(): FakeContext {
     },
   };
 
+  const storyboardCalls: Record<string, unknown[]> = {};
+  const storyboardHandler = (name: string) => async (input: unknown) => {
+    storyboardCalls[name] = [input];
+    return ok({ marker: name });
+  };
+  const storyboards = {
+    readStoryboard: storyboardHandler('readStoryboard'),
+    saveStoryboard: storyboardHandler('saveStoryboard'),
+    readAsset: storyboardHandler('readAsset'),
+    pickImport: storyboardHandler('pickImport'),
+    pickImage: storyboardHandler('pickImage'),
+    exportStoryboard: storyboardHandler('exportStoryboard'),
+  } as unknown as StoryboardRepository;
+
   const deps = {
     projects,
     catalog,
@@ -176,13 +223,15 @@ function makeContext(): FakeContext {
     settings,
     pdfExporter,
     diagnosticsExporter,
+    storyboards,
     chooseDirectory: async () => ({ path: '/picked/dir' }),
+    readClipboardText: async () => 'clipboard-text',
     draftPicker,
     appVersion: '0.1.0',
     logsDir: '/tmp/logs',
     userDataDir: '/tmp/userdata',
   };
-  return { deps, repoCalls, catalogCalls, draftCalls, loggerRecords, appended };
+  return { deps, repoCalls, catalogCalls, draftCalls, loggerRecords, appended, storyboardCalls };
 }
 
 describe('IPC contract / dispatcher', () => {
@@ -327,6 +376,69 @@ describe('IPC contract / dispatcher', () => {
       ['dialog:choose-directory', { title: '', traceId: 't' }, '空标题'],
       ['draft:pick', {}, '缺 traceId'],
       ['draft:pick', { traceId: 't', extra: 1 }, '未知字段'],
+      ['storyboard:read', { dir: '/p', scriptId: 'bad id!', traceId: 't' }, '非法 scriptId'],
+      ['storyboard:read', { dir: '/p', scriptId: 'sp_x', traceId: 't', extra: 1 }, '未知字段'],
+      [
+        'storyboard:save',
+        {
+          dir: '/p',
+          scriptId: 'sp_x',
+          text: 'x',
+          expectedStamp: null,
+          allowOverwrite: false,
+          createBackup: false,
+          assets: [{ fileName: '../escape.png', base64: 'AAA' }],
+          traceId: 't',
+        },
+        '非法资产文件名',
+      ],
+      [
+        'storyboard:save',
+        {
+          dir: '/p',
+          scriptId: 'sp_x',
+          text: 'x',
+          expectedStamp: null,
+          allowOverwrite: false,
+          createBackup: false,
+          assets: [{ fileName: 'sh_x.png', base64: '' }],
+          traceId: 't',
+        },
+        '空 base64',
+      ],
+      [
+        'storyboard:save',
+        {
+          dir: '/p',
+          scriptId: 'sp_x',
+          text: 'x',
+          expectedStamp: null,
+          allowOverwrite: false,
+          createBackup: false,
+          assets: Array.from({ length: 41 }, (_, i) => ({
+            fileName: `sh_${i}.png`,
+            base64: 'AAA',
+          })),
+          traceId: 't',
+        },
+        '超过 40 张资产',
+      ],
+      [
+        'storyboard:read-asset',
+        { dir: '/p', scriptId: 'sp_x', assetFileName: '../escape.png', traceId: 't' },
+        '穿越资产文件名',
+      ],
+      [
+        'storyboard:pick-image',
+        { dir: '/p', scriptId: 'sp_x', shotId: '../x', traceId: 't' },
+        '非法 shotId',
+      ],
+      [
+        'storyboard:export',
+        { fileName: 'x', format: 'pdf', text: 'x', traceId: 't' },
+        '非法导出格式',
+      ],
+      ['storyboard:export', { fileName: 'x', format: 'csv', text: '', traceId: 't' }, '空导出文本'],
     ];
     for (const [channel, payload, label] of invalidCases) {
       const response = await dispatcher.dispatch(channel, payload);
@@ -482,6 +594,72 @@ describe('IPC contract / dispatcher', () => {
       });
       expect(ctx.draftCalls[0]).toEqual({ traceId: TRACE });
     }
+  });
+
+  it('storyboard:* 通道路由：入参原样到达假 storyboards 端口', async () => {
+    const ctx = makeContext();
+    const dispatcher = createIpcDispatcher(ctx.deps);
+    const storyboardChannels = [
+      'storyboard:read',
+      'storyboard:save',
+      'storyboard:read-asset',
+      'storyboard:pick-import',
+      'storyboard:pick-image',
+      'storyboard:export',
+    ] as IpcInvokeChannel[];
+    for (const channel of storyboardChannels) {
+      const response = await dispatcher.dispatch(channel, VALID_PAYLOADS[channel]);
+      expect(response.ok).toBe(true);
+    }
+    expect(ctx.storyboardCalls['readStoryboard']?.[0]).toEqual(VALID_PAYLOADS['storyboard:read']);
+    expect(ctx.storyboardCalls['saveStoryboard']?.[0]).toEqual(VALID_PAYLOADS['storyboard:save']);
+    expect(ctx.storyboardCalls['readAsset']?.[0]).toEqual(VALID_PAYLOADS['storyboard:read-asset']);
+    expect(ctx.storyboardCalls['pickImport']?.[0]).toEqual(
+      VALID_PAYLOADS['storyboard:pick-import'],
+    );
+    expect(ctx.storyboardCalls['pickImage']?.[0]).toEqual(VALID_PAYLOADS['storyboard:pick-image']);
+    expect(ctx.storyboardCalls['exportStoryboard']?.[0]).toEqual(
+      VALID_PAYLOADS['storyboard:export'],
+    );
+  });
+
+  it('storyboard:export 契约接受 csv / xlsx 格式，xlsx 入参原样到达端口；非法 format 被拒', async () => {
+    const ctx = makeContext();
+    const dispatcher = createIpcDispatcher(ctx.deps);
+    const schema = IPC_REQUEST_SCHEMAS['storyboard:export'];
+
+    for (const format of ['storyboard', 'csv', 'xlsx'] as const) {
+      const payload = { fileName: '夜班.xlsx', format, text: 'x', traceId: TRACE };
+      const parsed = schema.safeParse(payload);
+      expect(parsed.success, format).toBe(true);
+      const response = await dispatcher.dispatch('storyboard:export', payload);
+      expect(response.ok, format).toBe(true);
+    }
+    expect(ctx.storyboardCalls['exportStoryboard']?.at(-1)).toEqual({
+      fileName: '夜班.xlsx',
+      format: 'xlsx',
+      text: 'x',
+      traceId: TRACE,
+    });
+
+    const bad = schema.safeParse({ fileName: 'x', format: 'pdf', text: 'x', traceId: TRACE });
+    expect(bad.success).toBe(false);
+  });
+
+  it('clipboard:read-text 路由：经封套返回主进程读取的剪贴板文本', async () => {
+    const ctx = makeContext();
+    const dispatcher = createIpcDispatcher({
+      ...ctx.deps,
+      readClipboardText: async () => '第一行\t第二行',
+    });
+    const response = await dispatcher.dispatch('clipboard:read-text', VALID_PAYLOADS['clipboard:read-text']);
+    expect(response.ok).toBe(true);
+    if (response.ok) {
+      expect(response.value).toEqual({ text: '第一行\t第二行' });
+      expect(response.traceId).toBe(TRACE);
+    }
+    const rejected = await dispatcher.dispatch('clipboard:read-text', { traceId: TRACE, extra: 1 });
+    expect(rejected.ok).toBe(false);
   });
 
   it('draft:pick 用户取消：返回 ok null（取消不是错误）', async () => {

@@ -7,3 +7,4 @@ export * from './logger';
 export * from './pdf-exporter';
 export * from './project-catalog';
 export * from './project-repository';
+export * from './storyboard-repository';

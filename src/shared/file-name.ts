@@ -73,3 +73,22 @@ export function isSafeManualVersionMetaFileName(fileName: string): boolean {
 export function isSafeOpaqueId(id: string): boolean {
   return /^[A-Za-z0-9_-]{1,80}$/.test(id);
 }
+
+/** 校验分镜图片资产文件名：单层文件名 + 白名单图片扩展名，杜绝路径穿越。 */
+export function isSafeStoryboardAssetFileName(name: string): boolean {
+  return /^[A-Za-z0-9_-]{1,80}\.(png|jpg|jpeg|webp)$/.test(name);
+}
+
+/** 校验分镜备份文件名：只允许时间戳字符加 `.storyboard`，不含 `..`、不以点开头。 */
+export function isSafeStoryboardBackupFileName(name: string): boolean {
+  return (
+    /^[0-9A-Za-z._-]+\.storyboard$/.test(name) &&
+    !name.includes('..') &&
+    !name.startsWith('.')
+  );
+}
+
+/** 由剧本 ID 生成分镜原生文件名：`<scriptId>.storyboard`。 */
+export function storyboardFileNameFor(scriptId: string): string {
+  return `${scriptId}.storyboard`;
+}

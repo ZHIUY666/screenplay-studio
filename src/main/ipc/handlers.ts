@@ -6,6 +6,7 @@ import type { DraftPicker } from '@application/ports/draft-picker';
 import type { ProjectCatalog } from '@application/ports/project-catalog';
 import type { PdfExporter } from '@application/ports/pdf-exporter';
 import type { DiagnosticsExporter } from '@application/ports/diagnostics-exporter';
+import type { StoryboardRepository } from '@application/ports/storyboard-repository';
 import { isAppError, toAppError } from '@application/errors/app-error';
 import { USER_MESSAGES } from '@application/errors/user-messages';
 import type { AppError } from '@shared/errors';
@@ -37,7 +38,10 @@ export interface IpcDispatcherDeps {
   readonly settings: SettingsStore;
   readonly pdfExporter: PdfExporter;
   readonly diagnosticsExporter: DiagnosticsExporter;
+  readonly storyboards: StoryboardRepository;
   readonly chooseDirectory: (title: string) => Promise<{ readonly path: string | null }>;
+  /** 读取系统剪贴板纯文本（主进程 IO；测试/E2E 可注入替身）。失败时抛异常由统一封套收敛。 */
+  readonly readClipboardText: () => Promise<string>;
   readonly draftPicker: DraftPicker;
   readonly appVersion: string;
   readonly logsDir: string;
@@ -174,6 +178,20 @@ export function createIpcDispatcher(deps: IpcDispatcherDeps) {
         return deps.draftPicker.pickDraft({
           traceId: (req as IpcRequestMap['draft:pick']).traceId,
         });
+      case 'storyboard:read':
+        return deps.storyboards.readStoryboard(req as IpcRequestMap['storyboard:read']);
+      case 'storyboard:save':
+        return deps.storyboards.saveStoryboard(req as IpcRequestMap['storyboard:save']);
+      case 'storyboard:read-asset':
+        return deps.storyboards.readAsset(req as IpcRequestMap['storyboard:read-asset']);
+      case 'storyboard:pick-import':
+        return deps.storyboards.pickImport(req as IpcRequestMap['storyboard:pick-import']);
+      case 'storyboard:pick-image':
+        return deps.storyboards.pickImage(req as IpcRequestMap['storyboard:pick-image']);
+      case 'storyboard:export':
+        return deps.storyboards.exportStoryboard(req as IpcRequestMap['storyboard:export']);
+      case 'clipboard:read-text':
+        return { ok: true, value: { text: await deps.readClipboardText() } };
       default:
         return assertNever(channel);
     }

@@ -25,7 +25,8 @@
       "@core/*": ["src/core/*"],
       "@application/*": ["src/application/*"],
       "@renderer/*": ["src/renderer/*"],
-      "@shared/*": ["src/shared/*"]
+      "@shared/*": ["src/shared/*"],
+      "@mcp/*": ["src/mcp/*"]
     }
   },
   "include": ["src", "tests", "scripts", "vite.config.ts", "vitest.config.ts", "playwright.config.ts"]

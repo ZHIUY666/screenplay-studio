@@ -2,6 +2,68 @@
 
 本项目变更记录面向用户。格式参考 Keep a Changelog；版本号遵循语义化版本。
 
+## [Unreleased] - Round 10：分镜 P0 效率包 + P1 剧本联动 + 本地 MCP Server
+
+### Added
+
+- **分镜 P0 效率包**：
+  - 撤销 / 重做：覆盖全部分镜编辑（新建/字段修改/删除/移动/拖拽/批量/拆镜/粘贴），历史深度 50，同一镜头同一文本字段 800ms 内连续修改合并为 1 条；首次加载/重载/损坏重建/导入后重置；`Ctrl/Cmd+Z`、`Ctrl/Cmd+Shift+Z`、`Ctrl/Cmd+Y` 与工具栏按钮 `sb-undo-button` / `sb-redo-button`；焦点在输入控件/可编辑区域时不劫持；冲突态允许本地编辑并继续提示冲突，不静默覆盖磁盘。
+  - 表格内联编辑：镜号、镜名、景别、运镜、时长、画面内容、台词/声音、备注 8 字段；双击单元格进入（`sb-cell-<field>` / `sb-inline-<field>`），`Enter`/blur 提交、多行 `Ctrl/Cmd+Enter`、`Esc` 取消、景别/运镜 change 即提交；时长空→0、负数→0、>3600 截断、非数字不提交；右侧面板同步。
+  - 搜索与筛选：`sb-search-input`（镜名/画面/台词/备注/镜号，大小写不敏感）+ 景别 `sb-filter-size` + 运镜 `sb-filter-move` + 图片 `sb-filter-image`；过滤态隐藏无匹配分组，显示 `sb-filter-summary`（`显示 X / Y 镜`）、空态 `sb-filter-empty` 与 `sb-filter-clear-button`；视图状态不写文件、不入撤销；左侧场次计数保持总数。
+  - 时长统计：底栏 `sb-duration-summary`（`总时长 <human>`）、场次分组标题 `sb-scene-group-duration`（`N 镜 · <human>`）；核心 `formatDurationHuman` / `sumShotDuration` / `storyboardDurationStats`（`0 秒`、`45 秒`、`1 分 05 秒`、`1 小时 02 分 03 秒`）。
+  - PDF 导出：`sb-export-pdf-button`（embedded 在分镜页顶栏、非 embedded 在工作台工具栏）；`buildStoryboardPrintHtml` 生成 A4 横向自包含打印 HTML（标题/统计/场次分组/镜头字段/可选缩略图，用户文本 HTML 转义），经既有 `export:pdf` 用例落盘；取消不报错。
+- **分镜 P1 剧本-分镜联动**：
+  - 右侧「剧本原文」折叠区 `sb-script-excerpt`（`sb-script-line`，最多 40 行省略、空态提示）与 `sb-script-jump-button`「定位到剧本」（`linked` 可用，`unlinked`/`missing` 禁用并说明）；跳转先 `flush`（失败留在分镜页并提示），通过后切回剧本页并滚动定位到对应场次。
+  - 规则化剧本拆镜：`sb-breakdown-button` → `sb-breakdown-dialog`（场次下拉 `sb-breakdown-scene-select`、候选 `sb-breakdown-row`/`sb-breakdown-checkbox` 默认全选、行内可改镜名/景别/运镜/时长/画面/台词）；`breakdownScene` 按动作/对白规则生成候选（关键词推断景别与运镜、`N秒` 时长 1..60 默认 3、单场上限 50）；确认 `sb-breakdown-confirm-button` 按序插到所选场次末尾，一次撤销可回退，不改剧本。
+  - `.xlsx` 导入 / 导出：核心 `serializeStoryboardXlsx` / `parseStoryboardXlsx`（`fflate` 实现最小 OOXML，工作表「分镜」，11 列表头与行序同 CSV，支持 sharedStrings/inlineStr/数值/公式缓存值，文件级诊断 `XLSX_PARSE_FAILED`）；导入沿用 pickImport（`.xlsx` 2 MB 上限、失败复用 `STORYBOARD_IMPORT_UNSUPPORTED`）→ 预览匹配 → 追加/替换；导出 `sb-export-xlsx-button` 走 `storyboard:export`（`format:'xlsx'`，渲染层 base64，主进程解码二进制原子写）。
+  - 多选拖拽：拖拽集合携带 `JSON.stringify(ids)`，所有被拖行 `is-dragging`；drop 走核心 `moveShotsRelative`（整组跨场插入保持相对顺序、同步场次快照与冲突补号），一次撤销。
+  - 剪贴板批量粘贴：`sb-paste-shots-button` 与 `Ctrl/Cmd+V`（输入控件内不拦截）；核心 `parseClipboardShots` 解析 TSV / CSV / 纯文本/部分表头列，上限 200 行，非法枚举/时长记诊断并规整；插入选中镜头之后（无选中则活动场次/未关联组末尾），一次撤销。
+- **本地 stdio MCP Server（Round 10 · M5）**：新增 `src/mcp/**`（`main.ts`、`server.ts`、`protocol.ts`、`tools.ts`、`project.ts`、`errors.ts`、`ids.ts`）与构建脚本 `scripts/build-mcp.mjs`（esbuild → `dist/mcp/server.cjs`）；`npm run build` 串联 `build:mcp`，新增 `npm run mcp`，`scripts/pack-app.mjs` 断言收录 MCP 产物。支持 `--project <dir> [--read-only]` 与环境变量 `PAPER_STUDIO_PROJECT_DIR` / `PAPER_STUDIO_MCP_READ_ONLY=1`；16 个工具：`project_info`、`list_scripts`、`read_script`、`list_storyboards`、`read_storyboard`、`create_storyboard`、`set_storyboard_title`、`add_shot`、`add_shots`、`update_shot`、`delete_shots`、`move_shots`、`renumber_shots`、`breakdown_scene`、`import_storyboard`、`export_storyboard`；stamp 乐观锁冲突模型、原子写、替换导入前备份到 `.backup/<scriptId>/storyboards/`、导出固定写 `<project>/exports/`（默认不覆盖）、路径安全校验、stderr 诊断不污染 stdout；规范文档 `docs/spec/mcp-server.md`（含外部 Agent `mcpServers` 配置示例）。
+- **新增 IPC 通道**：`clipboard:read-text`（主进程 Electron `clipboard.readText()`；E2E 经 `SCREENPLAY_E2E_CLIPBOARD_TEXT` 覆盖）；渲染层 `services.readClipboardText()`。
+- **核心领域模块（`src/core/storyboard/`）**：`stats.ts`、`filter.ts`、`script-link.ts`、`breakdown.ts`、`xlsx.ts`、`clipboard.ts`、`print.ts`；`operations.ts` 追加 `moveShotsRelative`；`parseStoryboardImport` 接受 `'xlsx'`；`csv.ts` 抽出共享 `storyboardExportRows`。
+
+### Changed
+
+- `StoryboardExportFormat`（shared/ipc/bridge/application 端口/渲染服务）扩展为 `'storyboard' | 'csv' | 'xlsx'`；`StoryboardImportPayload.format` 同步；`storyboard:export` Zod 枚举增加 `'xlsx'`；主进程 `pickImport` 白名单增加 `.xlsx`（不接 `.xlsm`），`exportStoryboard` xlsx 写二进制；`sanitizeExportFileName` 支持 `.xlsx`。
+- 分镜操作条常驻渲染撤销/重做、搜索、筛选、拆镜、粘贴等控件；embedded 模式与独立模式均可用且同一 testid 仅一处；`Button` 原语新增可选 `title`；导入对话框 `format` 支持 `xlsx`（标签「Excel」）。
+- 分镜 P1 拆镜运镜关键词「移」映射为 `track`（`CAMERA_MOVES` 无 `dolly` 成员，设计稿说明见 `docs/spec/storyboard.md` §14.1）。
+- `tsconfig.json` / `vitest.config.ts` 增加 `@mcp/*` 别名（测试与类型解析）；`package.json` 仅 scripts 字段变更。
+
+### Tests
+
+- 核心单测：`tests/unit/core/storyboard/{stats,filter,script-link,breakdown,xlsx,clipboard,print}.test.ts`，`operations.test.ts`（`moveShotsRelative`）、`import.test.ts`（xlsx）；渲染器 `tests/unit/renderer/use-storyboard-history.test.ts`；MCP `tests/unit/mcp/protocol.test.ts`。
+- 组件：`tests/component/app/storyboard-workbench.test.tsx` 扩至 40 例（P0 28 + P1 12）。
+- 集成：`fs-storyboard-repository.test.ts`（xlsx 识别/损坏拒绝/`.xlsm` 拒绝/xlsx 导出）、`ipc-contract.test.ts`（export xlsx、`clipboard:read-text` 路由与非法入参）、`mcp-server.test.ts`（30 例子进程 stdio 全链路）。
+- E2E：`tests/e2e/storyboard.spec.ts` 扩至 20 条（新增 P0 5 条：撤销重做、内联编辑、搜索筛选、时长统计、PDF；P1 5 条：剧本联动跳转、拆镜、xlsx 往返、多选拖拽、剪贴板粘贴）。
+
+### Docs
+
+- 新增 `docs/spec/mcp-server.md`；同步 `docs/spec/storyboard.md`（§14 Round 10 扩展）、`docs/architecture/overview.md`（模块地图、IPC、主进程边界、MCP、测试分层）、`docs/product/scope-and-acceptance.md`（范围与验收项 18–20）、`docs/ops/observability.md`（§9 Round 10 补充）、`README.md`、`docs/development/implementation-parts.md`。
+
+> 本轮不修改 `.screenplay` / `.storyboard` 文件格式、CSV 列定义、美式版式预设与分页/PDF 黄金值；未新增 npm 依赖（复用 zod、fflate、esbuild）；未执行 `git commit` 与 `npm run pack:win`。
+
+## [Unreleased] - 分镜创作台与外部分镜导入
+
+### Added
+
+- **分镜创作台**：剧本编辑台顶栏「分镜」入口进入独立分镜页面（自带顶栏/侧栏/主区/底栏，与剧本编辑台互不嵌套、不共享壳层）；镜头由卡片墙改为按场次分组的语义化表格（吸顶表头、组标题行、空场占位、选中行浅底 + 朱砂竖线、拖拽插入线）；镜头字段覆盖镜名、镜号、场次归属、景别、运镜、时长、画面内容、台词/声音、备注与可选图片；支持新建、复制、删除、上移/下移、同组拖拽排序、跨场移动、多选批量删除/批量移动、镜号重排与分镜标题编辑；自动保存（防抖 + 单飞 + 冲突粘滞），切换剧本前 flush，损坏文件保护。
+- **原生 `.storyboard` 格式**：UTF-8 JSON、确定性序列化（固定字段顺序、2 空格缩进、LF、末尾换行）；严格解析诊断覆盖非法 JSON、不支持版本、字段非法、未知字段、重复镜头 id、超镜头数；`src/core/storyboard/` 纯函数覆盖场次联动与视图派生、镜头操作、CSV 与导入匹配，无 IO/DOM/时间/随机数。
+- **外部分镜导入**：支持原生 `.storyboard` 与 CSV 模板导入；场次按 `sceneRef` → 标题 → 场次序号自动匹配，预览可逐组改派；追加（append）与替换（replace）两种模式，替换前自动备份旧分镜到 `.backup/<scriptId>/storyboards/`；可选图片随镜头一并复制到资产目录，缺失时按告警跳过（镜头保留、无图）；导出 `.storyboard`、CSV 与 CSV 模板，文件名净化、取消不是错误。
+- **端口 / IPC / 错误码 / 事件**：新增 `StoryboardRepository` 端口与 6 个 `storyboard:*` IPC 通道（`storyboard:read`、`storyboard:save`、`storyboard:read-asset`、`storyboard:pick-import`、`storyboard:pick-image`、`storyboard:export`）；新增错误码 `STORYBOARD_IMPORT_UNSUPPORTED`、`STORYBOARD_IMPORT_TOO_LARGE`、`STORYBOARD_EXPORT_FAILED`；新增分镜链路日志事件（加载/保存/图片资产/导入/导出）：`storyboard.opened`、`storyboard.load_failed`、`storyboard.parse_failed`、`storyboard.saved`、`storyboard.save_failed`、`storyboard.image_pick_failed`、`storyboard.asset_read_failed`、`storyboard.import_pick_failed`、`storyboard.imported`、`storyboard.import_failed`、`storyboard.export_cancelled`、`storyboard.exported`、`storyboard.export_failed`。
+- **图片资产规则**：可选镜头图片由主进程复制到 `storyboards/assets/<scriptId>/`，文件名限定 `^[A-Za-z0-9_-]{1,80}\.(png|jpg|jpeg|webp)$`；单张 5 MB、最多 40 张、累计 30 MB 上限；移除图片引用不删除磁盘资产文件，孤儿资产保留。
+
+### Fixed
+
+- 分镜表相邻镜头之间新增朱砂横线；横线悬停显示「+」，右键横线弹出「新增分镜」、右键镜头行可「在此镜前 / 后新增分镜」，插入后自动选中新镜头。
+- 分镜单选移动：只勾选 1 个镜头也显示批量操作条，可直接「移动到该场」；拖拽单个镜头到其他场的目标镜头前/后可跨场插入并更新场次归属与冲突镜号；拖拽放置位置在 drop 时按实际行位置计算，避免状态竞态。
+- 分镜表头紧贴稿纸上沿（移除稿纸顶部内边距，保留横向内边距与圆角）。
+
+### Docs
+
+- 新增规范 `docs/spec/storyboard.md`；同步 `docs/architecture/overview.md`（模块地图、端口表、IPC 表、主进程特权边界、测试分层）、`docs/product/scope-and-acceptance.md`、`docs/ops/observability.md`、`README.md` 与 `docs/development/implementation-parts.md`。
+
+> 本轮代码由并行实现落地；测试计数与最终全量验收由主控在集成阶段核对；未新增 npm 依赖，未改 `.screenplay` 语法语义、美式版式预设与分页/PDF 黄金值。
+
 ## [Unreleased] - 修复多选批量上移/下移后选区丢失
 
 ### Fixed

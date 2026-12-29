@@ -11,6 +11,7 @@ export default defineConfig({
       '@application': resolve(import.meta.dirname, 'src/application'),
       '@renderer': resolve(import.meta.dirname, 'src/renderer'),
       '@shared': resolve(import.meta.dirname, 'src/shared'),
+      '@mcp': resolve(import.meta.dirname, 'src/mcp'),
     },
   },
   test: {

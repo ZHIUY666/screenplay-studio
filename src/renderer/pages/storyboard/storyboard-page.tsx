@@ -1,0 +1,301 @@
+import { forwardRef, useCallback, useImperativeHandle, useRef, useState } from 'react';
+import type { Screenplay } from '@core/model/screenplay';
+import { formatDurationHuman } from '@core/storyboard';
+import { APP_NAME } from '@shared/constants';
+import type { ScriptSummary } from '@shared/types';
+import type { ActiveDocument } from '@renderer/stores/app-store';
+import { Button } from '@renderer/ui/button';
+import { ArrowLeftIcon } from '@renderer/ui/icons';
+import {
+  StoryboardWorkbench,
+  type StoryboardRailItem,
+  type StoryboardWorkbenchHandle,
+} from '@renderer/features/storyboard';
+import type { StoryboardSaveStatus } from '@renderer/features/storyboard/storyboard-autosave';
+import './storyboard-page.css';
+
+/** 暴露给剧本编辑台壳层的命令式接口：离开分镜页前等待落盘。 */
+export interface StoryboardPageHandle {
+  readonly flush: () => Promise<boolean>;
+}
+
+export interface StoryboardPageProps {
+  readonly active: ActiveDocument;
+  readonly screenplay: Screenplay;
+  readonly scripts: readonly ScriptSummary[];
+  readonly dir: string;
+  readonly projectName: string;
+  readonly onBack: () => void;
+  readonly onSwitchScript: (fileName: string) => void;
+  readonly onToast: (message: string, kind: 'info' | 'error') => void;
+  readonly onOpenScriptScene?: ((sceneId: string) => void) | undefined;
+}
+
+const SAVE_STATUS_TEXT: Readonly<Record<StoryboardSaveStatus, string>> = {
+  saved: '已保存',
+  dirty: '未保存',
+  saving: '保存中…',
+  error: '保存失败',
+  conflict: '文件被外部修改',
+};
+
+/**
+ * 独立分镜创作台页面：自带顶栏 / 侧栏 / 主区 / 底栏，不嵌套剧本编辑台壳层。
+ * 表格、镜头编辑面板、批量条、导入对话框均由 StoryboardWorkbench（embedded）提供。
+ */
+export const StoryboardPage = forwardRef<StoryboardPageHandle, StoryboardPageProps>(
+  function StoryboardPage(
+    {
+      active,
+      screenplay,
+      scripts,
+      dir,
+      projectName,
+      onBack,
+      onSwitchScript,
+      onToast,
+      onOpenScriptScene,
+    },
+    ref,
+  ) {
+    const workbenchRef = useRef<StoryboardWorkbenchHandle | null>(null);
+    const mainRef = useRef<HTMLDivElement | null>(null);
+
+    const [saveStatus, setSaveStatus] = useState<StoryboardSaveStatus>('saved');
+    const [stats, setStats] = useState({ totalShots: 0, sceneGroupsWithShots: 0, totalSec: 0 });
+    const [title, setTitle] = useState(active.title);
+    const [railItems, setRailItems] = useState<readonly StoryboardRailItem[]>([]);
+    const [railActiveKey, setRailActiveKey] = useState('');
+
+    const handleSaveStatusChange = useCallback((status: StoryboardSaveStatus) => {
+      setSaveStatus(status);
+    }, []);
+
+    const handleStatsChange = useCallback(
+      (next: { totalShots: number; sceneGroupsWithShots: number; totalSec: number }) => {
+        setStats(next);
+      },
+      [],
+    );
+
+    const handleTitleChange = useCallback((next: string) => {
+      setTitle(next);
+    }, []);
+
+    const handleRailChange = useCallback(
+      (items: readonly StoryboardRailItem[], activeTarget: string) => {
+        setRailItems(items);
+        setRailActiveKey(activeTarget);
+      },
+      [],
+    );
+
+    useImperativeHandle(ref, () => ({
+      flush: async () => workbenchRef.current?.flush() ?? true,
+    }));
+
+    const scrollToTarget = useCallback((target: string) => {
+      const main = mainRef.current;
+      if (main === null) return;
+      const row = main.querySelector<HTMLElement>(`[data-rail-target="${target}"]`);
+      row?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }, []);
+
+    const handleRailClick = useCallback(
+      (item: StoryboardRailItem) => {
+        workbenchRef.current?.setActiveTarget(item.key);
+        setRailActiveKey(item.key);
+        scrollToTarget(item.target);
+      },
+      [scrollToTarget],
+    );
+
+    const commitTitle = useCallback((draft: string) => {
+      workbenchRef.current?.commitTitle(draft);
+    }, []);
+
+    return (
+      <div className="sbp-page" data-testid="storyboard-page">
+        <header className="sbp-topbar" role="banner">
+          <div className="sbp-topbar-left">
+            <Button
+              testId="storyboard-back-button"
+              size="sm"
+              onClick={onBack}
+              className="sbp-back-button"
+            >
+              <ArrowLeftIcon />
+              返回剧本
+            </Button>
+            <nav className="sbp-breadcrumb" aria-label="面包屑">
+              <span className="sbp-breadcrumb-root">{APP_NAME}</span>
+              <span className="sbp-breadcrumb-sep" aria-hidden="true">
+                /
+              </span>
+              <span className="sbp-breadcrumb-project" title={projectName}>
+                {projectName}
+              </span>
+              <span className="sbp-breadcrumb-sep" aria-hidden="true">
+                /
+              </span>
+              <span className="sbp-breadcrumb-current" title={active.title}>
+                {active.title}
+              </span>
+              <span className="sbp-breadcrumb-sep" aria-hidden="true">
+                /
+              </span>
+              <span className="sbp-breadcrumb-storyboard">分镜</span>
+            </nav>
+            <input
+              data-testid="sb-title-input"
+              className="sbp-title-input"
+              aria-label="分镜标题"
+              value={title}
+              maxLength={80}
+              onChange={(event) => setTitle(event.target.value)}
+              onBlur={(event) => commitTitle(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') commitTitle(event.currentTarget.value);
+              }}
+            />
+          </div>
+          <div className="sbp-topbar-actions">
+            <span className="sbp-save-status" data-testid="sb-save-status" data-status={saveStatus}>
+              {SAVE_STATUS_TEXT[saveStatus]}
+            </span>
+            <Button
+              testId="sb-add-shot-button"
+              size="sm"
+              onClick={() => workbenchRef.current?.addShot()}
+            >
+              新建镜头
+            </Button>
+            <Button
+              testId="sb-renumber-button"
+              size="sm"
+              onClick={() => workbenchRef.current?.renumber()}
+            >
+              重排镜号
+            </Button>
+            <Button
+              testId="sb-import-button"
+              size="sm"
+              onClick={() => workbenchRef.current?.startImport()}
+            >
+              导入分镜…
+            </Button>
+            <Button
+              testId="sb-export-button"
+              size="sm"
+              onClick={() => void workbenchRef.current?.exportFile('storyboard')}
+            >
+              导出 .storyboard
+            </Button>
+            <Button
+              testId="sb-export-csv-button"
+              size="sm"
+              onClick={() => void workbenchRef.current?.exportFile('csv')}
+            >
+              导出 CSV
+            </Button>
+            <Button
+              testId="sb-template-button"
+              size="sm"
+              onClick={() => void workbenchRef.current?.exportFile('template')}
+            >
+              CSV 模板
+            </Button>
+            <Button
+              testId="sb-export-pdf-button"
+              size="sm"
+              onClick={() => workbenchRef.current?.exportPdf()}
+            >
+              导出 PDF
+            </Button>
+            <Button
+              testId="sb-export-xlsx-button"
+              size="sm"
+              onClick={() => void workbenchRef.current?.exportXlsx()}
+            >
+              导出 Excel
+            </Button>
+          </div>
+        </header>
+
+        <div className="sbp-body">
+          <aside className="sbp-sidebar" role="navigation" aria-label="剧本与场次导航">
+            <div className="sbp-sidebar-section">
+              <div className="sbp-sidebar-section-title">剧本</div>
+              <div className="sbp-script-list">
+                {scripts.length === 0 ? <p className="sbp-script-empty">暂无剧本</p> : null}
+                {scripts.map((script) => {
+                  const isActive = active.fileName === script.fileName;
+                  return (
+                    <button
+                      key={script.fileName}
+                      type="button"
+                      className="sbp-script-item"
+                      data-testid="script-list-item"
+                      data-script-file={script.fileName}
+                      data-active={isActive ? 'true' : 'false'}
+                      aria-current={isActive ? 'true' : undefined}
+                      title={script.title}
+                      onClick={() => onSwitchScript(script.fileName)}
+                    >
+                      <span className="sbp-script-title">{script.title}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="sbp-sidebar-section">
+              <div className="sbp-sidebar-section-title">场次</div>
+              <nav className="sbp-rail" data-testid="sb-scene-rail" aria-label="分镜场次">
+                {railItems.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className="sbp-rail-item"
+                    data-testid="sb-scene-item"
+                    data-scene-id={item.sceneId ?? undefined}
+                    data-rail-target={item.target}
+                    data-active={railActiveKey === item.key ? 'true' : 'false'}
+                    onClick={() => handleRailClick(item)}
+                  >
+                    <span className="sbp-rail-label">{item.label}</span>
+                    <span className="sbp-rail-count">{`${item.count} 镜`}</span>
+                  </button>
+                ))}
+              </nav>
+            </div>
+          </aside>
+
+          <main className="sbp-main" ref={mainRef} role="main">
+            <StoryboardWorkbench
+              key={active.scriptId}
+              ref={workbenchRef}
+              embedded
+              dir={dir}
+              scriptId={active.scriptId}
+              screenplay={screenplay}
+              scriptTitle={active.title}
+              onToast={onToast}
+              onSaveStatusChange={handleSaveStatusChange}
+              onStatsChange={handleStatsChange}
+              onTitleChange={handleTitleChange}
+              onRailChange={handleRailChange}
+              onOpenScriptScene={onOpenScriptScene}
+            />
+          </main>
+        </div>
+
+        <footer className="sbp-footer" data-testid="sb-shot-count">
+          <span>{`${stats.totalShots} 镜 · ${stats.sceneGroupsWithShots} 场`}</span>
+          <span className="sbp-duration-summary" data-testid="sb-duration-summary">
+            {`总时长 ${formatDurationHuman(stats.totalSec)}`}
+          </span>
+        </footer>
+      </div>
+    );
+  },
+);

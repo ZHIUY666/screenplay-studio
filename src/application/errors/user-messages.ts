@@ -154,6 +154,21 @@ export const USER_MESSAGES: Readonly<Record<ErrorCode, UserMessageSpec>> = {
     hint: '文件可能被占用、权限不足或并非文本。请关闭占用程序并确认文件可读后重试。',
     retryable: true,
   },
+  STORYBOARD_IMPORT_UNSUPPORTED: {
+    title: '不支持的分镜文件格式',
+    hint: '仅支持 .storyboard 原生分镜或 .csv 模板文件，请重新选择。',
+    retryable: false,
+  },
+  STORYBOARD_IMPORT_TOO_LARGE: {
+    title: '分镜导入文件过大',
+    hint: '.storyboard/.csv 不能超过 2MB，单张图片不能超过 5MB，最多 40 张图片。',
+    retryable: false,
+  },
+  STORYBOARD_EXPORT_FAILED: {
+    title: '导出分镜失败',
+    hint: '请确认目标位置可写后重试。',
+    retryable: true,
+  },
   IPC_INVALID_PAYLOAD: {
     title: '请求参数不合法',
     hint: '这是程序内部错误，请重试；若持续出现请导出诊断包反馈。',

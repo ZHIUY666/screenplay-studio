@@ -40,3 +40,12 @@ export const LOG_RETENTION_DAYS = 7;
 
 /** 单次 IPC 批量上报日志的最大条数。 */
 export const LOG_BATCH_MAX = 100;
+
+/** 分镜原生文件目录名（项目目录内）。 */
+export const STORYBOARDS_DIR_NAME = 'storyboards';
+/** 分镜图片资产目录名（位于 `storyboards/` 下）。 */
+export const STORYBOARD_ASSETS_DIR_NAME = 'assets';
+/** 分镜备份在 `.backup/<scriptId>/` 下的子目录名。 */
+export const STORYBOARD_BACKUP_SUBDIR = 'storyboards';
+/** 分镜备份文件名前缀：`storyboard-v-<timestamp>.storyboard`。 */
+export const STORYBOARD_BACKUP_PREFIX = 'storyboard-v-';
