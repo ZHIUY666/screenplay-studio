@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { IpcInvokeChannel, IpcRequestMap } from '@shared/ipc';
 import { ERROR_CODES } from '@shared/errors';
+import { PLUGIN_ID_PATTERN } from '@shared/plugins';
 import { LOG_BATCH_MAX } from '@shared/constants';
 import {
   isSafeBackupFileName,
@@ -29,6 +30,11 @@ const storyboardAssetFileName = z.string().refine(isSafeStoryboardAssetFileName,
 const storyboardVersionFileName = z.string().refine(isStoryboardVersionFileName, {
   message: '分镜版本文件名不合法',
 });
+const pluginId = z.string().regex(PLUGIN_ID_PATTERN, '插件 id 不合法');
+const pluginReportId = z.string().regex(/^[a-z0-9][a-z0-9_-]{1,47}$/, '报告 id 不合法');
+const installToken = z.string().regex(/^[A-Za-z0-9_-]{8,100}$/, '安装令牌不合法');
+const pluginPackageKind = z.enum(['zip', 'folder']);
+const pluginScriptId = z.string().min(1).max(100).nullable();
 
 const stamp = z.strictObject({
   // 非负有限数即可（仓库层已归一化为整数毫秒）；仍拒绝负数 / NaN / Infinity。
@@ -64,6 +70,10 @@ const logRecord = z.strictObject({
   steps: z.number().optional(),
   inputTokens: z.number().optional(),
   outputTokens: z.number().optional(),
+  pluginId: z.string().optional(),
+  pluginVersion: z.string().optional(),
+  contributionType: z.string().optional(),
+  contributionId: z.string().optional(),
 });
 
 const rawSchemas: Record<IpcInvokeChannel, z.ZodType<unknown>> = {
@@ -250,6 +260,36 @@ const rawSchemas: Record<IpcInvokeChannel, z.ZodType<unknown>> = {
     traceId,
   }),
   'clipboard:read-text': z.strictObject({ traceId }),
+  'plugins:list': z.strictObject({ traceId }),
+  'plugins:update-config': z.strictObject({
+    patch: z.strictObject({ enabled: z.boolean() }),
+    traceId,
+  }),
+  'plugins:pick-package': z.strictObject({ kind: pluginPackageKind, traceId }),
+  'plugins:install': z.strictObject({
+    installToken,
+    confirmPermissions: z.boolean(),
+    traceId,
+  }),
+  'plugins:set-enabled': z.strictObject({
+    pluginId,
+    enabled: z.boolean(),
+    confirmPermissions: z.boolean(),
+    traceId,
+  }),
+  'plugins:uninstall': z.strictObject({
+    pluginId,
+    deleteData: z.boolean(),
+    traceId,
+  }),
+  'plugins:rollback': z.strictObject({ pluginId, traceId }),
+  'plugins:run-report': z.strictObject({
+    pluginId,
+    reportId: pluginReportId,
+    dir: dirString,
+    scriptId: pluginScriptId,
+    traceId,
+  }),
 };
 
 /** 编译期覆盖全部 invoke 通道；Zod 可选字段的输出类型与 exactOptional 目标类型存在方差差异，这里统一收敛。 */

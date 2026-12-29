@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "apiVersion": 1,
+  "id": "example.process-pacing",
+  "name": "示例 · 节奏分析（进程）",
+  "version": "1.0.0",
+  "engines": { "paperStudio": ">=0.1.0 <1.0.0" },
+  "description": "示例进程插件：按场次统计镜头节奏与时长，返回只读统计摘要。",
+  "author": "Paper Studio Examples",
+  "license": "MIT",
+  "permissions": ["project:read"],
+  "entry": "dist/main.cjs",
+  "contributes": {
+    "reports": [
+      {
+        "id": "pacing-report",
+        "title": "节奏报告",
+        "target": "storyboard",
+        "description": "按场次统计镜头节奏与时长",
+        "entry": "report_pacing"
+      }
+    ],
+    "skills": [],
+    "tools": [
+      {
+        "name": "analyze_pacing",
+        "title": "节奏分析",
+        "description": "只读分析分镜节奏并返回统计摘要",
+        "risk": "read",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        },
+        "entry": "analyze_pacing"
+      }
+    ]
+  }
+}

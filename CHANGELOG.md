@@ -2,6 +2,30 @@
 
 本项目变更记录面向用户。格式参考 Keep a Changelog；版本号遵循语义化版本。
 
+## [Unreleased] - 插件系统 Phase 0–2：本地受控扩展 + 报告安全视图 + Agent 技能/只读工具
+
+### Added
+
+- **主进程门面隔离的插件体系**：`PluginFacade` 组合管理器、进程宿主、报告服务与工具适配器；三类扩展——内置声明式（随应用打包）、本地声明式（清单 + 技能 Markdown + 内置规则，无可执行入口）、进程型（独立 Node 子进程 JSON-RPC 2.0 NDJSON）。首版权限仅 `project:read`，不开放写操作、联网与密钥读取。
+- **插件管理 UI**：剧本编辑台与分镜页顶栏「插件」入口；管理对话框含总开关、内置 / 已安装分组、状态徽章、启用停用、详情、卸载（默认保留数据）、回滚、安装预览与权限二次确认；报告按页面目标过滤（`storyboard` / `script` / `project`）。
+- **报告安全视图**：输出限 `heading / text / kv / table / list / badge / alert` 白名单节点，全部 React 文本节点渲染，不使用 HTML 注入；未知节点不渲染。
+- **Agent 衔接**：运行开始实时取已启用插件技能与只读工具；技能作为不可信领域提示追加在系统规则之后；工具目录合并内置与插件工具（同名忽略），工具卡片带来源徽标；会话摘要写入工具来源，历史会话缺字段兼容展示。
+- **插件 IPC 通道（8 个）**：`plugins:list`、`plugins:update-config`、`plugins:pick-package`、`plugins:install`、`plugins:set-enabled`、`plugins:uninstall`、`plugins:rollback`、`plugins:run-report`；类型来自 `@shared/plugins`，渲染层不接触真实绝对路径，安装令牌一次性。
+- **安全与开关**：安装包路径穿越 / 符号链接 / 体积校验；`SCREENPLAY_DISABLE_PLUGINS=1` killSwitch 硬关闭全部插件能力（隐藏入口并禁用安装 / 启停 / 报告 / 卸载）；10 个 `PLUGIN_*` 错误码与 9 个插件日志事件纳入白名单，不记录包路径、清单原文与输出正文。
+
+### Tests
+
+- 组件：`tests/component/plugins/plugins-dialog.test.tsx`（18 用例：入口 / killSwitch 隐藏、分组、状态徽章、总开关、停用、待确认权限二次确认、预览权限与令牌、卸载数据选项、回滚、详情、报告按页面过滤、安全渲染转义、错误横幅）。
+- 单元 / 集成：清单校验、报告节点白名单、内置声明式规则、进程宿主、报告服务、工具适配器与 Agent 运行时注入 / 停用移除由 `tests/unit/core/plugins/`、`tests/unit/plugins/`、`tests/integration/plugins-*.test.ts` 覆盖。
+- E2E：`tests/e2e/plugins.spec.ts`（4 条：内置报告与技能徽标随启停、声明式安装卸载且项目文件未变、进程工具注入 Agent 目录与停用后移除、killSwitch 隐藏入口且主界面可读）；`tests/e2e/agent.spec.ts` 5 条回归通过。
+- 全量 `npx vitest run`：145 文件 / 1327 用例通过；可观测性契约 `tests/unit/docs/observability.test.ts` 通过。
+
+### Docs
+
+- 新增 `docs/spec/plugins.md`、`docs/architecture/decisions/ADR-0007-plugin-system.md`；同步 `docs/ops/observability.md`、`docs/architecture/overview.md`、`docs/product/scope-and-acceptance.md`（验收 24）、`docs/development/implementation-parts.md`（§M）、`docs/development/plugin-system-design.md`（§16 实施结果）、`README.md`。
+
+> 验收：`npm run verify`（typecheck + eslint + Vitest 145 文件 / 1327 用例）全绿；`npm run build` 成功（renderer / main+preload / MCP 三产物）；全量 Playwright E2E 64 条全部通过（含插件 4 条、Agent 5 条与既有分镜/版本回归）。本轮不修改 `.screenplay` / `.storyboard` 核心格式、既有排版黄金值与 MCP 16 工具契约；未新增 npm 依赖；未执行 `git commit` 与 `npm run pack:win`。
+
 ## [Unreleased] - Agent Phase 0–2：内置 Agent 运行时 + 审批闭环
 
 ### Added

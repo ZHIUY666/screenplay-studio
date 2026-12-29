@@ -33,6 +33,7 @@ import {
 import type { Screenplay } from '@core/model/screenplay';
 import { isSafeOpaqueId } from '@shared/file-name';
 import type { FileStamp } from '@shared/types';
+import type { PluginToolSource } from '@shared/plugins';
 import { WorkspaceError } from './errors';
 import { nextShotId, nextStoryboardId } from './ids';
 import type { ProjectWorkspace, ResolvedScript } from './workspace-port';
@@ -60,6 +61,8 @@ export interface ToolDefinition {
   readonly risk: ToolRisk;
   readonly exposure: ToolExposure;
   readonly run: (ctx: WorkspaceToolContext, input: unknown) => Promise<unknown>;
+  /** 插件工具来源标识；内置工具缺省（undefined）。 */
+  readonly source?: PluginToolSource;
 }
 
 const opaqueIdSchema = z.string().refine(isSafeOpaqueId, { message: 'id 不合法' });

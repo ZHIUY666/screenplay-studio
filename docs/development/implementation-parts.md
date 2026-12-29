@@ -785,3 +785,36 @@
 - `breakdown_scene` 不写盘（只产出候选），但按 `write` 风险进入审批。
 - 导出工具与 `import_storyboard` replace 模式按 destructive/export 策略逐次批准；首版无自动批准开关。
 - Phase 0–2 只开放分镜写操作；剧本结构化编辑留待 Phase 3。
+
+## M. 插件系统 Phase 0–2 实施记录（2026-12-29）
+
+### M.1 范围
+
+主进程门面隔离的受控插件系统：内置声明式 / 本地声明式 / 进程型三类扩展；插件报告、Agent 技能提示、Agent 只读工具；安装预览、权限二次确认、启停、卸载、回滚、报告按页面过滤；killSwitch 硬关闭。开放写权限、联网、密钥读取、市场与远程分发不在本轮。
+
+### M.2 分工与落盘
+
+- **共享契约（`src/shared/plugins.ts`，A 负责）**：线类型、权限文案、ID / 协议常量、错误码并集；`src/shared/agent.ts` 工具调用摘要增加可选 `source`。
+- **端口与纯策略（B/C 负责）**：`src/application/plugins/plugin-contracts.ts`（`PluginService` / `PluginAgentExtensions`）、`src/core/plugins/`（清单校验、报告节点白名单、内置声明式规则）、`src/main/plugins/`（门面、管理器、进程宿主 JSON-RPC NDJSON、报告服务、工具适配器、内置插件）。
+- **D 后端接线**：`src/application/project-workspace/tool-catalog.ts`（工具定义增加可选 `source`）；`src/core/agent/prompt.ts`（`buildSystemPrompt` 接受插件技能，空参保持原提示词不变，非空追加白名单技能段落并截断）；`src/main/agent/runtime.ts`（运行开始实时取技能/工具、去重合并、allTools 查找、summary 写入来源、`PLUGIN_*` 错误不被映射为 `SYSTEM_UNEXPECTED`）；`src/main/agent/session-store.ts`（Zod 可选 `source`）；`src/main/main.ts`（构造门面、注入 Agent 运行时与 deps、`before-quit` dispose）。
+- **D 渲染层（`src/renderer/features/plugins/`）**：Provider/共享 store、顶栏入口、管理对话框、安装预览、权限确认、卸载、详情、报告安全视图；Agent 面板技能徽标与工具卡片来源徽标；剧本编辑台与分镜页顶栏接线。
+
+### M.3 测试
+
+- **组件（`tests/component/plugins/plugins-dialog.test.tsx`）**：入口与 killSwitch 隐藏、分组、状态徽章、总开关、停用、待确认权限二次确认、预览权限与令牌、卸载数据选项、回滚、详情、报告按页面过滤、报告安全渲染（HTML 转义、无 `script`/`img`）、错误横幅。
+- **E2E（`tests/e2e/plugins.spec.ts`）**：内置报告与技能徽标随启停；声明式安装跑报告后卸载且项目文件未变；进程工具注入 Agent 目录、停用后移除；killSwitch 隐藏入口且主界面可读。
+- **集成**：管理器/状态/进程宿主/报告/工具适配器与 Agent 运行时注入移除由 `tests/integration/plugins-*.test.ts` 覆盖；可观测性契约 `tests/unit/docs/observability.test.ts`。
+
+### M.4 文档
+
+- 新增 `docs/spec/plugins.md`（分层、清单字段、权限表、贡献点、存储与状态、进程协议、安全限制、错误码、UI testid、兼容策略、测试矩阵）。
+- 新增 `docs/architecture/decisions/ADR-0007-plugin-system.md`（三层扩展 + 门面隔离 + 白名单报告视图的背景、备选、决定与后果）。
+- 同步 `docs/ops/observability.md`（插件事件白名单与 `PLUGIN_*` 错误码）、`docs/architecture/overview.md`（插件模块地图与 `plugins:*` 通道）、`docs/product/scope-and-acceptance.md`（验收 24）、`README.md`、`CHANGELOG.md`。
+
+### M.5 取舍要点
+
+- 首版权限仅 `project:read`；插件工具固定 `read`，不进入人工审批链路。
+- 进程插件输出经白名单节点校验，渲染层全部 React 文本节点，不使用 HTML 注入。
+- 插件技能作为不可信领域提示追加在系统规则之后，不覆盖既有系统规则。
+- killSwitch 由管理器内部读取 `SCREENPLAY_DISABLE_PLUGINS`；`SCREENPLAY_E2E_PICK_PLUGIN` 供 E2E 选择本地夹具。
+

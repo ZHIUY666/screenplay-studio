@@ -11,6 +11,13 @@ import type {
   AgentSessionSummary,
 } from './agent';
 import type {
+  PluginConfigPatch,
+  PluginInstallPreview,
+  PluginListResult,
+  PluginReportResult,
+  PluginSummary,
+} from './plugins';
+import type {
   AppInfo,
   AppSettings,
   BackupInfo,
@@ -97,6 +104,15 @@ export const IPC_CHANNELS = {
   agentRunCancel: 'agent:run-cancel',
   agentApprovalRespond: 'agent:approval-respond',
   agentEvent: 'agent:event',
+  /** 插件管理：列表 / 配置 / 选包 / 安装 / 启停 / 卸载 / 回滚 / 运行报告。无主→渲染事件通道。 */
+  pluginsList: 'plugins:list',
+  pluginsUpdateConfig: 'plugins:update-config',
+  pluginsPickPackage: 'plugins:pick-package',
+  pluginsInstall: 'plugins:install',
+  pluginsSetEnabled: 'plugins:set-enabled',
+  pluginsUninstall: 'plugins:uninstall',
+  pluginsRollback: 'plugins:rollback',
+  pluginsRunReport: 'plugins:run-report',
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
@@ -271,6 +287,33 @@ export interface IpcRequestMap {
     readonly decision: 'approve' | 'reject';
     readonly traceId: string;
   };
+  'plugins:list': { readonly traceId: string };
+  'plugins:update-config': { readonly patch: PluginConfigPatch; readonly traceId: string };
+  'plugins:pick-package': { readonly kind: 'zip' | 'folder'; readonly traceId: string };
+  'plugins:install': {
+    readonly installToken: string;
+    readonly confirmPermissions: boolean;
+    readonly traceId: string;
+  };
+  'plugins:set-enabled': {
+    readonly pluginId: string;
+    readonly enabled: boolean;
+    readonly confirmPermissions: boolean;
+    readonly traceId: string;
+  };
+  'plugins:uninstall': {
+    readonly pluginId: string;
+    readonly deleteData: boolean;
+    readonly traceId: string;
+  };
+  'plugins:rollback': { readonly pluginId: string; readonly traceId: string };
+  'plugins:run-report': {
+    readonly pluginId: string;
+    readonly reportId: string;
+    readonly dir: string;
+    readonly scriptId: string | null;
+    readonly traceId: string;
+  };
 }
 
 export interface IpcResponseMap {
@@ -323,6 +366,14 @@ export interface IpcResponseMap {
   'agent:run-start': AgentRunHandle;
   'agent:run-cancel': { readonly cancelled: boolean };
   'agent:approval-respond': AgentApprovalResult;
+  'plugins:list': PluginListResult;
+  'plugins:update-config': PluginListResult;
+  'plugins:pick-package': PluginInstallPreview | null;
+  'plugins:install': PluginSummary;
+  'plugins:set-enabled': PluginSummary;
+  'plugins:uninstall': null;
+  'plugins:rollback': PluginSummary;
+  'plugins:run-report': PluginReportResult;
 }
 export type AgentEventPayload = AgentEvent;
 
@@ -519,6 +570,38 @@ export interface IpcContractMap {
   [IPC_CHANNELS.agentApprovalRespond]: {
     req: IpcRequestMap['agent:approval-respond'];
     res: IpcResponseMap['agent:approval-respond'];
+  };
+  [IPC_CHANNELS.pluginsList]: {
+    req: IpcRequestMap['plugins:list'];
+    res: IpcResponseMap['plugins:list'];
+  };
+  [IPC_CHANNELS.pluginsUpdateConfig]: {
+    req: IpcRequestMap['plugins:update-config'];
+    res: IpcResponseMap['plugins:update-config'];
+  };
+  [IPC_CHANNELS.pluginsPickPackage]: {
+    req: IpcRequestMap['plugins:pick-package'];
+    res: IpcResponseMap['plugins:pick-package'];
+  };
+  [IPC_CHANNELS.pluginsInstall]: {
+    req: IpcRequestMap['plugins:install'];
+    res: IpcResponseMap['plugins:install'];
+  };
+  [IPC_CHANNELS.pluginsSetEnabled]: {
+    req: IpcRequestMap['plugins:set-enabled'];
+    res: IpcResponseMap['plugins:set-enabled'];
+  };
+  [IPC_CHANNELS.pluginsUninstall]: {
+    req: IpcRequestMap['plugins:uninstall'];
+    res: IpcResponseMap['plugins:uninstall'];
+  };
+  [IPC_CHANNELS.pluginsRollback]: {
+    req: IpcRequestMap['plugins:rollback'];
+    res: IpcResponseMap['plugins:rollback'];
+  };
+  [IPC_CHANNELS.pluginsRunReport]: {
+    req: IpcRequestMap['plugins:run-report'];
+    res: IpcResponseMap['plugins:run-report'];
   };
 }
 

@@ -1,6 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentApprovalRequest } from '@shared/agent';
 import { useAgentOptional, agentIsConfigured } from './use-agent';
+import {
+  PLUGINS_CHANGED_EVENT,
+  refreshSharedPlugins,
+  usePluginList,
+} from '@renderer/features/plugins/plugin-context';
+import { useServices } from '@renderer/services/services-context';
 import { AgentMessageList } from './agent-message-list';
 import { AgentDiffCard } from './agent-diff-card';
 import { AgentSessionList } from './agent-session-list';
@@ -11,9 +17,32 @@ import './agent.css';
 /** 右侧助手面板：头部、会话列表、消息流、底部输入与设置 / 隐私对话框。 */
 export function AgentPanel() {
   const agent = useAgentOptional();
+  const services = useServices();
+  const { list: pluginList } = usePluginList();
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const messagesRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    void refreshSharedPlugins(services, { dispatch: false });
+    const onChange = () => void refreshSharedPlugins(services, { dispatch: false });
+    window.addEventListener(PLUGINS_CHANGED_EVENT, onChange);
+    return () => window.removeEventListener(PLUGINS_CHANGED_EVENT, onChange);
+  }, [services]);
+
+  const pluginSkills = useMemo(() => {
+    if (pluginList === null || pluginList.killSwitch || !pluginList.systemEnabled) return [];
+    return pluginList.plugins
+      .filter((plugin) => plugin.enabled)
+      .flatMap((plugin) =>
+        plugin.contributes.skills.map((skill) => ({
+          pluginId: plugin.id,
+          pluginName: plugin.name,
+          skillId: skill.id,
+          title: skill.title,
+        })),
+      );
+  }, [pluginList]);
 
   const ctx = agent;
   useEffect(() => {
@@ -93,6 +122,22 @@ export function AgentPanel() {
           </button>
         </div>
       </header>
+
+      {pluginSkills.length > 0 ? (
+        <div className="agent-plugin-skills" data-testid="agent-plugin-skills">
+          {pluginSkills.map((skill) => (
+            <span
+              key={`${skill.pluginId}:${skill.skillId}`}
+              className="agent-plugin-skill-badge"
+              data-testid="agent-plugin-skill-badge"
+              data-plugin-id={skill.pluginId}
+              data-skill-id={skill.skillId}
+            >
+              {skill.pluginName} · {skill.title}
+            </span>
+          ))}
+        </div>
+      ) : null}
 
       {sessionsOpen ? (
         <AgentSessionList

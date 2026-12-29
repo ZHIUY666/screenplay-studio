@@ -77,10 +77,18 @@ const diffSchema = z.strictObject({
     .optional(),
 });
 
+const pluginToolSourceSchema = z.strictObject({
+  kind: z.literal('plugin'),
+  pluginId: z.string().min(1),
+  pluginVersion: z.string().min(1),
+  pluginName: z.string().min(1),
+});
+
 const toolCallSchema = z.strictObject({
   id: z.string(),
   name: z.string(),
   risk: toolRiskSchema,
+  source: pluginToolSourceSchema.optional(),
   status: z.enum([
     'proposed',
     'awaiting_approval',

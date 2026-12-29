@@ -41,7 +41,11 @@ shared：IPC 线类型、Result 形状、纯常量
 | `src/application/ports` | 端口接口（只建在会替换的边界） | 见 §4 |
 | `src/application/use-cases` | 用例编排：项目、剧本、备份与版本管理、导出、粗稿选择与导入、分镜创作台与外部分镜导入；返回 `Result`，不抛异常 | `project/`（含 `pick-draft.ts`、`import-draft.ts`）、`script/`（含 `create-version.ts`、`delete-version.ts`）、`export/`、`storyboard/` |
 | `src/application/errors` | `AppError`、错误码、面向用户文案映射 | `errors.ts`、`user-messages.ts` |
-| `src/main/agent` | 内置 Agent 主进程运行时：配置/密钥/会话存储、事件总线、SSE 解析、工具提议与执行、OpenAI 兼容 Provider、审批与 stamp 冲突 | `runtime.ts`、`config-store.ts`、`secret-store.ts`、`session-store.ts`、`event-bus.ts`、`sse.ts`、`tool-execution.ts`、`providers/`（规范见 `docs/spec/agent.md`） |
+| `src/main/agent` | 内置 Agent 主进程运行时：配置/密钥/会话存储、事件总线、SSE 解析、工具提议与执行、OpenAI 兼容 Provider、审批与 stamp 冲突；插件技能与只读工具在运行开始时经插件门面注入系统提示与工具目录 | `runtime.ts`、`config-store.ts`、`secret-store.ts`、`session-store.ts`、`event-bus.ts`、`sse.ts`、`tool-execution.ts`、`providers/`（规范见 `docs/spec/agent.md`） |
+| `src/application/plugins` | 插件端口契约：`PluginService`（清单/安装/启停/卸载/回滚/报告）、`PluginAgentExtensions`（技能/工具扩展端口）、错误码与类型约束 | `plugin-contracts.ts`、`plugin-errors.ts` |
+| `src/core/plugins` | 插件纯策略：清单校验、报告节点白名单视图、内置声明式报告规则；无 IO/网络/时间/随机数 | `manifest.ts`、`report-view.ts`、`report-templates.ts` |
+| `src/main/plugins` | 插件门面与宿主：清单解析/暂存/状态快照、内置插件注册、进程型插件宿主（JSON-RPC NDJSON）、报告服务、工具适配器；IPC 与 Agent 运行时只依赖门面端口 | `plugin-facade.ts`、`plugin-manager.ts`、`process-host.ts`、`report-service.ts`、`plugin-tool-adapter.ts`、`builtin-plugins.ts`、`package-reader.ts` |
+| `src/renderer/features/plugins` | 插件管理对话框、安装预览/权限确认/卸载/详情/报告安全视图；顶栏入口；Agent 技能与工具来源徽标 | `plugin-context.tsx`、`plugins-dialog.tsx`、`report-dialog.tsx`、`report-view.tsx`、`plugins-entry.tsx` |
 | `src/core/agent` | Agent 纯策略：审批风险分级、上下文预算裁剪、结构化 Diff、系统提示词；无 IO/网络/时间/随机数 | `approval-policy.ts`、`context-budget.ts`、`diff.ts`、`prompt.ts` |
 | `src/main` | 主进程组合根、IPC handler、仓库适配器、项目目录注册表、原子写、备份轮转、日志、菜单、崩溃兜底 | `main.ts`、`ipc/`、`persistence/`、`project-registry/`、`logging/`、`export/`、`import/`、`storyboard/` |
 | `src/main/import` | 粗稿文件解码与 DOCX 提取：扩展名白名单、大小上限、编码探测、NUL/二进制拦截、DOCX 解压取正文；`MainDraftPicker` 系统对话框适配 | `draft-file.ts`、`main-draft-picker.ts` |
@@ -152,6 +156,14 @@ dirty → 自动保存 / 手动保存用例 → IPC → 主进程原子写盘 �
 | `agent:run-start` | `projectId`、`dir`、`sessionId`、`userMessage`、`activeContext: AgentActiveContext \| null`、`traceId` | `AgentRunHandle` |
 | `agent:run-cancel` | `runId`、`traceId` | `{ cancelled: boolean }` |
 | `agent:approval-respond` | `runId`、`toolCallId`、`decision: 'approve' \| 'reject'`、`traceId` | `AgentApprovalResult` |
+| `plugins:list` | `traceId` | `PluginListResult`（总开关、killSwitch、插件摘要） |
+| `plugins:update-config` | `patch: { enabled: boolean }`、`traceId` | `PluginListResult` |
+| `plugins:pick-package` | `kind: 'zip' \| 'folder'`、`traceId` | `PluginInstallPreview \| null`；用户取消 / 未选择为 `null`；安装令牌一次性 |
+| `plugins:install` | `installToken`、`confirmPermissions: boolean`、`traceId` | `PluginSummary` |
+| `plugins:set-enabled` | `pluginId`、`enabled`、`confirmPermissions: boolean`、`traceId` | `PluginSummary` |
+| `plugins:uninstall` | `pluginId`、`deleteData: boolean`、`traceId` | `null` |
+| `plugins:rollback` | `pluginId`、`traceId` | `PluginSummary` |
+| `plugins:run-report` | `pluginId`、`reportId`、`dir`、`scriptId: string \| null`、`traceId` | `PluginReportResult`（白名单节点） |
 
 ### 5.2 事件通道（main → renderer）
 

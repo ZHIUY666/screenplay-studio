@@ -17,6 +17,8 @@ import {
 } from '@renderer/features/storyboard/export-menu';
 import type { StoryboardSaveStatus } from '@renderer/features/storyboard/storyboard-autosave';
 import { useAgentOptional } from '@renderer/features/agent/use-agent';
+import { PluginProvider } from '@renderer/features/plugins/plugin-context';
+import { PluginsEntry } from '@renderer/features/plugins/plugins-entry';
 import './storyboard-page.css';
 
 /** 暴露给剧本编辑台壳层的命令式接口：离开分镜页前等待落盘。 */
@@ -148,6 +150,7 @@ export const StoryboardPage = forwardRef<StoryboardPageHandle, StoryboardPagePro
     }, []);
 
     return (
+      <PluginProvider dir={dir || null} activeScriptId={active.scriptId || null} pageKind="storyboard">
       <div className="sbp-page" data-testid="storyboard-page">
         <header className="sbp-topbar" role="banner">
           <div className="sbp-topbar-left">
@@ -193,6 +196,7 @@ export const StoryboardPage = forwardRef<StoryboardPageHandle, StoryboardPagePro
             />
           </div>
           <div className="sbp-topbar-actions">
+            <PluginsEntry />
             {agent !== null ? (
               <Button testId="agent-toggle-button" size="sm" onClick={agent.togglePanel}>
                 助手
@@ -313,6 +317,7 @@ export const StoryboardPage = forwardRef<StoryboardPageHandle, StoryboardPagePro
           </div>
         ) : null}
       </div>
+      </PluginProvider>
     );
   },
 );

@@ -13,6 +13,19 @@ interface AgentToolCardProps {
   readonly onRegenerate: () => void;
 }
 
+function SourceBadge({ source }: { readonly source: AgentToolCallSummary['source'] }) {
+  if (source === undefined) return null;
+  return (
+    <span
+      className="agent-tool-source-badge"
+      data-testid="agent-tool-source-badge"
+      data-plugin-id={source.pluginId}
+    >
+      {source.pluginName}
+    </span>
+  );
+}
+
 /** 工具调用摘要卡片：read 工具可展开查看摘要；写工具渲染结构化 Diff 审批卡片。 */
 export function AgentToolCard({
   toolCall,
@@ -34,6 +47,7 @@ export function AgentToolCard({
       return (
         <div className="agent-tool-card" data-testid="agent-tool-card" data-risk={toolCall.risk}>
           <span className="agent-tool-name">{toolCall.name}</span>
+          <SourceBadge source={toolCall.source} />
           <span className="agent-tool-summary">{toolCall.summary}</span>
         </div>
       );
@@ -59,6 +73,7 @@ export function AgentToolCard({
         aria-expanded={expanded}
       >
         <span className="agent-tool-name">{toolCall.name}</span>
+        <SourceBadge source={toolCall.source} />
         <span className="agent-tool-summary">{toolCall.summary}</span>
         <span className="agent-tool-expand">{expanded ? '收起' : '展开'}</span>
       </button>

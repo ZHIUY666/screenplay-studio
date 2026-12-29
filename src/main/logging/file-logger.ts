@@ -47,6 +47,10 @@ function buildRecord(event: LogEventInput, appVersion: string, now: () => Date):
     ...(event.steps !== undefined ? { steps: event.steps } : {}),
     ...(event.inputTokens !== undefined ? { inputTokens: event.inputTokens } : {}),
     ...(event.outputTokens !== undefined ? { outputTokens: event.outputTokens } : {}),
+    ...(event.pluginId !== undefined ? { pluginId: event.pluginId } : {}),
+    ...(event.pluginVersion !== undefined ? { pluginVersion: event.pluginVersion } : {}),
+    ...(event.contributionType !== undefined ? { contributionType: event.contributionType } : {}),
+    ...(event.contributionId !== undefined ? { contributionId: event.contributionId } : {}),
   };
 }
 

@@ -239,6 +239,56 @@ export const USER_MESSAGES: Readonly<Record<ErrorCode, UserMessageSpec>> = {
     hint: '请新建会话后重试；已有会话文件不会被自动删除。',
     retryable: true,
   },
+  PLUGIN_MANIFEST_INVALID: {
+    title: '插件清单不合法',
+    hint: '请检查 plugin.json 的字段、贡献点与文件路径是否符合插件规范。',
+    retryable: false,
+  },
+  PLUGIN_INCOMPATIBLE: {
+    title: '插件与当前版本不兼容',
+    hint: '请升级应用或更换兼容的插件版本；首版不支持导入/导出/检查或写工具贡献。',
+    retryable: false,
+  },
+  PLUGIN_PACKAGE_UNSAFE: {
+    title: '插件包不安全或已损坏',
+    hint: '请确认压缩包来源可信，且不包含路径穿越、符号链接或超出大小限制的文件。',
+    retryable: false,
+  },
+  PLUGIN_ALREADY_INSTALLED: {
+    title: '插件已安装或标识冲突',
+    hint: '相同版本无需重复安装；如需替换请先卸载旧插件，官方保留前缀不可冒用。',
+    retryable: false,
+  },
+  PLUGIN_PERMISSION_DENIED: {
+    title: '插件权限请求被拒绝',
+    hint: '首版仅允许 project:read 与只读工具；升级扩大权限时需重新确认后才能启用。',
+    retryable: false,
+  },
+  PLUGIN_TIMEOUT: {
+    title: '插件响应超时',
+    hint: '已终止本次插件调用；请稍后重试，若频繁超时会自动停用该插件。',
+    retryable: true,
+  },
+  PLUGIN_CRASHED: {
+    title: '插件进程异常退出',
+    hint: '请重试或重新启用插件；连续崩溃会自动熔断停用，不影响其他功能。',
+    retryable: true,
+  },
+  PLUGIN_INVALID_OUTPUT: {
+    title: '插件返回了不合法的结果',
+    hint: '结果已被拒绝，未写入或更新任何数据；请联系插件作者更新兼容版本。',
+    retryable: false,
+  },
+  PLUGIN_DISABLED: {
+    title: '插件已停用或不可用',
+    hint: '请在插件设置中启用该插件，或检查插件功能总开关与兼容状态。',
+    retryable: false,
+  },
+  PLUGIN_IO_FAILED: {
+    title: '插件文件读写失败',
+    hint: '请检查用户数据目录权限与磁盘空间后重试；已安装的旧版本不会被破坏。',
+    retryable: true,
+  },
   SYSTEM_INVALID_INPUT: {
     title: '输入内容不合法',
     hint: '请检查名称、标题或文件名后重试。',

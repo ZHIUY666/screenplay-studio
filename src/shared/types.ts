@@ -183,7 +183,10 @@ export interface LogRecord {
   readonly steps?: number;
   readonly inputTokens?: number;
   readonly outputTokens?: number;
-
+  readonly pluginId?: string;
+  readonly pluginVersion?: string;
+  readonly contributionType?: string;
+  readonly contributionId?: string;
 }
 
 /** 业务层交给 Logger 端口的事件；ts / appVersion 由日志适配器补齐。 */
@@ -206,6 +209,10 @@ export interface LogEventInput {
   readonly steps?: number;
   readonly inputTokens?: number;
   readonly outputTokens?: number;
+  readonly pluginId?: string;
+  readonly pluginVersion?: string;
+  readonly contributionType?: string;
+  readonly contributionId?: string;
   readonly err?: LogErrorInfo;
 }
 

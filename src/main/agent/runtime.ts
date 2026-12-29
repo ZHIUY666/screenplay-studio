@@ -7,6 +7,7 @@ import {
 } from '@application/project-workspace/tool-catalog';
 import type { ProjectWorkspace } from '@application/project-workspace/workspace-port';
 import { WorkspaceError } from '@application/project-workspace/errors';
+import type { PluginAgentExtensions } from '@application/plugins/plugin-contracts';
 import {
   AGENT_PROMPT_VERSION,
   buildSystemPrompt,
@@ -30,7 +31,6 @@ import type {
   AgentSession,
   AgentSessionSummary,
   AgentToolCallSummary,
-  AgentToolRisk,
 } from '@shared/agent';
 import type { AppError, ErrorCode } from '@shared/errors';
 import type { FileStamp } from '@shared/types';
@@ -63,6 +63,8 @@ export interface AgentRuntimeOptions {
   readonly events: AgentEventBus;
   readonly now: () => number;
   readonly newId: () => string;
+  /** 插件技能 / 只读工具扩展；缺省即无插件贡献。 */
+  readonly pluginExtensions?: PluginAgentExtensions;
   /** 单次模型请求超时，默认 60s。 */
   readonly requestTimeoutMs?: number;
   /** 单次运行总超时，默认 180s。 */
@@ -294,13 +296,24 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         historyMessages.push({ role: 'assistant', content: message.text });
       }
     }
-    const systemPrompt = buildSystemPrompt(activeContext);
+    const pluginSkills = options.pluginExtensions
+      ? await options.pluginExtensions.getAgentSkills().catch(() => [])
+      : [];
+    const pluginTools = options.pluginExtensions
+      ? await options.pluginExtensions.getAgentTools().catch(() => [])
+      : [];
+    const knownNames = new Set(TOOLS.map((tool) => tool.name));
+    const allTools: ToolDefinition[] = [
+      ...TOOLS,
+      ...pluginTools.filter((tool) => !knownNames.has(tool.name)),
+    ];
+    const systemPrompt = buildSystemPrompt(activeContext, pluginSkills);
     const configuration = options.configStore.get();
     const apiKey = options.secretStore.getApiKey() ?? '';
     let workspace!: ProjectWorkspace;
 
     const chatMessages: ChatMessage[] = [{ role: 'system', content: systemPrompt }, ...historyMessages];
-    const tools: ChatToolDefinition[] = TOOLS.map((tool) => ({
+    const tools: ChatToolDefinition[] = allTools.map((tool) => ({
       type: 'function',
       function: {
         name: tool.name,
@@ -558,13 +571,18 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         }
 
         // 2) 建立本步助手消息并记录工具调用摘要。
-        const initialCalls: AgentToolCallSummary[] = toolCalls.map((call) => ({
-          id: call.id,
-          name: call.name,
-          risk: findToolRisk(call.name),
-          status: 'proposed',
-          summary: `调用 ${call.name}`,
-        }));
+        const toolByName = new Map(allTools.map((tool) => [tool.name, tool]));
+        const initialCalls: AgentToolCallSummary[] = toolCalls.map((call) => {
+          const tool = toolByName.get(call.name);
+          return {
+            id: call.id,
+            name: call.name,
+            risk: tool?.risk ?? 'read',
+            ...(tool?.source !== undefined ? { source: tool.source } : {}),
+            status: 'proposed',
+            summary: `调用 ${call.name}`,
+          };
+        });
         const assistantStep: AgentMessage = {
           id: nextId('msg'),
           role: 'assistant',
@@ -600,7 +618,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
         for (const call of toolCalls) {
           throwIfAborted();
-          const tool = TOOLS.find((candidate) => candidate.name === call.name);
+          const tool = allTools.find((candidate) => candidate.name === call.name);
 
           const updateCall = (updater: (previous: AgentToolCallSummary) => AgentToolCallSummary): void => {
             if (stepMessage !== null) {
@@ -716,6 +734,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                 id: call.id,
                 name: call.name,
                 risk,
+                ...(tool.source !== undefined ? { source: tool.source } : {}),
                 status: 'executed',
                 summary: summaryText,
               };
@@ -733,16 +752,21 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
                 durationMs: Math.max(0, options.now() - startedAt),
               });
             } catch (error) {
-              const errorRecord =
-                error instanceof WorkspaceError
+              const errorRecord = isAppError(error)
+                ? { error: { code: error.code, message: error.message } }
+                : error instanceof WorkspaceError
                   ? formatWorkspaceError(error)
                   : { error: { code: 'WRITE_FAILED', message: '工具执行失败' } };
-              const code =
-                error instanceof WorkspaceError ? workspaceCodeToAppCode(error.code) : 'SYSTEM_UNEXPECTED';
+              const code = isAppError(error)
+                ? error.code
+                : error instanceof WorkspaceError
+                  ? workspaceCodeToAppCode(error.code)
+                  : 'SYSTEM_UNEXPECTED';
               const toolCall: AgentToolCallSummary = {
                 id: call.id,
                 name: call.name,
                 risk,
+                ...(tool.source !== undefined ? { source: tool.source } : {}),
                 status: 'failed',
                 summary: '工具执行失败',
                 errorCode: code,
@@ -842,6 +866,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
             id: call.id,
             name: call.name,
             risk,
+            ...(tool.source !== undefined ? { source: tool.source } : {}),
             status: 'awaiting_approval',
             summary: action,
             diff,
@@ -1266,9 +1291,4 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       }
     },
   };
-}
-
-function findToolRisk(name: string): AgentToolRisk {
-  const tool = TOOLS.find((candidate) => candidate.name === name);
-  return tool?.risk ?? 'read';
 }

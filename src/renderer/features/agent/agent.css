@@ -607,3 +607,29 @@
   gap: var(--ui-space-2);
   font-size: var(--ui-text-body-sm-size);
 }
+
+/* ---- 插件技能 / 工具来源徽标 ---- */
+
+.agent-plugin-skills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--ui-border-color, #333);
+}
+
+.agent-plugin-skill-badge {
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  border: 1px solid var(--ui-border-color, #3a3a3a);
+  background: #1f3346;
+}
+
+.agent-tool-source-badge {
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 11px;
+  border: 1px solid var(--ui-border-color, #3a3a3a);
+  background: #1f3a2a;
+}

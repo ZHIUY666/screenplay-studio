@@ -2,6 +2,12 @@ import type { ScreenplayBridge } from '@shared/bridge';
 import type { AgentConfigPublic, AgentEvent } from '@shared/agent';
 import type { IpcResponse } from '@shared/ipc';
 import type {
+  PluginInstallPreview,
+  PluginListResult,
+  PluginReportResult,
+  PluginSummary,
+} from '@shared/plugins';
+import type {
   AppInfo,
   AppSettings,
   BackupInfo,
@@ -41,6 +47,79 @@ const DEFAULT_AGENT_CONFIG: AgentConfigPublic = {
   approvalMode: 'always_confirm',
   hasApiKey: false,
   privacyAccepted: false,
+};
+
+const EMPTY_PLUGIN_CONTRIBUTES = { reports: [], skills: [], tools: [] } as const;
+
+/** 默认插件列表（空清单），供组件 / 契约测试复用。 */
+export const DEFAULT_PLUGIN_LIST: PluginListResult = {
+  systemEnabled: true,
+  killSwitch: false,
+  plugins: [],
+};
+
+const DEFAULT_PLUGIN_SUMMARY: PluginSummary = {
+  id: 'plugin.fake',
+  name: '示例插件',
+  version: '1.0.0',
+  apiVersion: 1,
+  description: '测试替身插件',
+  author: '测试',
+  license: null,
+  source: 'local',
+  tier: 'declarative',
+  builtin: false,
+  enabled: true,
+  canDisable: true,
+  canUninstall: true,
+  canRollback: false,
+  previousVersion: null,
+  status: 'enabled',
+  errorCode: null,
+  permissions: ['project:read'],
+  pendingPermissions: [],
+  contributes: EMPTY_PLUGIN_CONTRIBUTES,
+  installedAtMs: 0,
+  updatedAtMs: 0,
+};
+
+const DEFAULT_PLUGIN_REPORT: PluginReportResult = {
+  pluginId: 'plugin.fake',
+  pluginName: '示例插件',
+  pluginVersion: '1.0.0',
+  reportId: 'fake-report',
+  reportTitle: '示例报告',
+  target: 'storyboard',
+  scriptId: null,
+  generatedAt: '2026-01-01T00:00:00.000Z',
+  blocks: [],
+};
+
+const DEFAULT_PLUGIN_PREVIEW: PluginInstallPreview = {
+  installToken: 'fake-token-123456',
+  action: 'install',
+  manifest: {
+    schemaVersion: 1,
+    id: 'plugin.fake',
+    name: '示例插件',
+    version: '1.0.0',
+    apiVersion: 1,
+    engines: { paperStudio: '>=0.1.0' },
+    description: '测试替身插件',
+    author: '测试',
+    license: null,
+    permissions: ['project:read'],
+    contributes: EMPTY_PLUGIN_CONTRIBUTES,
+    entry: null,
+    kind: 'declarative',
+  },
+  currentVersion: null,
+  addedPermissions: ['project:read'],
+  removedPermissions: [],
+  requiresConfirmation: false,
+  packageSizeBytes: 0,
+  fileCount: 0,
+  manifestSha256: '',
 };
 
 export const FAKE_APP_INFO: AppInfo = {
@@ -191,6 +270,7 @@ export interface FakeBridgeOverrides {
   readonly clipboardReadText?: (input: {
     readonly traceId: string;
   }) => IpcResponse<{ readonly text: string }> | Promise<IpcResponse<{ readonly text: string }>>;
+  readonly plugins?: Partial<ScreenplayBridge['plugins']>;
 }
 
 /** 构造记录型假 bridge；未覆盖的方法返回空成功响应。 */
@@ -517,6 +597,54 @@ export function createFakeBridge(overrides: FakeBridgeOverrides = {}): {
         return overrides.clipboardReadText
           ? overrides.clipboardReadText(input)
           : OK({ text: '' });
+      },
+    },
+    plugins: {
+      list: async (input) => {
+        record('plugins.list', input);
+        return overrides.plugins?.list ? overrides.plugins.list(input) : OK(DEFAULT_PLUGIN_LIST);
+      },
+      updateConfig: async (input) => {
+        record('plugins.updateConfig', input);
+        return overrides.plugins?.updateConfig
+          ? overrides.plugins.updateConfig(input)
+          : OK(DEFAULT_PLUGIN_LIST);
+      },
+      pickPackage: async (input) => {
+        record('plugins.pickPackage', input);
+        return overrides.plugins?.pickPackage
+          ? overrides.plugins.pickPackage(input)
+          : OK<PluginInstallPreview | null>(DEFAULT_PLUGIN_PREVIEW);
+      },
+      install: async (input) => {
+        record('plugins.install', input);
+        return overrides.plugins?.install
+          ? overrides.plugins.install(input)
+          : OK<PluginSummary>(DEFAULT_PLUGIN_SUMMARY);
+      },
+      setEnabled: async (input) => {
+        record('plugins.setEnabled', input);
+        return overrides.plugins?.setEnabled
+          ? overrides.plugins.setEnabled(input)
+          : OK<PluginSummary>(DEFAULT_PLUGIN_SUMMARY);
+      },
+      uninstall: async (input) => {
+        record('plugins.uninstall', input);
+        return overrides.plugins?.uninstall
+          ? overrides.plugins.uninstall(input)
+          : OK<null>(null);
+      },
+      rollback: async (input) => {
+        record('plugins.rollback', input);
+        return overrides.plugins?.rollback
+          ? overrides.plugins.rollback(input)
+          : OK<PluginSummary>(DEFAULT_PLUGIN_SUMMARY);
+      },
+      runReport: async (input) => {
+        record('plugins.runReport', input);
+        return overrides.plugins?.runReport
+          ? overrides.plugins.runReport(input)
+          : OK<PluginReportResult>(DEFAULT_PLUGIN_REPORT);
       },
     },
   };

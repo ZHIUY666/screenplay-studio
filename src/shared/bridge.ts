@@ -35,6 +35,13 @@ import type {
   StoryboardSavePayload,
   TrashProjectPayload,
 } from './types';
+import type {
+  PluginConfigPatch,
+  PluginInstallPreview,
+  PluginListResult,
+  PluginReportResult,
+  PluginSummary,
+} from './plugins';
 
 /**
  * preload 通过 contextBridge 暴露给渲染进程的最小命名 API（挂在 `window.screenplay`）。
@@ -265,6 +272,49 @@ export interface ScreenplayBridge {
   readonly clipboard: {
     /** 读取系统剪贴板纯文本（E2E 可经 SCREENPLAY_E2E_CLIPBOARD_TEXT 覆盖）。 */
     readText(input: { traceId: string }): Promise<IpcResponse<{ text: string }>>;
+  };
+  readonly plugins: {
+    /** 列出内置与已安装插件及启停/兼容状态（不回传安装目录等内部路径）。 */
+    list(input: { traceId: string }): Promise<IpcResponse<PluginListResult>>;
+    /** 更新插件总开关等全局配置。 */
+    updateConfig(input: {
+      patch: PluginConfigPatch;
+      traceId: string;
+    }): Promise<IpcResponse<PluginListResult>>;
+    /** 选择本地 zip / 文件夹并生成安装预览；用户取消返回 null。 */
+    pickPackage(input: {
+      kind: 'zip' | 'folder';
+      traceId: string;
+    }): Promise<IpcResponse<PluginInstallPreview | null>>;
+    /** 凭一次性预览令牌安装，须确认权限。 */
+    install(input: {
+      installToken: string;
+      confirmPermissions: boolean;
+      traceId: string;
+    }): Promise<IpcResponse<PluginSummary>>;
+    /** 启用 / 停用插件；扩大权限时须再次确认。 */
+    setEnabled(input: {
+      pluginId: string;
+      enabled: boolean;
+      confirmPermissions: boolean;
+      traceId: string;
+    }): Promise<IpcResponse<PluginSummary>>;
+    /** 卸载插件；deleteData 为 true 时一并删除插件数据目录。 */
+    uninstall(input: {
+      pluginId: string;
+      deleteData: boolean;
+      traceId: string;
+    }): Promise<IpcResponse<null>>;
+    /** 回滚到上一已安装版本。 */
+    rollback(input: { pluginId: string; traceId: string }): Promise<IpcResponse<PluginSummary>>;
+    /** 运行插件声明式 / 进程报告，返回宿主校验后的安全视图节点。 */
+    runReport(input: {
+      pluginId: string;
+      reportId: string;
+      dir: string;
+      scriptId: string | null;
+      traceId: string;
+    }): Promise<IpcResponse<PluginReportResult>>;
   };
 }
 

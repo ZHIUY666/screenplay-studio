@@ -8,6 +8,7 @@ import type { DraftPicker } from '@application/ports/draft-picker';
 import type { PdfExporter } from '@application/ports/pdf-exporter';
 import type { DiagnosticsExporter } from '@application/ports/diagnostics-exporter';
 import type { StoryboardRepository } from '@application/ports/storyboard-repository';
+import type { PluginService } from '@application/plugins/plugin-contracts';
 import { createAppError } from '@application/errors/app-error';
 import { IPC_CHANNELS, type IpcInvokeChannel, type IpcRequestMap } from '@shared/ipc';
 import type { AppSettings, LogEventInput, LogRecord } from '@shared/types';
@@ -169,6 +170,29 @@ const VALID_PAYLOADS: { [K in IpcInvokeChannel]: IpcRequestMap[K] } = {
   },
   'agent:run-cancel': { runId: 'run_1', traceId: TRACE },
   'agent:approval-respond': { runId: 'run_1', toolCallId: 'call_1', decision: 'approve', traceId: TRACE },
+  'plugins:list': { traceId: TRACE },
+  'plugins:update-config': { patch: { enabled: true }, traceId: TRACE },
+  'plugins:pick-package': { kind: 'zip', traceId: TRACE },
+  'plugins:install': {
+    installToken: 'abcdef123456',
+    confirmPermissions: true,
+    traceId: TRACE,
+  },
+  'plugins:set-enabled': {
+    pluginId: 'plugin.fake',
+    enabled: true,
+    confirmPermissions: true,
+    traceId: TRACE,
+  },
+  'plugins:uninstall': { pluginId: 'plugin.fake', deleteData: false, traceId: TRACE },
+  'plugins:rollback': { pluginId: 'plugin.fake', traceId: TRACE },
+  'plugins:run-report': {
+    pluginId: 'plugin.fake',
+    reportId: 'scene-overview',
+    dir: '/tmp/proj',
+    scriptId: 'sp_x',
+    traceId: TRACE,
+  },
 };
 
 interface FakeContext {
@@ -180,6 +204,7 @@ interface FakeContext {
   appended: LogRecord[][];
   storyboardCalls: Record<string, unknown[]>;
   agentCalls: Record<string, unknown[]>;
+  pluginCalls: Record<string, unknown[]>;
 }
 
 function makeContext(): FakeContext {
@@ -301,6 +326,33 @@ function makeContext(): FakeContext {
     dispose: () => undefined,
   } as unknown as AgentRuntime;
 
+  const pluginCalls: Record<string, unknown[]> = {};
+  const pluginAsync = (name: string) => async (input: unknown) => {
+    pluginCalls[name] = [input];
+    return { marker: name };
+  };
+  const plugins = {
+    list: async () => {
+      pluginCalls.list = [{ traceId: TRACE }];
+      return { systemEnabled: true, killSwitch: false, plugins: [] };
+    },
+    updateConfig: async (patch: unknown, traceId: string) => {
+      pluginCalls.updateConfig = [{ patch, traceId }];
+      return { marker: 'updateConfig' };
+    },
+    pickPackage: pluginAsync('pickPackage'),
+    install: pluginAsync('install'),
+    setEnabled: pluginAsync('setEnabled'),
+    uninstall: pluginAsync('uninstall'),
+    rollback: pluginAsync('rollback'),
+    runReport: pluginAsync('runReport'),
+    getRuntimeRecords: async () => [],
+    getRuntimeRecord: async () => null,
+    readSkillContent: async () => null,
+    reportRuntimeFailure: async () => undefined,
+    reportRuntimeSuccess: async () => undefined,
+  } as unknown as PluginService;
+
   const deps = {
     projects,
     catalog,
@@ -317,8 +369,19 @@ function makeContext(): FakeContext {
     logsDir: '/tmp/logs',
     userDataDir: '/tmp/userdata',
     agent,
+    plugins,
   };
-  return { deps, repoCalls, catalogCalls, draftCalls, loggerRecords, appended, storyboardCalls, agentCalls };
+  return {
+    deps,
+    repoCalls,
+    catalogCalls,
+    draftCalls,
+    loggerRecords,
+    appended,
+    storyboardCalls,
+    agentCalls,
+    pluginCalls,
+  };
 }
 
 describe('IPC contract / dispatcher', () => {
@@ -352,6 +415,14 @@ describe('IPC contract / dispatcher', () => {
     expect(ctx.agentCalls['updateConfig']?.[0]).toEqual(VALID_PAYLOADS['agent:config-update'].patch);
     expect(ctx.agentCalls['startRun']?.[0]).toEqual(VALID_PAYLOADS['agent:run-start']);
     expect(ctx.agentCalls['respondApproval']?.[0]).toEqual(VALID_PAYLOADS['agent:approval-respond']);
+    expect(ctx.pluginCalls.list?.[0]).toEqual({ traceId: TRACE });
+    expect(ctx.pluginCalls['updateConfig']?.[0]).toEqual(VALID_PAYLOADS['plugins:update-config']);
+    expect(ctx.pluginCalls['pickPackage']?.[0]).toEqual(VALID_PAYLOADS['plugins:pick-package']);
+    expect(ctx.pluginCalls['install']?.[0]).toEqual(VALID_PAYLOADS['plugins:install']);
+    expect(ctx.pluginCalls['setEnabled']?.[0]).toEqual(VALID_PAYLOADS['plugins:set-enabled']);
+    expect(ctx.pluginCalls['uninstall']?.[0]).toEqual(VALID_PAYLOADS['plugins:uninstall']);
+    expect(ctx.pluginCalls['rollback']?.[0]).toEqual(VALID_PAYLOADS['plugins:rollback']);
+    expect(ctx.pluginCalls['runReport']?.[0]).toEqual(VALID_PAYLOADS['plugins:run-report']);
   });
 
   it('script:version-delete 接受唯一自动快照名 autosave.screenplay 与历史自动备份名', async () => {
@@ -559,6 +630,25 @@ describe('IPC contract / dispatcher', () => {
       ['agent:session-get', { projectId: '../escape', sessionId: 'sess_1', traceId: 't' }, 'agent 非法 projectId'],
       ['agent:run-start', { projectId: 'prj_test', dir: '/p', sessionId: 'sess_1', userMessage: '', activeContext: null, traceId: 't' }, 'agent 空消息'],
       ['agent:approval-respond', { runId: 'run_1', toolCallId: 'call_1', decision: 'always', traceId: 't' }, 'agent 非法审批决定'],
+      ['plugins:list', { traceId: 't', extra: 1 }, '插件列表未知字段'],
+      ['plugins:pick-package', { kind: 'rar', traceId: 't' }, '非法包类型'],
+      ['plugins:update-config', { patch: { enabled: true, extra: 1 }, traceId: 't' }, 'patch 未知字段'],
+      ['plugins:update-config', { patch: { enabled: 'yes' }, traceId: 't' }, 'patch enabled 非布尔'],
+      ['plugins:install', { installToken: 'short', confirmPermissions: true, traceId: 't' }, '安装令牌过短'],
+      ['plugins:install', { installToken: 'abcdef123456', traceId: 't' }, '缺少 confirmPermissions'],
+      ['plugins:set-enabled', { pluginId: 'Bad Id!', enabled: true, confirmPermissions: true, traceId: 't' }, '非法 pluginId'],
+      ['plugins:uninstall', { pluginId: 'plugin.fake', traceId: 't' }, '缺少 deleteData'],
+      ['plugins:rollback', { pluginId: '', traceId: 't' }, '空 pluginId'],
+      [
+        'plugins:run-report',
+        { pluginId: 'plugin.fake', reportId: 'Bad ID!', dir: '/p', scriptId: null, traceId: 't' },
+        '非法 reportId',
+      ],
+      [
+        'plugins:run-report',
+        { pluginId: 'plugin.fake', reportId: 'scene-overview', dir: '', scriptId: null, traceId: 't' },
+        '空目录',
+      ],
     ];
     for (const [channel, payload, label] of invalidCases) {
       const response = await dispatcher.dispatch(channel, payload);

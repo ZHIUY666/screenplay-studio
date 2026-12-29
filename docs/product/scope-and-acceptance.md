@@ -24,11 +24,13 @@
 - 分镜导出菜单收拢（Round 11）：分镜顶栏去掉并列的 5 个导出按钮，统一为「导出」下拉菜单按钮（`sb-export-menu-button`），菜单项保留原 5 个 testId，支持点击外部 / Esc 关闭、方向键 / Enter / Space 键盘操作与焦点归还；导出取消不报错，原有导出行为不回归。
 - 分镜版本管理（Round 11）：顶栏「版本管理」按钮（`sb-versions-button`）打开对话框（`sb-versions-dialog`）；保存当前版本（可选说明，缺省「手动版本」），列出唯一自动快照 `autosave.storyboard`、历史安全备份与手动版本（`sb-v-*` + `.meta.json`，按时间倒序）；只读预览展示标题、统计、场次分组与镜头表格；切换 / 删除均二次确认；切换先 flush、写盘并刷新自动快照、重置撤销/选择/筛选等瞬态；删除自动版本后下次真实保存重建、手动版本连带清理 sidecar；路径穿越与损坏版本拒绝，`.storyboard` 正文件格式与既有安全备份保持兼容。
 - 内置 Agent（Phase 0–2）：主进程编排的本地助手，经 OpenAI 兼容协议接入外部模型；复用既有项目工作区工具；只读操作自动执行，写/破坏性/导出逐次人工批准；写前干跑生成 Diff、stamp 乐观锁防覆盖、批准后复用既有备份链路；会话按项目本地持久化、损坏跳过、中断归一化不重放；API Key 仅主进程加密持有、不回显、不进日志（规范见 `docs/spec/agent.md`，决策见 ADR-0006）。
+- 受控插件系统（Phase 0–2）：主进程门面隔离的三类扩展（内置声明式 / 本地声明式 / 进程型）；插件清单声明权限与贡献点，首版仅 `project:read`；报告走白名单节点纯文本渲染；已启用插件技能作为不可信领域提示进入 Agent 系统提示，只读工具注入 Agent 目录并带来源徽标；支持安装预览、权限二次确认、启停、卸载（保留/删除数据）、回滚、报告按页面过滤；killSwitch 硬关闭全部插件能力（规范见 `docs/spec/plugins.md`，决策见 ADR-0007）。
 
 ## 2. 一期非目标（不做什么）
 
 - 实时协作、云同步、账号体系、多端协同。
-- 修订模式（彩色页）、批注、加粗/斜体、多人光标、插件系统。
+- 修订模式（彩色页）、批注、加粗/斜体、多人光标。
+- 开放写权限 / 联网 / 密钥读取的插件，以及插件市场、远程分发与自动更新（首版插件仅只读、本地、受控）。
 - 直接编辑 `.fdx` 或 `.fountain`；后续只作为导入/导出适配器加入，不作为内部格式。
 - 编辑区内真正“所见即所得”的严格分页。一期编辑区是带剧本样式的连续流，严格分页只由预览和导出负责。
 
@@ -62,6 +64,7 @@
 | 21 | 分镜导出菜单收拢：顶栏单一 `sb-export-menu-button` 下拉菜单，5 个菜单项保留 `sb-export-button` / `sb-export-xlsx-button` / `sb-export-csv-button` / `sb-export-pdf-button` / `sb-template-button`；打开聚焦首项，方向键 / Enter / Space 可操作，点击外部与 Esc 关闭并归还焦点，再次点击触发按钮仅关闭；5 种导出原有行为与 toast 不回归，取消不报错 | 已实现 | 组件 `tests/component/app/storyboard-versions.test.tsx`、`storyboard-workbench.test.tsx`；E2E `tests/e2e/storyboard.spec.ts`（导出菜单交互与键盘用例 + 既有导出入门用例） |
 | 22 | 分镜版本管理：`sb-versions-button` + `sb-versions-dialog`；保存当前版本（可选说明，空白→`null`，缺省显示「手动版本」，空 / 未加载 / 损坏态禁用，先 flush）；列出自动快照 `autosave.storyboard`、历史安全备份 `storyboard-v-*` 与手动版本 `sb-v-*`（`.meta.json` sidecar，时间倒序、标签/时间/大小）；只读预览展示标题、统计、场次分组与镜头表格（空分镜/旧版本正常展示）；切换二次确认（提示不可撤销）→ 先 flush → 覆盖写盘并刷新自动快照 → 重置撤销重做/选择/筛选/拖拽/编辑态 → toast；删除二次确认，自动版本下次真实保存重建，手动版本连带清理元数据；损坏版本拒绝且不改当前；版本文件名白名单 + 路径穿越拒绝；5 个 `storyboard:version*` IPC 全链路 strictObject | 已实现 | 单元 `tests/unit/application/storyboard/versions.test.ts`、`tests/unit/shared/file-name.test.ts`；集成 `tests/integration/fs-storyboard-repository.test.ts`、`tests/integration/ipc-contract.test.ts`；组件 `tests/component/app/storyboard-versions.test.tsx`；E2E `tests/e2e/storyboard.spec.ts`（版本管理全流程用例） |
 | 23 | 内置 Agent：配置（Base URL/模型/步数/开关/隐私确认）与密钥本地保存，密钥不回显、不落明文；连接测试区分鉴权/限流/网络/超时/非法响应；只读工具自动执行且不写盘；写/破坏性/导出工具挂审批，批准前零写盘，批准后落盘 + 历史备份 + `document-changed`；拒绝不改盘并回填 `rejected`；stamp 过期不覆盖并回填 `AGENT_APPROVAL_STALE`；运行可取消、挂起审批作废、不计错误；超过最大步数拒绝；会话重启消息保留、`running` 归一化为 `interrupted` 不重放；日志仅白名单字段、不含正文/密钥/路径 | 已实现；`npm run verify`、`npm run build` 与全量 Playwright E2E 均通过 | 单元 `tests/unit/agent/`（47 例）、`tests/unit/application/tool-catalog.test.ts`（8 例）；集成 `tests/integration/agent-mock-http.test.ts`（11 例）、`tests/integration/agent-runtime.test.ts`（10 例）、`tests/integration/fs-project-workspace.test.ts`（12 例）、MCP 回归 45 例；组件 `tests/component/agent/agent-panel.test.tsx`（13 例）；E2E `tests/e2e/agent.spec.ts`（5 条：只读问答、拒绝、取消、批准落盘 + 备份 + UI 重载、stale 不覆盖）；可观测性契约 `tests/unit/docs/observability.test.ts` |
+| 24 | 受控插件系统：P0 内置声明式报告（分镜场次概览/镜头检查）与 Agent 技能徽标；本地声明式插件经文件夹/ZIP 安装，预览展示清单、版本、作者、`project:read` 权限与新增权限，待确认权限二次确认后启用；启停、卸载（默认保留数据）、回滚、详情；报告按页面目标过滤（storyboard/script/project），白名单节点纯文本渲染、HTML 转义、无脚本/图片注入。P1 进程型插件经独立 Node 子进程 JSON-RPC 提供报告与只读工具，工具注入 Agent 目录、同名忽略、工具卡片来源徽标；停用后技能/工具/报告按钮同步消失。P2 killSwitch（`SCREENPLAY_DISABLE_PLUGINS=1`）隐藏入口并禁用全部操作；安装包路径穿越/符号链接/体积校验；一次性安装令牌，渲染层不接触绝对路径；日志仅白名单字段，10 个 `PLUGIN_*` 错误码可枚举 | 已实现；`npm run verify`（145 文件 / 1327 用例）、`npm run build` 与全量 Playwright E2E（64 条）均通过 | 单元 `tests/unit/core/plugins/`、清单/报告规则/权限文案；集成 `tests/integration/plugins-*.test.ts`（管理器/状态/进程宿主/报告/工具适配器）、Agent 运行时注入与停用移除；组件 `tests/component/plugins/plugins-dialog.test.tsx`（18 例）；E2E `tests/e2e/plugins.spec.ts`（内置报告与徽标随启停、声明式安装卸载、进程工具注入与停用移除、killSwitch 隐藏入口）；可观测性契约 `tests/unit/docs/observability.test.ts`；规范 `docs/spec/plugins.md`、ADR-0007 |
 
 > **规则偏离记录（Round 2）**：早期规划把“数据库”列为一期非目标；本轮按用户当前指令新增本地项目目录注册表，采用单文件 JSON（`<userData>/projects.json`）+ 原子写，不引入 SQLite 等数据库依赖，`project.json` 与 `scripts/*.screenplay` 仍是各自唯一真相源。详见 ADR-0005。
 

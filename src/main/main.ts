@@ -25,6 +25,8 @@ import { createAgentSessionStore } from './agent/session-store';
 import { createAgentEventBus } from './agent/event-bus';
 import { createOpenAiCompatibleProvider } from './agent/providers/openai-compatible';
 import { createAgentRuntime, type AgentRuntime } from './agent/runtime';
+import { createPluginFacade } from './plugins/plugin-facade';
+import { PLUGIN_KILL_SWITCH_ENV } from '@shared/plugins';
 
 /**
  * 主进程组合根：初始化目录、日志、设置、仓库、导出器，注册 IPC 与应用菜单，创建主窗口。
@@ -161,6 +163,40 @@ async function bootstrap(): Promise<void> {
     fileLogger,
   });
 
+  const workspaceFactory = async (dir: string): Promise<FileSystemProjectWorkspace> => {
+    const workspace = new FileSystemProjectWorkspace(dir, false);
+    await workspace.loadProject();
+    return workspace;
+  };
+
+  const pluginFacade = createPluginFacade({
+    userDataDir,
+    appVersion: app.getVersion(),
+    logger: fileLogger,
+    workspaceFactory,
+    killSwitch: process.env[PLUGIN_KILL_SWITCH_ENV] === '1',
+    choosePackagePath: async (kind: 'zip' | 'folder') => {
+      const choice =
+        mainWindow !== null
+          ? kind === 'zip'
+            ? await dialog.showOpenDialog(mainWindow, {
+                properties: ['openFile'],
+                filters: [{ name: '插件包', extensions: ['zip'] }],
+              })
+            : await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory'] })
+          : kind === 'zip'
+            ? await dialog.showOpenDialog({
+                properties: ['openFile'],
+                filters: [{ name: '插件包', extensions: ['zip'] }],
+              })
+            : await dialog.showOpenDialog({ properties: ['openDirectory'] });
+      return choice.canceled ? null : choice.filePaths[0] ?? null;
+    },
+  });
+  app.on('before-quit', () => {
+    void pluginFacade.dispose();
+  });
+
   const agentEvents = createAgentEventBus();
   const agentConfigStore = createAgentConfigStore(path.join(userDataDir, 'agent-config.json'));
   const agentSecretStore = createAgentSecretStore({
@@ -179,11 +215,8 @@ async function bootstrap(): Promise<void> {
     configStore: agentConfigStore,
     secretStore: agentSecretStore,
     sessionStore: agentSessionStore,
-    workspaceFactory: async (dir) => {
-      const workspace = new FileSystemProjectWorkspace(dir, false);
-      await workspace.loadProject();
-      return workspace;
-    },
+    workspaceFactory,
+    pluginExtensions: pluginFacade,
     provider: agentProvider,
     fetchImpl: agentFetch,
     logger: fileLogger,
@@ -216,6 +249,7 @@ async function bootstrap(): Promise<void> {
     logsDir,
     userDataDir,
     agent,
+    plugins: pluginFacade,
   };
   await registerIpcHandlers(deps);
 

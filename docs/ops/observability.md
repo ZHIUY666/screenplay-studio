@@ -164,6 +164,22 @@
 
 > Agent 链路隐私边界：日志字段仅允许 `traceId`、`runId`、`sessionId`、`projectId`、`scriptId`、`provider`、`model`、`toolName`、`risk`、`exposure`、`durationMs`、`steps`、`inputTokens`、`outputTokens`、`errorCode`；禁止记录剧本/分镜正文、工具参数、API Key、Base URL 中的凭据与绝对路径。
 
+### 2.9 插件
+
+| 事件名 | 级别 | 含义 |
+| --- | --- | --- |
+| `plugin.installed` | info | 插件安装成功（`pluginId` / `pluginVersion` / `tier`） |
+| `plugin.enabled` | info | 插件启用成功（`pluginId` / `pluginVersion`） |
+| `plugin.disabled` | info | 插件停用成功（`pluginId`）；被禁用 / 冲突自动停用同走此事件 |
+| `plugin.uninstalled` | info | 插件卸载成功（`pluginId`） |
+| `plugin.invoke_failed` | warn / error | 插件报告 / 工具调用失败（`pluginId` / `contributionType` / `contributionId` / `errorCode` / `durationMs`）；进程退出码非零、初始化失败、输出非法之外的失败 |
+| `plugin.output_rejected` | warn | 插件输出未通过白名单 / 结构校验被拒绝（`pluginId` / `contributionType` / `contributionId` / `errorCode`） |
+| `plugin.crashed` | error | 进程型插件宿主崩溃或被强杀（`pluginId` / `contributionType` / `contributionId` / `errorCode`） |
+| `plugin.permission_denied` | warn | 插件请求的权限被用户拒绝或未授予（`pluginId` / `errorCode: PLUGIN_PERMISSION_DENIED`） |
+| `plugin.tool_conflict` | warn | 插件工具与既有内置工具同名被忽略（`pluginId` / 被忽略的工具名） |
+
+> 插件链路隐私边界：事件字段仅允许 `traceId`、`pluginId`、`pluginVersion`、`contributionType`（`report` / `skill` / `tool`）、`contributionId`、`durationMs`、`errorCode`、`tier`；禁止记录插件包绝对路径、清单原文、插件输出正文、用户数据目录与密钥。
+
 ## 3. 错误码与用户文案
 
 错误码集中定义在 `src/shared/errors.ts`，按命名空间分组；面向用户的标题与可行动提示在 `application/errors/user-messages.ts` 穷尽映射。错误提示只展示错误码、短 `traceId` 与文案，不展示原始堆栈。
@@ -178,6 +194,7 @@
 | `IMPORT_*` | `IMPORT_FILE_TOO_LARGE`、`IMPORT_UNSUPPORTED_FORMAT`、`IMPORT_EMPTY_FILE`、`IMPORT_INVALID_DOCX`、`IMPORT_READ_FAILED` |
 | `STORYBOARD_*` | `STORYBOARD_IMPORT_UNSUPPORTED`、`STORYBOARD_IMPORT_TOO_LARGE`、`STORYBOARD_EXPORT_FAILED` |
 | `AGENT_*` | `AGENT_DISABLED`、`AGENT_NOT_CONFIGURED`、`AGENT_AUTH_FAILED`、`AGENT_RATE_LIMITED`、`AGENT_NETWORK_FAILED`、`AGENT_REQUEST_TIMEOUT`、`AGENT_PROVIDER_INVALID_RESPONSE`、`AGENT_TOOL_INPUT_INVALID`、`AGENT_APPROVAL_STALE`、`AGENT_LIMIT_EXCEEDED`、`AGENT_SESSION_FAILED` |
+| `PLUGIN_*` | `PLUGIN_MANIFEST_INVALID`、`PLUGIN_INCOMPATIBLE`、`PLUGIN_PACKAGE_UNSAFE`、`PLUGIN_ALREADY_INSTALLED`、`PLUGIN_PERMISSION_DENIED`、`PLUGIN_TIMEOUT`、`PLUGIN_CRASHED`、`PLUGIN_INVALID_OUTPUT`、`PLUGIN_DISABLED`、`PLUGIN_IO_FAILED` |
 | `SYSTEM_*` | `SYSTEM_INVALID_INPUT`、`SYSTEM_PROJECT_INVALID`、`SYSTEM_UNEXPECTED` |
 
 `IMPORT_*` 触发场景：
@@ -207,6 +224,19 @@
 - `AGENT_APPROVAL_STALE`：批准写入前分镜文件已被外部修改（stamp 不一致），提议过期，未覆盖磁盘。
 - `AGENT_LIMIT_EXCEEDED`：达到最大工具调用步数，或同一时刻已有一个运行在执行。
 - `AGENT_SESSION_FAILED`：Agent 会话不存在、损坏或读写失败。
+
+`PLUGIN_*` 触发场景：
+
+- `PLUGIN_MANIFEST_INVALID`：插件包缺少 `plugin.json`、不是合法 JSON、清单字段不合规或超出大小上限。
+- `PLUGIN_INCOMPATIBLE`：清单声明的 `apiVersion` / 引擎版本与当前应用不兼容。
+- `PLUGIN_PACKAGE_UNSAFE`：包内路径穿越、条目越界或体积/条目数超限，安装被拒绝。
+- `PLUGIN_ALREADY_INSTALLED`：同名插件已安装且版本不允许覆盖升级。
+- `PLUGIN_PERMISSION_DENIED`：插件请求的权限未授予、被用户拒绝，或启用时待确认权限未确认。
+- `PLUGIN_TIMEOUT`：进程型插件在超时上限内未返回 initialize / 调用结果。
+- `PLUGIN_CRASHED`：进程型插件宿主崩溃、被强杀或退出码异常。
+- `PLUGIN_INVALID_OUTPUT`：插件输出未通过白名单节点 / 结构 / 大小校验。
+- `PLUGIN_DISABLED`：插件被总开关或 kill switch 关闭，操作被拒绝。
+- `PLUGIN_IO_FAILED`：插件数据目录读写、快照或回滚失败。
 
 ## 4. `traceId` 关联
 

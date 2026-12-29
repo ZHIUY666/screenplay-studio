@@ -97,6 +97,16 @@ const bridge: ScreenplayBridge = {
   clipboard: {
     readText: (input) => ipcRenderer.invoke(IPC_CHANNELS.clipboardReadText, input),
   },
+  plugins: {
+    list: (input) => ipcRenderer.invoke(IPC_CHANNELS.pluginsList, input),
+    updateConfig: (input) => ipcRenderer.invoke(IPC_CHANNELS.pluginsUpdateConfig, input),
+    pickPackage: (input) => ipcRenderer.invoke(IPC_CHANNELS.pluginsPickPackage, input),
+    install: (input) => ipcRenderer.invoke(IPC_CHANNELS.pluginsInstall, input),
+    setEnabled: (input) => ipcRenderer.invoke(IPC_CHANNELS.pluginsSetEnabled, input),
+    uninstall: (input) => ipcRenderer.invoke(IPC_CHANNELS.pluginsUninstall, input),
+    rollback: (input) => ipcRenderer.invoke(IPC_CHANNELS.pluginsRollback, input),
+    runReport: (input) => ipcRenderer.invoke(IPC_CHANNELS.pluginsRunReport, input),
+  },
 };
 
 contextBridge.exposeInMainWorld('screenplay', bridge);

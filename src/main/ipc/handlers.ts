@@ -7,6 +7,7 @@ import type { ProjectCatalog } from '@application/ports/project-catalog';
 import type { PdfExporter } from '@application/ports/pdf-exporter';
 import type { DiagnosticsExporter } from '@application/ports/diagnostics-exporter';
 import type { StoryboardRepository } from '@application/ports/storyboard-repository';
+import type { PluginService } from '@application/plugins/plugin-contracts';
 import { isAppError, toAppError } from '@application/errors/app-error';
 import { USER_MESSAGES } from '@application/errors/user-messages';
 import type { AppError } from '@shared/errors';
@@ -48,6 +49,8 @@ export interface IpcDispatcherDeps {
   readonly logsDir: string;
   readonly userDataDir: string;
   readonly agent: AgentRuntime;
+  /** 插件管理 / 报告门面；方法按约定抛 AppError，由本分发器统一包装。 */
+  readonly plugins: PluginService;
 }
 
 function extractTraceId(payload: unknown): string {
@@ -249,6 +252,74 @@ export function createIpcDispatcher(deps: IpcDispatcherDeps) {
       }
       case 'clipboard:read-text':
         return { ok: true, value: { text: await deps.readClipboardText() } };
+      case 'plugins:list':
+        return { ok: true, value: await deps.plugins.list() };
+      case 'plugins:update-config': {
+        const input = req as IpcRequestMap['plugins:update-config'];
+        return {
+          ok: true,
+          value: await deps.plugins.updateConfig(input.patch, input.traceId),
+        };
+      }
+      case 'plugins:pick-package': {
+        const input = req as IpcRequestMap['plugins:pick-package'];
+        return {
+          ok: true,
+          value: await deps.plugins.pickPackage({ kind: input.kind, traceId: input.traceId }),
+        };
+      }
+      case 'plugins:install': {
+        const input = req as IpcRequestMap['plugins:install'];
+        return {
+          ok: true,
+          value: await deps.plugins.install({
+            installToken: input.installToken,
+            confirmPermissions: input.confirmPermissions,
+            traceId: input.traceId,
+          }),
+        };
+      }
+      case 'plugins:set-enabled': {
+        const input = req as IpcRequestMap['plugins:set-enabled'];
+        return {
+          ok: true,
+          value: await deps.plugins.setEnabled({
+            pluginId: input.pluginId,
+            enabled: input.enabled,
+            confirmPermissions: input.confirmPermissions,
+            traceId: input.traceId,
+          }),
+        };
+      }
+      case 'plugins:uninstall': {
+        const input = req as IpcRequestMap['plugins:uninstall'];
+        await deps.plugins.uninstall({
+          pluginId: input.pluginId,
+          deleteData: input.deleteData,
+          traceId: input.traceId,
+        });
+        return { ok: true, value: null };
+      }
+      case 'plugins:rollback': {
+        const input = req as IpcRequestMap['plugins:rollback'];
+        return {
+          ok: true,
+          value: await deps.plugins.rollback({ pluginId: input.pluginId, traceId: input.traceId }),
+        };
+      }
+      case 'plugins:run-report': {
+        const input = req as IpcRequestMap['plugins:run-report'];
+        return {
+          ok: true,
+          value: await deps.plugins.runReport({
+            pluginId: input.pluginId,
+            reportId: input.reportId,
+            dir: input.dir,
+            scriptId: input.scriptId,
+            traceId: input.traceId,
+          }),
+        };
+      }
       default:
         return assertNever(channel);
     }

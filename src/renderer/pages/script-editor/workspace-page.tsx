@@ -82,6 +82,8 @@ import {
 } from '@renderer/pages/storyboard/storyboard-page';
 import { WritingStatsPanel } from '@renderer/features/project/writing-stats-panel';
 import { useAgentOptional } from '@renderer/features/agent/use-agent';
+import { PluginProvider } from '@renderer/features/plugins/plugin-context';
+import { PluginsEntry } from '@renderer/features/plugins/plugins-entry';
 import './workspace.css';
 
 export interface WorkspacePageProps {
@@ -1395,6 +1397,7 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
   const showDrawerOverlay = !collapsed && isNarrow && drawerOpen;
 
   return (
+    <PluginProvider dir={dir || null} activeScriptId={active?.scriptId ?? null} pageKind="script">
     <div
       className="workspace"
       data-testid="project-workspace"
@@ -1442,6 +1445,7 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
           </nav>
         </div>
         <div className="ws-topbar-actions">
+          <PluginsEntry />
           {agent !== null ? (
             <Button testId="agent-toggle-button" size="sm" onClick={agent.togglePanel}>
               助手
@@ -1795,5 +1799,6 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
         <ShortcutsDialog onClose={() => dispatch({ type: 'SET_DIALOG', dialog: 'none' })} />
       ) : null}
     </div>
+    </PluginProvider>
   );
 }

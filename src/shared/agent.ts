@@ -5,6 +5,7 @@
  */
 import type { ErrorCode } from './errors';
 import type { FileStamp } from './types';
+import type { PluginToolSource } from './plugins';
 
 export const AGENT_PROVIDER_ID = 'openai-compatible' as const;
 export type AgentProviderId = typeof AGENT_PROVIDER_ID;
@@ -141,6 +142,8 @@ export interface AgentToolCallSummary {
   readonly id: string;
   readonly name: string;
   readonly risk: AgentToolRisk;
+  /** 插件工具来源标识；内置工具缺省（undefined）。 */
+  readonly source?: PluginToolSource;
   readonly status:
     | 'proposed'
     | 'awaiting_approval'

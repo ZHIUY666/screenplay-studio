@@ -25,25 +25,30 @@ function isEventName(name: string): boolean {
   return EVENT_RE.test(name) && !FILE_EXT_RE.test(name);
 }
 
-/** 从源码收集真实事件名：event: 'x'、guard('x')、导出用例三元表达式两侧。 */
+/** 从源码收集真实事件名：event: 'x'（含类型联合）、guard('x')、包装器调用的事件位置参数、导出用例三元表达式两侧。 */
 function collectSourceEvents(): Set<string> {
   const events = new Set<string>();
+  const add = (name: string) => {
+    if (isEventName(name)) events.add(name);
+  };
+  const WRAPPERS = ['emitLog(', 'logFailure(', 'rejectAll(', 'failureEvent('];
   for (const file of walkSourceFiles(path.join(repoRoot, 'src'))) {
     const content = readFileSync(file, 'utf8');
     for (const match of content.matchAll(/event:\s*'([^']+)'/g)) {
-      const name = match[1] ?? '';
-      if (isEventName(name)) events.add(name);
+      add(match[1] ?? '');
     }
     for (const match of content.matchAll(/guard\('([^']+)'/g)) {
-      const name = match[1] ?? '';
-      if (isEventName(name)) events.add(name);
+      add(match[1] ?? '');
     }
     for (const line of content.split('\n')) {
+      const isWrapperLine = WRAPPERS.some((w) => line.includes(w));
+      if (line.includes('event:') || isWrapperLine) {
+        for (const match of line.matchAll(/'([^']+)'/g)) add(match[1] ?? '');
+      }
       if (!line.includes('event:')) continue;
       for (const match of line.matchAll(/\? '([^']+)' : '([^']+)'/g)) {
-        for (const name of [match[1] ?? '', match[2] ?? '']) {
-          if (isEventName(name)) events.add(name);
-        }
+        add(match[1] ?? '');
+        add(match[2] ?? '');
       }
     }
   }
