@@ -351,7 +351,13 @@ export function ShotInspector({
         <Button testId="sb-shot-duplicate-button" size="sm" onClick={onDuplicate}>
           复制镜头
         </Button>
-        <Button testId="sb-shot-delete-button" size="sm" kind="danger" onClick={onDelete}>
+        <Button
+          testId="sb-shot-delete-button"
+          size="sm"
+          kind="danger"
+          title="删除镜头（Delete）"
+          onClick={onDelete}
+        >
           删除镜头
         </Button>
       </div>

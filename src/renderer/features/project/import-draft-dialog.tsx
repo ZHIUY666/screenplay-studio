@@ -15,10 +15,11 @@ const FORMAT_LABELS: Readonly<Record<DraftSourceFormat, string>> = {
   txt: '纯文本（TXT）',
   md: 'Markdown',
   docx: 'Word（DOCX）',
+  screenplay: '纸游剧本（.screenplay）',
 };
 
 /** 粗稿文件扩展名（大小写不敏感）。 */
-const DRAFT_EXTENSION = /\.(txt|md|markdown|docx)$/i;
+const DRAFT_EXTENSION = /\.(txt|md|markdown|docx|screenplay)$/i;
 
 /** 去掉粗稿文件的扩展名；无法识别扩展名时原样返回。 */
 function stripDraftExtension(fileName: string): string {

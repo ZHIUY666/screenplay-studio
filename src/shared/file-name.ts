@@ -72,6 +72,27 @@ export function isSafeManualVersionMetaFileName(fileName: string): boolean {
   return isManualVersionFileName(base);
 }
 
+/**
+ * 校验回收站剧本条目文件名：单层 `<stamp>[-counter]__<originalFileName>`，
+ * 且原始文件名通过 `isSafeScriptFileName`；杜绝路径穿越与非剧本条目。
+ */
+export function isSafeScriptTrashFileName(trashName: string): boolean {
+  if (trashName.length === 0 || trashName.length > 300) return false;
+  if (trashName.startsWith('.') || trashName.includes('..')) return false;
+  if (ILLEGAL_FILE_NAME_CHARS.test(trashName)) return false;
+  const separator = trashName.indexOf('__');
+  if (separator <= 0) return false;
+  const prefix = trashName.slice(0, separator);
+  const originalFileName = trashName.slice(separator + 2);
+  if (!/^[A-Za-z0-9]+(?:-\d+)?$/.test(prefix)) return false;
+  return isSafeScriptFileName(originalFileName);
+}
+
+/** 校验回收站项目条目不透明标识：`trp_*`（索引）或 `legacy_*`（历史扫描推断）。 */
+export function isSafeTrashedProjectId(id: string): boolean {
+  return /^(?:trp|legacy)_[A-Za-z0-9_-]{1,80}$/.test(id);
+}
+
 /** 校验不透明 ID（projectId / scriptId）：小写字母、数字、下划线，长度受限。 */
 export function isSafeOpaqueId(id: string): boolean {
   return /^[A-Za-z0-9_-]{1,80}$/.test(id);

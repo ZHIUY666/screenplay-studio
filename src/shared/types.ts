@@ -58,6 +58,26 @@ export interface TrashProjectPayload {
   readonly trashed: boolean;
 }
 
+/** 回收站中的项目摘要（由 `trash-index.json` 与父目录 `.trash` 扫描派生，仅本地 UI 使用）。 */
+export interface TrashedProjectSummary {
+  /** 不透明标识：索引条目 id（`trp_*`）或历史条目推断 id（`legacy_*`）。 */
+  readonly id: string;
+  readonly name: string;
+  readonly deletedAtMs: number;
+  /** 回收目录存在且可解析 project.json 时为 true；损坏项为 false（列表可见但禁止恢复）。 */
+  readonly recoverable: boolean;
+}
+
+/** 回收站中的剧本摘要（由项目 `.trash` 扫描派生）。 */
+export interface TrashedScriptSummary {
+  /** `.trash` 中的实际文件名（`<stamp>[-counter]__<originalFileName>`），恢复时作为定位键。 */
+  readonly trashName: string;
+  readonly originalFileName: string;
+  readonly deletedAtMs: number;
+  readonly sizeBytes: number;
+  readonly recoverable: boolean;
+}
+
 export interface OpenedProject {
   readonly project: Project;
   readonly dir: string;
@@ -83,7 +103,7 @@ export interface SaveScriptPayload {
 export interface DraftFilePayload {
   /** 仅基础文件名（不含目录）。 */
   readonly fileName: string;
-  readonly format: 'txt' | 'md' | 'docx';
+  readonly format: 'txt' | 'md' | 'docx' | 'screenplay';
   /** 文本内容（docx 为主进程提取后的纯文本；text 格式为解码后的文本）。 */
   readonly text: string;
   /** 原始文件字节数。 */

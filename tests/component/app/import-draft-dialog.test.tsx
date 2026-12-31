@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { DraftParseResult } from '@core/import';
+import type { DraftParseResult, DraftSourceFormat } from '@core/import';
 import type { AppError } from '@shared/errors';
 import { ImportDraftDialog } from '@renderer/features/project/import-draft-dialog';
 
@@ -32,6 +32,7 @@ function renderDialog(
   draft: DraftParseResult,
   options: {
     readonly fileName?: string;
+    readonly format?: DraftSourceFormat;
     readonly existingNames?: readonly string[];
     readonly busy?: boolean;
     readonly error?: AppError | null;
@@ -43,7 +44,7 @@ function renderDialog(
     <ImportDraftDialog
       draft={draft}
       fileName={options.fileName ?? '夜班.txt'}
-      format="txt"
+      format={options.format ?? 'txt'}
       sizeBytes={2048}
       existingNames={options.existingNames ?? []}
       busy={options.busy ?? false}
@@ -98,6 +99,17 @@ describe('ImportDraftDialog 标题与文件名预览', () => {
     expect(body).toContain('纯文本（TXT）');
     expect(body).toContain('2.0 KB');
     expect(body).toContain('共 3 个元素 · 1 场 · 字数 18 字');
+  });
+
+  it('原生 .screenplay 来源：展示纸游剧本标签，标题回退剥离 .screenplay 扩展名', () => {
+    renderDialog(makeDraft({ suggestedTitle: null }), {
+      fileName: '夜班.screenplay',
+      format: 'screenplay',
+    });
+    const body = screen.getByTestId('import-draft-dialog').textContent ?? '';
+    expect(body).toContain('纸游剧本（.screenplay）');
+    expect(titleInput().value).toBe('夜班');
+    expect(targetText()).toContain('夜班.screenplay');
   });
 });
 

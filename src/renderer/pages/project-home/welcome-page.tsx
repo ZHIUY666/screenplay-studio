@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { APP_NAME } from '@shared/constants';
 import type { AppError } from '@shared/errors';
-import type { ManagedProjectSummary, OpenedProject, TrashProjectPayload } from '@shared/types';
+import type {
+  ManagedProjectSummary,
+  OpenedProject,
+  TrashProjectPayload,
+  TrashedProjectSummary,
+} from '@shared/types';
 import { validateProjectName } from '@core/model/project';
 import type { Services } from '@renderer/services/services';
 import { Button } from '@renderer/ui/button';
@@ -60,6 +65,13 @@ export function WelcomePage({ services, onOpened }: WelcomePageProps) {
 
   const [deleteTarget, setDeleteTarget] = useState<ManagedProjectSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [trashPhase, setTrashPhase] = useState<'loading' | 'error' | 'ready'>('loading');
+  const [trashItems, setTrashItems] = useState<readonly TrashedProjectSummary[]>([]);
+  const [trashError, setTrashError] = useState<AppError | null>(null);
+  const [trashActionError, setTrashActionError] = useState<AppError | null>(null);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
 
   const [menu, setMenu] = useState<{ dir: string; x: number; y: number } | null>(null);
 
@@ -258,6 +270,49 @@ export function WelcomePage({ services, onOpened }: WelcomePageProps) {
     }
   };
 
+  const loadTrash = async () => {
+    setTrashPhase('loading');
+    setTrashError(null);
+    setTrashActionError(null);
+    try {
+      const result = await services.useCases.listTrashedProjects();
+      if (result.ok) {
+        setTrashItems(result.value);
+        setTrashPhase('ready');
+      } else {
+        setTrashError(result.error);
+        setTrashPhase('error');
+      }
+    } catch (unknown) {
+      setTrashError(
+        unknown instanceof Error
+          ? { code: 'SYSTEM_UNEXPECTED', message: unknown.message, traceId: services.ids.nextTraceId(), retryable: true }
+          : makeUnavailable(services.ids.nextTraceId()),
+      );
+      setTrashPhase('error');
+    }
+  };
+
+  const openTrash = () => {
+    setTrashOpen(true);
+    void loadTrash();
+  };
+
+  const handleRestore = async (trashedId: string) => {
+    if (restoringId !== null) return;
+    setRestoringId(trashedId);
+    setTrashActionError(null);
+    const result = await services.useCases.restoreTrashedProject({ trashedId });
+    setRestoringId(null);
+    if (result.ok) {
+      pushToast('已恢复项目', 'info');
+      reload();
+      void loadTrash();
+    } else {
+      setTrashActionError(result.error);
+    }
+  };
+
   const renderSkeleton = () => (
     <div className="home-skeleton" aria-hidden="true">
       <div className="home-grid">
@@ -296,9 +351,14 @@ export function WelcomePage({ services, onOpened }: WelcomePageProps) {
           {pageError !== null ? <ErrorBanner error={pageError} onRetry={() => setPageError(null)} /> : null}
           <div className="home-heading-row">
             <h1 className="home-heading">我的项目</h1>
-            <Button testId="open-project-button" onClick={handleOpenExisting}>
-              打开项目…
-            </Button>
+            <div className="home-heading-actions">
+              <Button testId="open-project-button" onClick={handleOpenExisting}>
+                打开项目…
+              </Button>
+              <Button testId="trash-button" onClick={openTrash}>
+                回收站
+              </Button>
+            </div>
           </div>
 
           {phase === 'error' && loadError !== null ? (
@@ -459,6 +519,72 @@ export function WelcomePage({ services, onOpened }: WelcomePageProps) {
           <p className="home-delete-text">
             将把「{deleteTarget.name}」移动到父目录的 .trash 文件夹中，之后可在该项目文件夹中找到并恢复；磁盘文件不会被立即删除。
           </p>
+        </Dialog>
+      ) : null}
+
+      {trashOpen ? (
+        <Dialog
+          testId="project-trash-dialog"
+          title="回收站"
+          size="form"
+          onClose={() => setTrashOpen(false)}
+          footer={
+            <Button testId="project-trash-close-button" onClick={() => setTrashOpen(false)}>
+              关闭
+            </Button>
+          }
+        >
+          {trashPhase === 'loading' ? (
+            <p data-testid="project-trash-loading" className="dialog-hint">
+              正在加载回收站…
+            </p>
+          ) : trashPhase === 'error' ? (
+            <div data-testid="project-trash-error" role="alert" className="error-banner">
+              <div className="error-banner-hint">{trashError?.message ?? '加载回收站失败'}</div>
+              <Button testId="project-trash-retry-button" onClick={loadTrash}>
+                重试
+              </Button>
+            </div>
+          ) : trashItems.length === 0 ? (
+            <p data-testid="project-trash-empty" className="dialog-hint">
+              回收站中没有项目
+            </p>
+          ) : (
+            <>
+              {trashActionError !== null ? (
+                <p data-testid="project-trash-action-error" role="alert" className="dialog-hint">
+                  {trashActionError.message}
+                </p>
+              ) : null}
+              <ul className="trash-list">
+                {trashItems.map((item) => (
+                  <li
+                    key={item.id}
+                    data-testid="project-trash-item"
+                    data-trashed-id={item.id}
+                    className="trash-item"
+                  >
+                    <div className="trash-item-info">
+                      <span className="trash-item-name">{item.name}</span>
+                      <span className="trash-item-meta">
+                        {new Date(item.deletedAtMs).toLocaleString()}
+                      </span>
+                      <span className="trash-item-status" data-recoverable={item.recoverable}>
+                        {item.recoverable ? '可恢复' : '不可恢复'}
+                      </span>
+                    </div>
+                    <Button
+                      testId="project-trash-restore-button"
+                      disabled={restoringId !== null || !item.recoverable}
+                      onClick={() => void handleRestore(item.id)}
+                    >
+                      恢复
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </Dialog>
       ) : null}
 

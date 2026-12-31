@@ -818,3 +818,32 @@
 - 插件技能作为不可信领域提示追加在系统规则之后，不覆盖既有系统规则。
 - killSwitch 由管理器内部读取 `SCREENPLAY_DISABLE_PLUGINS`；`SCREENPLAY_E2E_PICK_PLUGIN` 供 E2E 选择本地夹具。
 
+
+## N. 回收站恢复 + 原生 `.screenplay` 导入实施记录（2026-12-31）
+
+### N.1 范围与分工
+
+- **共享契约（Organizer）**：`src/shared/types.ts` 新增 `TrashedProjectSummary` / `TrashedScriptSummary`，`DraftFilePayload.format` 增加 `'screenplay'`；`src/shared/file-name.ts` 新增 `isSafeScriptTrashFileName` / `isSafeTrashedProjectId`；`src/core/trash/trash-names.ts` 纯解析；4 个 IPC 通道（`project:list-trashed` / `project:restore-trashed` / `script:list-trashed` / `script:restore-trashed`）贯通 `shared/ipc`、main `contract`/`handlers`、preload、`shared/bridge`、application ports/use-cases、renderer IPC 适配器、`use-cases` 绑定与 `tests/fixtures/*` 假实现；4 个回收站用例与脱敏日志事件。
+- **A（`.screenplay` 导入修复）**：`main/import/{main-draft-picker,draft-file}.ts`、`core/import/{draft-types,normalize,index,screenplay-draft}.ts`、`renderer/features/project/import-draft-dialog.tsx`、`workspace-page.tsx` 导入分支与对应单测/组件/E2E。
+- **B（项目回收站）**：`main/project-registry/project-trash-index.ts`、`fs-project-catalog.ts` 回收站列/恢复与历史扫描、`main.ts` 注入 `<userData>/trash-index.json`、`welcome-page.tsx` + `project-home.css` 回收站入口/对话框、索引单测/目录集成/组件/E2E。
+- **C（剧本回收站）**：`main/persistence/fs-project-repository.ts` 的 `listTrashedScripts`/`restoreTrashedScript`、`renderer/features/project/script-trash-dialog.{tsx,css}`、`workspace-page.tsx` 侧栏底部入口与接线、解析单测/仓库集成/组件/E2E。
+- **Organizer 集成**：统一契约、补充 `tests/unit/application/project/trash-recovery.test.ts`、更新文档、运行全量门禁。
+
+### N.2 关键实现与取舍
+
+- 回收索引 `<userData>/trash-index.json`：`schemaVersion: 1`，原子写 + 串行 Promise 链，缺失/损坏/schemaVersion 不符/非法条目回退空表；`trashProject` 移动成功后再写索引（索引写失败不撤销已完成的移动）；不写项目内文件、不记录路径日志。
+- 项目回收列表合并索引与注册表父目录 `.trash` 历史扫描（`parseProjectTrashName` 推断，`legacy_<sha256 前 24 位>` 作为合法 id）；损坏 `project.json` 显示为不可恢复；索引条目与历史条目按 `deletedAtMs` 降序、`name` 升序排序，返回摘要不含绝对路径。
+- 项目恢复：校验源位于父目录 `.trash` 内、`originalDir` 为父目录直接子目录且 `project.json` 合法；目标冲突自动 `<原文件夹名>-恢复` / `-恢复-2`…；注册失败回滚移动并保留索引；成功后重新注册并移除索引（历史条目无索引不动）。
+- 剧本回收：扫描 `<项目>/.trash`，`isSafeScriptTrashFileName` + `parseScriptTrashName` 双重过滤（仅安全 `.screenplay` 普通文件），时间优先 base36 stamp 否则 mtime；恢复移回 `scripts/`，冲突 `<base>-恢复.screenplay` / `-恢复-2.screenplay`…（保持长度上限），回读并返回 `ScriptSummary`；不切换当前文档、不触发离开保护。
+- `.screenplay` 导入：主进程只做字节读取与文本解码（沿用 UTF-8/UTF-16/GB18030 探测、2 MB 上限、NUL/空拦截）并回传 `format: 'screenplay'`；核心 `convertScreenplayToDraft` 调 `parseScreenplay` 转换元素（保留 kind/text/顺序/标题/统计，`sourceLine` 按标签回标、confidence=1），失败返回可读消息且不回退粗稿解析；预览标签「纸游剧本（.screenplay）」；确认仍走既有 `importDraft`。
+
+### N.3 测试与实跑结果
+
+- 单元/集成/组件/E2E 覆盖见 `docs/spec/trash.md` §7、`docs/spec/draft-import.md` §12 与 `CHANGELOG.md`。
+- `npm run verify`：typecheck + eslint + Vitest **153 文件 / 1407 用例**全绿（lint 0 error，2 条既存 `agent-panel` 告警）。
+- `npm run build`：renderer / main+preload / MCP 全部成功。
+- 全量 Playwright E2E：**69 条全部通过（3.7m）**，含新增 `tests/e2e/project-trash.spec.ts`、`tests/e2e/script-trash.spec.ts`、`tests/e2e/import-draft.spec.ts` 原生 `.screenplay` 用例及原粗稿 3 条回归、分镜/版本/插件/Agent 等既有回归。
+
+### N.4 文档
+
+- 新增 `docs/development/trash-recovery-design.md`、`docs/spec/trash.md`；更新 `docs/spec/draft-import.md`（§12）、`docs/architecture/overview.md`、`docs/ops/observability.md`、`docs/product/scope-and-acceptance.md`（验收 26/27）、`README.md`、`CHANGELOG.md`。

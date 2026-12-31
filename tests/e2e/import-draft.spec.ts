@@ -24,6 +24,24 @@ const DRAFT_TXT = [
   'CUT TO:',
 ].join('\n');
 
+/** 原生 .screenplay：五类元素 + 头部指令。 */
+const SCREENPLAY = [
+  '%screenplay 1',
+  '%id sp_e2e001',
+  '%title 夜班便利店',
+  '%author 林默',
+  '',
+  '@scene{id=s01, number=1} INT. 便利店 - 夜',
+  '',
+  '@action{id=a01} 白炽灯嗡嗡作响。收银台后，店员倚着墙刷手机。',
+  '',
+  '@character{id=c01} 店员',
+  '',
+  '@dialogue{id=d01} 欢迎光临。',
+  '',
+  '@transition{id=t01} CUT TO:',
+].join('\n');
+
 async function writeDraftFile(content: string, fileName: string): Promise<string> {
   const draftDir = await mkdtemp(path.join(os.tmpdir(), 'sp-e2e-draft-'));
   draftDirs.push(draftDir);
@@ -87,6 +105,45 @@ test('txt 粗稿导入：预览改类型、标题、落盘后类型与 id 正确
   ].map((match) => match[1] ?? '');
   expect(ids.length).toBe(5);
   expect(new Set(ids).size).toBe(ids.length);
+});
+
+test('原生 .screenplay 导入：预览标签 / 标题 / 元素正确，确认后落盘并打开', async () => {
+  const projectDir = await createProject({});
+  dirs.push(projectDir);
+  const draftPath = await writeDraftFile(SCREENPLAY, '夜班.screenplay');
+
+  const app = await launchApp({ projectDir, extraEnv: { SCREENPLAY_E2E_PICK_DRAFT: draftPath } });
+  apps.push(app);
+  const page = await getWorkspacePage(app);
+
+  await openImportDialog(page);
+  await expect(page.locator('[data-testid="import-draft-dialog"]')).toContainText('纸游剧本（.screenplay）');
+
+  const rows = page.locator('[data-testid="import-draft-element-row"]');
+  await expect(rows).toHaveCount(5);
+  await expect(page.locator('[data-testid="import-draft-title"]')).toHaveValue('夜班便利店');
+  await expect(page.locator('[data-testid="import-draft-target-file"]')).toContainText(
+    '夜班便利店.screenplay',
+  );
+
+  await page.locator('[data-testid="import-draft-confirm"]').click();
+  await page.waitForSelector('[data-testid="editor-surface"]', { timeout: 10_000 });
+  await waitSaved(page);
+
+  const disk = await readFile(path.join(projectDir, 'scripts', '夜班便利店.screenplay'), 'utf8');
+  expect(disk.startsWith('%screenplay 1')).toBe(true);
+  expect(disk).toMatch(/@scene\{id=[0-9a-z_]+, number=1\} INT\. 便利店 - 夜/);
+  expect(disk).toContain('@action');
+  expect(disk).toContain('@character');
+  expect(disk).toContain('@dialogue');
+  expect(disk).toContain('@transition');
+
+  const items = page.locator('[data-testid="script-list-item"]');
+  await expect(items).toHaveCount(1);
+  await expect(page.locator('[data-testid="script-list-item"][data-active="true"]')).toHaveAttribute(
+    'data-script-file',
+    '夜班便利店.screenplay',
+  );
 });
 
 test('同名标题再次导入：自动保存为 -2 副本并打开副本', async () => {

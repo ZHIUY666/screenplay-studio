@@ -135,6 +135,8 @@ export interface StoryboardWorkbenchProps {
   readonly onRailChange?: (items: readonly StoryboardRailItem[], activeTarget: string) => void;
   /** 从分镜面板跳回剧本并定位到指定场次（可选；未提供时跳转按钮保持禁用逻辑）。 */
   readonly onOpenScriptScene?: ((sceneId: string) => void | Promise<void>) | undefined;
+  /** 助手写盘期间锁定：阻止 Delete 等编辑快捷键（默认 false；独立分镜页由壳层传入）。 */
+  readonly locked?: boolean;
 }
 
 const AUTOSAVE_DELAY_MS = 800;
@@ -187,6 +189,23 @@ function groupKeyOf(group: StoryboardGroup): string {
   return group.kind === 'scene' ? group.sceneId : UNLINKED_KEY;
 }
 
+/** 判断事件目标是否位于可编辑控件（输入框 / 文本域 / 下拉 / 富文本），这类控件内保留原生按键行为。 */
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (el === null) return false;
+  return (
+    el.isContentEditable ||
+    el.tagName === 'INPUT' ||
+    el.tagName === 'TEXTAREA' ||
+    el.tagName === 'SELECT'
+  );
+}
+
+/** Delete 删除快捷键不响应任何修饰键组合（Ctrl/Cmd/Alt/Shift + Delete 均交还原生行为）。 */
+function hasDeleteShortcutModifier(event: KeyboardEvent): boolean {
+  return event.ctrlKey || event.metaKey || event.altKey || event.shiftKey;
+}
+
 /** 分镜创作台：加载 / 自动保存 / 分组镜头表 / 编辑面板 / 导入导出编排；业务规则全部走 core 纯函数。 */
 export const StoryboardWorkbench = forwardRef<StoryboardWorkbenchHandle, StoryboardWorkbenchProps>(
   function StoryboardWorkbench(
@@ -202,6 +221,7 @@ export const StoryboardWorkbench = forwardRef<StoryboardWorkbenchHandle, Storybo
       onTitleChange,
       onRailChange,
       onOpenScriptScene,
+      locked = false,
     },
     ref,
   ) {
@@ -1321,6 +1341,34 @@ export const StoryboardWorkbench = forwardRef<StoryboardWorkbenchHandle, Storybo
       return () => window.removeEventListener('keydown', onKeyDown);
     }, [pasteShots]);
 
+    // 内部对话框（导入 / 版本 / 拆镜）或分镜锁定期间，Delete 快捷键整体禁用。
+    const deleteBlocked =
+      importDialog !== null || versionsOpen || breakdownDialog !== null || locked;
+
+    // 非输入控件、无修饰键、无打开的模态对话框时，Delete 删除多选（优先）或单选镜头；
+    // 复用 removeShots：走统一 persist（撤销历史 / 重做 / 自动保存），并清理选中 / 编辑态。
+    useEffect(() => {
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (isEditableTarget(event.target)) return;
+        if (hasDeleteShortcutModifier(event)) return;
+        if (event.key !== 'Delete') return;
+        if (deleteBlocked) return;
+        // 插件对话框等由壳层渲染的模态框：按 ARIA 角色 / aria-modal 兜底拦截。
+        if (document.querySelector('[role="dialog"], [aria-modal="true"]') !== null) return;
+        const ids =
+          multiSelected.size > 0
+            ? [...multiSelected]
+            : selectedShotId !== null
+              ? [selectedShotId]
+              : [];
+        if (ids.length === 0) return;
+        event.preventDefault();
+        removeShots(ids);
+      };
+      window.addEventListener('keydown', onKeyDown);
+      return () => window.removeEventListener('keydown', onKeyDown);
+    }, [removeShots, selectedShotId, multiSelected, deleteBlocked]);
+
     // ---- 冲突 / 损坏态操作 ----
 
     const overwriteConflict = useCallback(async () => {
@@ -2087,6 +2135,9 @@ export const StoryboardWorkbench = forwardRef<StoryboardWorkbenchHandle, Storybo
             <span className="sb-batch-count" data-testid="sb-batch-count">
               {`已选 ${multiSelected.size} 镜`}
             </span>
+            <span className="sb-batch-hint" aria-hidden="true">
+              Delete 删除所选
+            </span>
             <select
               className="sb-batch-move-select"
               data-testid="sb-batch-move-select"
@@ -2109,7 +2160,13 @@ export const StoryboardWorkbench = forwardRef<StoryboardWorkbenchHandle, Storybo
             >
               移动到该场
             </Button>
-            <Button testId="sb-batch-delete-button" size="sm" kind="danger" onClick={batchDelete}>
+            <Button
+              testId="sb-batch-delete-button"
+              size="sm"
+              kind="danger"
+              title="删除所选（Delete）"
+              onClick={batchDelete}
+            >
               删除所选
             </Button>
             <Button

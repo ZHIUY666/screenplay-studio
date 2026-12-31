@@ -67,13 +67,19 @@
 
 .sbp-title-input {
   width: 200px;
-  height: 32px;
+  height: 22px;
   padding: 0 var(--ui-space-2);
-  border: 1px solid var(--ui-color-border);
+  border: 1px solid transparent;
   border-radius: var(--ui-radius-sm);
-  background: var(--ui-color-raised);
+  background: transparent;
   color: var(--ui-color-text);
-  font-size: var(--ui-text-body-sm-size);
+  font-size: var(--ui-text-caption-size);
+}
+
+.sbp-title-input:hover,
+.sbp-title-input:focus {
+  border-color: var(--ui-color-border);
+  background: var(--ui-color-raised);
 }
 
 .sbp-topbar-actions {
@@ -115,12 +121,67 @@
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-3);
-  width: var(--ui-size-sidebar-width);
+  width: var(--sbp-sidebar-width, var(--ui-size-sidebar-width));
   flex-shrink: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: var(--ui-space-3) var(--ui-space-2);
   border-right: 1px solid var(--ui-color-border);
   background: var(--ui-color-panel);
+  transition: width var(--ui-duration-slow) var(--ui-ease-in-out);
+}
+
+.sbp-page[data-sidebar='collapsed'] .sbp-sidebar {
+  width: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  padding-left: 0;
+  padding-right: 0;
+  border-right: none;
+}
+
+/* 侧栏右缘拖拽分隔条：hover / 聚焦显示强调竖线，拖拽期间锁定 col-resize 光标。 */
+.sbp-sidebar-resizer {
+  flex: none;
+  position: relative;
+  width: 4px;
+  cursor: col-resize;
+  background: transparent;
+}
+
+.sbp-sidebar-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--ui-color-border-strong);
+  opacity: 0;
+  transition: opacity var(--ui-duration-fast) var(--ui-ease-out);
+}
+
+.sbp-sidebar-resizer:hover::after,
+.sbp-sidebar-resizer:focus-visible::after {
+  opacity: 1;
+  background: var(--ui-color-accent);
+}
+
+.sbp-sidebar-resizer:focus-visible {
+  outline: none;
+}
+
+.sbp-page[data-resizing='true'] .sbp-sidebar-resizer {
+  cursor: col-resize;
+}
+
+/* 窄屏抽屉遮罩：浮层展开时盖住主区，点击收起。 */
+.sbp-sidebar-overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--ui-color-overlay);
+  z-index: calc(var(--ui-z-dropdown) - 1);
 }
 
 .sbp-sidebar-section {
@@ -209,15 +270,50 @@
   background: var(--ui-color-panel);
   color: var(--ui-color-text-secondary);
   font-size: var(--ui-text-caption-size);
+  white-space: nowrap;
+}
+
+.sbp-footer-status {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+
+.sbp-footer-stats {
+  margin-left: auto;
 }
 
 .sbp-duration-summary {
   color: var(--ui-color-text-secondary);
 }
 
-@media (max-width: 1180px) {
+/* 窄屏：侧栏变为左侧固定浮层抽屉，遮罩点击 / 切换剧本后收起；不显示拖拽条。 */
+@media (max-width: 1179px) {
   .sbp-sidebar {
-    width: 200px;
+    position: fixed;
+    top: var(--ui-size-topbar-height);
+    bottom: var(--ui-size-statusbar-height);
+    left: 0;
+    z-index: var(--ui-z-dropdown);
+    box-shadow: var(--ui-shadow-popover);
+    transition: transform var(--ui-duration-slow) var(--ui-ease-in-out),
+      width var(--ui-duration-slow) var(--ui-ease-in-out);
+  }
+
+  .sbp-page[data-sidebar='collapsed'] .sbp-sidebar {
+    transform: translateX(-100%);
+  }
+
+  .sbp-sidebar-resizer {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sbp-sidebar,
+  .sbp-sidebar-resizer::after {
+    transition: none;
   }
 }
 

@@ -10,7 +10,7 @@ import { err, type DraftFilePayload, type Result } from '@shared/types';
  * 编码探测、NUL / 二进制拦截与 DOCX 文本提取。
  */
 
-export type DraftFileFormat = 'txt' | 'md' | 'docx';
+export type DraftFileFormat = 'txt' | 'md' | 'docx' | 'screenplay';
 
 /** 文本类粗稿上限：2MB（2 * 1024 * 1024 字节）。 */
 export const DRAFT_TEXT_MAX_BYTES = 2 * 1024 * 1024;
@@ -29,6 +29,7 @@ export function draftFormatFromFileName(fileName: string): DraftFileFormat | nul
   if (lower.endsWith('.txt')) return 'txt';
   if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'md';
   if (lower.endsWith('.docx')) return 'docx';
+  if (lower.endsWith('.screenplay')) return 'screenplay';
   return null;
 }
 

@@ -645,6 +645,11 @@
   font-weight: 500;
 }
 
+.sb-batch-hint {
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text-secondary);
+}
+
 .sb-batch-move-select {
   height: 32px;
   border: 1px solid var(--ui-color-border);
@@ -679,12 +684,17 @@
   flex-direction: column;
   gap: var(--ui-space-2);
   list-style: none;
+  min-height: 0;
+  max-height: min(360px, 42vh);
+  overflow-y: auto;
+  padding-right: var(--ui-space-1);
 }
 
 .sb-import-match-row {
   display: flex;
   align-items: center;
   gap: var(--ui-space-3);
+  flex-shrink: 0;
 }
 
 .sb-import-match-source {

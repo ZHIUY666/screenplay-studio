@@ -15,7 +15,8 @@
 - 美式电影剧本排版：编辑区按预设缩进与字体显示；分页预览与 PDF 导出消费同一份排版结果。
 - 基础快捷键；任意两个元素块之间（含首块前、末块后）右键插入新元素；右键元素块可转换为任意其他类型（保留 id/文本、一步撤销）。
 - **编辑页观感与场号（Round 4）**：当前元素块浅色高亮与块外左侧 2px 朱砂竖线指示；场景标题在编辑区/预览/PDF 为粗体；场号按出现顺序自动排列并保留手写编号，支持「重排场号」一步撤销，编辑区左侧悬挂显示场号。
-- **粗稿导入（Round 4）**：从 txt / md / docx 粗稿文件解析六类元素，预览核对类型、删行、改标题后落盘；重名自动追加 -2 / -3 不覆盖，导入成功后自动打开新剧本；默认离线，不发起网络请求。
+- **粗稿导入（Round 4）**：从 txt / md / markdown / docx 粗稿文件解析六类元素，另支持直接导入原生 `.screenplay` 纸游剧本（核心 `parseScreenplay` 解析并转换到同一预览流程，失败给出可读错误且不回退粗稿解析）；预览核对类型、删行、改标题后落盘；重名自动追加 -2 / -3 不覆盖，导入成功后自动打开新剧本；默认离线，不发起网络请求。
+- **应用内回收站（本轮）**：首页与剧本编辑台侧栏均提供「回收站」入口，可查看并恢复被删除的项目与剧本（只恢复，不永久清空/自动清理，兼容历史 `.trash` 条目）。项目删除额外记录 `<userData>/trash-index.json`（原子写、损坏回退空表），恢复时校验 `.trash` 内路径与原目录为父目录直接子目录，原目录冲突自动 `-恢复` / `-恢复-2` 不覆盖，恢复后重新注册并刷新首页；剧本回收扫描项目 `.trash`（`<stamp>[-counter]__<原文件名>`），同名冲突自动 `-恢复` / `-恢复-2` 不覆盖，恢复后刷新侧栏且不切换当前文档、不干扰未保存编辑；新增 4 个 strictObject IPC 通道与 6 个脱敏日志事件；规范见 [`docs/spec/trash.md`](docs/spec/trash.md)。
 - **版本管理与自动保存优化（Round 5 / Round 7）**：仅真实修改才触发自动保存（打开/查看/切换预览不写盘）；每次保存只保留唯一一份自动快照 `autosave.screenplay`（内容 = 当前修改后的最新版本），手动里程碑版本 `v-*.screenplay` + `.meta.json` 长期保留；两者在同一时间线列出，可预览并切换（预览区操作栏固定可见、版本项支持点击与键盘操作）；可保存带可选说明的手动版本，自动版本与手动版本均可删除。
 - **编辑器写作效率（Round 9 Phase 1）**：编辑区行高按预设行高 × 1.5（12pt → 24px）显示，中文多行不重叠且不影响分页预览/PDF；查找替换（`Ctrl+F` 浮层：即时高亮、计数、上下跳转、替换当前/全部替换一步撤销、`Esc` 关闭）；场景导航/大纲（顶栏按钮/更多菜单/视图菜单开关，列出场号、标题与字数，点击定位并高亮当前场；整场上移/下移/复制/删除与拖拽排序，均一步撤销）；多选批量（`Shift+点击` 或跨块文本选区派生，批量上移/下移/删除/六类转换）；粘贴智能识别（多行纯文本按粗稿规则识别为六类元素插入或替换选中块，toast 提示「已识别粘贴 N 个元素」，一步撤销）；写作统计面板（总字数/场数/页数/元素数/各场字数/今日字数与每日目标，设置存于渲染层 `localStorage`）；专注模式（`Ctrl+Shift+F`，隐藏侧栏与非必要 chrome，仅保留退出按钮、标题与保存状态，`Esc` 退出并恢复布局）；字号缩放（90/100/110/120%，仅编辑区观感）。全部纯 renderer/core 实现，无新增 IPC 与依赖，不改变 `.screenplay` 格式。
 - **分镜创作台与外部分镜导入（本轮）**：剧本编辑台顶栏「分镜」入口进入独立分镜页面（自带顶栏/侧栏/主区/底栏，与剧本编辑台互不嵌套）；按场次分组的表格镜头行（新建/复制/删除/上下移/拖拽排序（含跨场插入）/跨场移动/单选与多选批量删除/移动/镜号重排/标题编辑/可选图片）；导出 `.storyboard`、CSV 与 CSV 模板；原生 `.storyboard` 与 CSV 导入，场次按 ref/标题/序号自动匹配并可逐组改派，追加/替换（替换前自动备份），缺失图片告警跳过、镜头保留。
@@ -139,7 +140,8 @@ npm run pack:win   # 先构建，再组装便携版到 release/纸游的工作�
 - Round 2 项目数据管理：`ProjectCatalog` 端口/用例/IPC（`project:list/register/rename/trash/reveal`）、项目注册表与 `.trash` 回收、剧本字数统计；
 - Round 2 UI：项目首页（我的项目 / 剧本文件区 / 空态 / 骨架 / 错误重试）、编辑页新壳层（顶栏、可折叠侧栏、项目切换菜单、稿纸、间隙插入菜单、底部状态栏）与统一 UI 原语；
 - Round 4 编辑页观感：当前块浅色高亮与块外左侧 2px 朱砂竖线、场景标题粗体、场号自动排列与「重排场号」命令；
-- Round 4 粗稿导入：core 粗稿解析器、`draft:pick` IPC、`DraftPicker` 端口、`pickDraft` / `importDraft` 用例与预览对话框入口（DOCX 提取、编码回退、大小上限、脱敏日志）。
+- Round 4 粗稿导入：core 粗稿解析器、`draft:pick` IPC、`DraftPicker` 端口、`pickDraft` / `importDraft` 用例与预览对话框入口（DOCX 提取、编码回退、大小上限、脱敏日志）；本轮扩展文件白名单与核心预览转换支持原生 `.screenplay` 导入（`convertScreenplayToDraft`）。
+- 回收站恢复（本轮）：`core/trash/trash-names.ts` 纯解析、`<userData>/trash-index.json` 原子索引、`FsProjectCatalog` 回收站列表/恢复（含历史 `.trash` 扫描）、`FsProjectRepository` 剧本回收站列表/恢复（同名冲突自动 `-恢复`/`-恢复-2`）、4 个 IPC（`project:list-trashed`/`project:restore-trashed`/`script:list-trashed`/`script:restore-trashed`）与应用用例、首页与编辑台回收站对话框（规范见 `docs/spec/trash.md`）。
 - Round 5 版本管理：`script:version-create` / `script:version-delete` IPC、`createVersion` / `deleteVersion` 仓库端口、`createScriptVersion` / `deleteScriptVersion` 用例；手动版本 `v-*.screenplay` + `.meta.json` sidecar，与自动版本混合时间线；手动版本永久保留。
 - Round 5 稿纸修复：长剧本稿纸随内容自动增高（`flex: 0 0 auto; height: auto; min-height: 11in`），纵向滚动由编辑区容器承担，文字不再溢出稿纸外。
 - Round 7 自动保存优化：打开旧文件 `idAssigned` 不标脏；保存幂等 no-op；每次真实保存先原子写唯一自动快照 `autosave.screenplay`（内容 = 当前修改后的最新版本，不再 20 份 / 7 天轮转），`listBackups` 读取前迁移清理历史多余自动备份；自动版本可删除；切换版本内容相同不写盘、不同才自动保存。
@@ -161,7 +163,8 @@ npm run pack:win   # 先构建，再组装便携版到 release/纸游的工作�
 - 格式规范：[`docs/spec/screenplay-format.md`](docs/spec/screenplay-format.md)
 - 版式规范：[`docs/spec/us-feature-layout.md`](docs/spec/us-feature-layout.md)
 - 交互与快捷键规范：[`docs/spec/editor-and-shortcuts.md`](docs/spec/editor-and-shortcuts.md)
-- 粗稿导入规范：[`docs/spec/draft-import.md`](docs/spec/draft-import.md)
+- 粗稿导入规范：[`docs/spec/draft-import.md`](docs/spec/draft-import.md)（含 §12 原生 `.screenplay` 导入）
+- 回收站与恢复规范：[`docs/spec/trash.md`](docs/spec/trash.md)（设计文档 [`docs/development/trash-recovery-design.md`](docs/development/trash-recovery-design.md)）
 - 分镜创作台与外部分镜导入规范：[`docs/spec/storyboard.md`](docs/spec/storyboard.md)（含 §14 Round 10 效率包与剧本联动扩展）
 - 本地 MCP Server 规范：[`docs/spec/mcp-server.md`](docs/spec/mcp-server.md)
 - 内置 Agent 规范：[`docs/spec/agent.md`](docs/spec/agent.md)

@@ -445,7 +445,7 @@ Round 11 新增 5 个版本管理通道（均 Zod `strictObject`；`versionFileN
   - 点击行主体（非复选框）单选该镜头并在右侧编辑面板显示；复选框切换多选集合；多选集合与单选可并存，勾选 ≥1 个即显示批量条。
   - HTML5 拖拽排序：`dragstart` 写入镜头 id 与 `effectAllowed='move'`；`dragover` 按鼠标 Y 相对行中点决定 `before` / `after`，目标行上/下方显示 2px 插入线；`drop` 调 `reorderShot`，支持同组重排与拖到其他场镜头前后（跨场插入并更新场次归属）。
   - 两镜之间（同组相邻镜头行之间）渲染朱砂横线间隙行，悬停显示左端圆形「+」；右键横线弹出「新增分镜」，右键镜头行弹出「在此镜前新增分镜 / 在此镜后新增分镜」。新增镜头按锚点插入相邻位置、归属同组并自动选中。
-  - 批量条：已选计数（1 镜及以上）；目标场次下拉 + 「移动到该场」（`moveShotsToScene`）；「删除所选」（`deleteShots`）；「取消选择」。
+  - 批量条：已选计数（1 镜及以上）；目标场次下拉 + 「移动到该场」（`moveShotsToScene`）；「删除所选」（`deleteShots`）；「取消选择」；工具条内提示「Delete 删除所选」，删除按钮 `title`「删除所选（Delete）」，编辑面板删除按钮 `title`「删除镜头（Delete）」。
 - **编辑面板**：未选中镜头显示「选择一行镜头开始编辑」；选中后展示「镜头 <镜号或序号>」与关闭按钮。受控字段：镜名、场次（select，切换 = 移动到目标场末尾，保留镜头 id 与内容）、镜号、景别、运镜、时长（0..3600，非法输入不提交，失焦规范化；>3600 截断 3600，<0 归 0）、画面描述、台词、备注、图片区（预览 + 「选择图片…」+ 「移除图片」）；操作按钮：上移、下移（组首/组尾禁用）、复制镜头、删除镜头。
   - 文本类字段使用 onChange 即时更新，避免失焦丢字；改动均经 `updateShot` 进入自动保存。
 - **导出**：顶栏统一为单一「导出」下拉菜单按钮 `sb-export-menu-button`（非 embedded 在 Workbench 工具栏，embedded 在 StoryboardPage 顶栏，不并列 5 个导出按钮）；菜单 `role="menu"`，项保留原 testId：`sb-export-button`（分镜文件 .storyboard）、`sb-export-xlsx-button`（Excel .xlsx）、`sb-export-csv-button`（CSV）、`sb-export-pdf-button`（PDF）、`sb-template-button`（CSV 导入模板）。导出 `.storyboard`、CSV、Excel 前先 flush 当前保存；文件名由剧本标题净化得到（去除 `\ / : * ? " < > |` 并 trim，空回退「分镜」），强制与格式一致的扩展名；CSV 模板文件名固定「分镜导入模板.csv」；用户取消不是错误；失败 toast 错误提示。详见 §15.1。
@@ -562,6 +562,7 @@ Round 11 新增 5 个版本管理通道（均 Zod `strictObject`；`versionFileN
 - **Excel `.xlsx`**：导入沿用 pickImport → `parseStoryboardImport({format:'xlsx'})` → 预览匹配 → 追加/替换（失败复用 `STORYBOARD_IMPORT_UNSUPPORTED`；2 MB 上限）；导出 `sb-export-xlsx-button`：`serializeStoryboardXlsx` → base64 → `exportStoryboard({ format:'xlsx', text: base64 })`，主进程 base64 解码后二进制原子写盘，成功 toast「已导出 Excel」。主进程 `pickImport` 白名单为 `.storyboard` / `.csv` / `.xlsx`（不接 `.xlsm`）。
 - **多选拖拽**：拖拽集合 = 若来源镜头在多选集合内则按未过滤视图顺序收集多选镜头，否则单镜头；`DataTransfer` 携带 `JSON.stringify(ids)`（兼容旧纯字符串单 id）；所有被拖行 `is-dragging`；drop 用 `moveShotsRelative` 一次 `persist`（1 条撤销），目标属于拖拽集合时忽略。
 - **剪贴板批量粘贴**：`sb-paste-shots-button`；非输入控件聚焦时 `Ctrl/Cmd+V` 拦截并读取剪贴板（输入控件内保留原生粘贴）。读取经 `services.readClipboardText()` → 主进程 `clipboard:read-text`（Electron `clipboard.readText()`；E2E 环境变量 `SCREENPLAY_E2E_CLIPBOARD_TEXT` 覆盖；无 bridge 时回退 `navigator.clipboard`）。解析失败/空/无候选 toast 错误不改数据；成功按选中镜头之后插入（无选中则活动场次末尾或未关联组末尾），候选场景字段被目标覆盖、补 id 与镜号，一次 `persist` 1 条撤销，toast「已粘贴 N 个镜头」。
+- **Delete 删除镜头**：非输入控件、无修饰键、无打开的模态对话框且分镜未锁定时，`Delete` 优先删除多选集合，否则删除单选镜头；无选中行不拦截。复用 `removeShots` → `deleteShots`，走统一 `persist`（1 条撤销历史、自动保存），并清理单选/多选/编辑态。守卫条件：事件目标在 `input/textarea/select/contentEditable` 内不触发；导入 / 版本 / 拆镜等内部对话框、`locked` 锁定期间不触发；壳层插件对话框按 `[role="dialog"]` / `[aria-modal="true"]` 兜底拦截；`Ctrl/Cmd/Alt/Shift + Delete` 等修饰键组合交还原生行为，不 `preventDefault()`。
 
 ### 14.4 新增 IPC 通道
 
@@ -612,5 +613,5 @@ Round 11 新增 5 个版本管理通道（均 Zod `strictObject`；`versionFileN
 
 - 单元：`tests/unit/application/storyboard/versions.test.ts`（5 个版本用例的校验、归一化、日志事件、脱敏与错误透传）；`tests/unit/shared/file-name.test.ts`（版本文件名安全校验）。
 - 集成：`tests/integration/fs-storyboard-repository.test.ts`（自动快照刷新/删除重建、手动版本快照+sidecar、列表倒序、读取、切换覆盖与自动快照同步、损坏版本拒绝且不改当前、路径穿越/非法名/非法标签拒绝、缺当前文件 `FS_NOT_FOUND`）；`tests/integration/ipc-contract.test.ts`（5 个版本通道合法路由与非法入参拒绝）。
-- 组件：`tests/component/app/storyboard-workbench.test.tsx`（导出菜单先开后点）；`tests/component/app/storyboard-versions.test.tsx`（导出菜单交互与取消不报错；版本列表/预览/空分镜/空态/损坏态禁用/保存/二次确认切换与瞬态重置/flush 失败/删除/读取失败）。
-- E2E：`tests/e2e/storyboard.spec.ts`（既有导出用例改为先开菜单再点项；新增导出菜单交互与键盘用例、版本管理全流程用例）；共 22 条。
+- 组件：`tests/component/app/storyboard-workbench.test.tsx`（导出菜单先开后点；Delete 快捷键：单选删除、多选删除、多选优先于单选、输入框聚焦不触发、无选中不触发、模态对话框不触发、锁定不触发、修饰键组合不触发、撤销恢复）；`tests/component/app/storyboard-versions.test.tsx`（导出菜单交互与取消不报错；版本列表/预览/空分镜/空态/损坏态禁用/保存/二次确认切换与瞬态重置/flush 失败/删除/读取失败）。
+- E2E：`tests/e2e/storyboard.spec.ts`（既有导出用例改为先开菜单再点项；新增导出菜单交互与键盘用例、版本管理全流程用例；Delete 快捷键：单选删除并落盘 + Ctrl+Z 撤销恢复、多选批量删除、输入框内不删除）。

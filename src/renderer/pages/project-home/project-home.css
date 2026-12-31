@@ -92,6 +92,12 @@
   margin-bottom: var(--ui-space-6);
 }
 
+.home-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
 .home-heading {
   margin: 0;
   font-size: var(--ui-text-display-size);
@@ -370,4 +376,55 @@
   margin: 0;
   font-size: var(--ui-text-body-size);
   line-height: var(--ui-text-body-line-height);
+}
+
+/* ---- 回收站弹窗 ---- */
+
+.trash-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trash-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border: 1px solid var(--ui-color-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-color-raised);
+}
+
+.trash-item-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.trash-item-name {
+  font-size: var(--ui-text-body-size);
+  font-weight: 500;
+  line-height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trash-item-meta {
+  font-size: var(--ui-text-caption-size);
+  line-height: var(--ui-text-caption-line-height);
+  color: var(--ui-color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.trash-item-status {
+  font-size: var(--ui-text-caption-size);
+  line-height: var(--ui-text-caption-line-height);
+  color: var(--ui-color-text-secondary);
 }

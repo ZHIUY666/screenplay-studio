@@ -132,8 +132,16 @@ export function createIpcDispatcher(deps: IpcDispatcherDeps) {
         return deps.catalog.trashProject(req as IpcRequestMap['project:trash']);
       case 'project:reveal':
         return deps.catalog.revealProject(req as IpcRequestMap['project:reveal']);
+      case 'project:list-trashed':
+        return deps.catalog.listTrashedProjects(req as IpcRequestMap['project:list-trashed']);
+      case 'project:restore-trashed':
+        return deps.catalog.restoreTrashedProject(req as IpcRequestMap['project:restore-trashed']);
       case 'script:list':
         return deps.projects.listScripts(req as IpcRequestMap['script:list']);
+      case 'script:list-trashed':
+        return deps.projects.listTrashedScripts(req as IpcRequestMap['script:list-trashed']);
+      case 'script:restore-trashed':
+        return deps.projects.restoreTrashedScript(req as IpcRequestMap['script:restore-trashed']);
       case 'script:create':
         return deps.projects.createScript(req as IpcRequestMap['script:create']);
       case 'script:delete':

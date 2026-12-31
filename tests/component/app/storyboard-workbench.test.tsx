@@ -81,6 +81,7 @@ interface HarnessOptions {
   readonly onOpenScriptScene?: (sceneId: string) => void;
   readonly clipboardText?: string;
   readonly clipboardFail?: boolean;
+  readonly locked?: boolean;
 }
 
 function renderHarness(options: HarnessOptions) {
@@ -132,6 +133,7 @@ function renderHarness(options: HarnessOptions) {
         scriptTitle="测试剧本"
         onToast={onToast}
         onOpenScriptScene={options.onOpenScriptScene}
+        locked={options.locked ?? false}
       />
     </ServicesContext.Provider>,
   );
@@ -974,5 +976,120 @@ describe('分镜创作台：Round 10 P1 剧本联动与批量生产', () => {
     await waitFor(() =>
       expect(screen.getAllByTestId('sb-shot-card')).toHaveLength(loadedStoryboard.shots.length + 1),
     );
+  });
+});
+
+describe('分镜创作台：Delete 删除快捷键', () => {
+  const csvText = [
+    '场次序号,场次标题,镜号,镜名,景别,运镜,时长,画面描述,台词,备注,图片',
+    '1,餐厅,1,新镜,中景,固定,4,推门进入,,',
+  ].join('\n');
+
+  async function renderLoaded(locked = false) {
+    renderHarness({
+      loadStoryboard: async () =>
+        ok({ status: 'loaded', storyboard: loadedStoryboard, stamp: { mtimeMs: 1, size: 1 } }),
+      locked,
+    });
+    await screen.findByTestId('sb-board');
+  }
+
+  it('单选：按 Delete 删除当前选中镜头', async () => {
+    await renderLoaded();
+    const cards = await screen.findAllByTestId('sb-shot-card');
+    fireEvent.click(cards[0]!);
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    await waitFor(() => expect(screen.getAllByTestId('sb-shot-card')).toHaveLength(1));
+    expect(screen.getAllByTestId('sb-shot-title')[0]!.textContent).not.toBe('开场镜头');
+  });
+
+  it('多选：按 Delete 删除全部勾选镜头', async () => {
+    await renderLoaded();
+    const checkboxes = screen.getAllByTestId('sb-shot-select-checkbox');
+    fireEvent.click(checkboxes[0]!);
+    fireEvent.click(checkboxes[1]!);
+    await screen.findByTestId('sb-batch-bar');
+
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    await waitFor(() => expect(screen.queryAllByTestId('sb-shot-card')).toHaveLength(0));
+  });
+
+  it('多选优先于单选：只删除勾选集合，未勾选的单选镜头保留', async () => {
+    await renderLoaded();
+    const cards = await screen.findAllByTestId('sb-shot-card');
+    // 单选第二行，同时勾选第一行。
+    fireEvent.click(cards[1]!);
+    fireEvent.click(screen.getAllByTestId('sb-shot-select-checkbox')[0]!);
+
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    await waitFor(() => expect(screen.getAllByTestId('sb-shot-card')).toHaveLength(1));
+    expect(screen.getAllByTestId('sb-shot-title')[0]!.textContent).not.toBe('开场镜头');
+  });
+
+  it('焦点位于输入框时按 Delete 不删除镜头', async () => {
+    await renderLoaded();
+    fireEvent.click((await screen.findAllByTestId('sb-shot-card'))[0]!);
+    const titleField = await screen.findByTestId('sb-field-title');
+    titleField.focus();
+    fireEvent.keyDown(titleField, { key: 'Delete' });
+    expect(screen.getAllByTestId('sb-shot-card')).toHaveLength(2);
+    expect((screen.getByTestId('sb-field-title') as HTMLInputElement).value).toBe('开场镜头');
+  });
+
+  it('无选中行时按 Delete 不改动数据', async () => {
+    await renderLoaded();
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    expect(screen.getAllByTestId('sb-shot-card')).toHaveLength(2);
+  });
+
+  it('打开导入对话框（模态）时按 Delete 不删除镜头', async () => {
+    renderHarness({
+      loadStoryboard: async () =>
+        ok({ status: 'loaded', storyboard: loadedStoryboard, stamp: { mtimeMs: 1, size: 1 } }),
+      pickStoryboardImport: async () =>
+        ok({
+          fileName: 'import.csv',
+          format: 'csv',
+          text: csvText,
+          sizeBytes: csvText.length,
+          images: [],
+        }),
+    });
+    await screen.findByTestId('sb-board');
+    fireEvent.click((await screen.findAllByTestId('sb-shot-card'))[0]!);
+    fireEvent.click(screen.getByTestId('sb-import-button'));
+    await screen.findByTestId('sb-import-dialog');
+
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    expect(screen.getAllByTestId('sb-shot-card')).toHaveLength(2);
+  });
+
+  it('分镜锁定时按 Delete 不删除镜头', async () => {
+    await renderLoaded(true);
+    fireEvent.click((await screen.findAllByTestId('sb-shot-card'))[0]!);
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    expect(screen.getAllByTestId('sb-shot-card')).toHaveLength(2);
+  });
+
+  it('Ctrl+Delete / Shift+Delete 等修饰键组合不触发删除', async () => {
+    await renderLoaded();
+    fireEvent.click((await screen.findAllByTestId('sb-shot-card'))[0]!);
+
+    fireEvent.keyDown(document.body, { key: 'Delete', ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: 'Delete', metaKey: true });
+    fireEvent.keyDown(document.body, { key: 'Delete', altKey: true });
+    fireEvent.keyDown(document.body, { key: 'Delete', shiftKey: true });
+    expect(screen.getAllByTestId('sb-shot-card')).toHaveLength(2);
+  });
+
+  it('删除后可经撤销按钮恢复', async () => {
+    await renderLoaded();
+    fireEvent.click((await screen.findAllByTestId('sb-shot-card'))[0]!);
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    await waitFor(() => expect(screen.getAllByTestId('sb-shot-card')).toHaveLength(1));
+
+    fireEvent.click(screen.getByTestId('sb-undo-button'));
+    await waitFor(() => expect(screen.getAllByTestId('sb-shot-card')).toHaveLength(2));
+    expect(screen.getAllByTestId('sb-shot-title')[0]!.textContent).toBe('开场镜头');
   });
 });

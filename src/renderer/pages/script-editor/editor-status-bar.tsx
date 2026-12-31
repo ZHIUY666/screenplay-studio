@@ -4,10 +4,13 @@ import { ELEMENT_KIND_LABELS, type ElementKind, type ScriptElement } from '@core
 import type { Screenplay } from '@core/model/screenplay';
 import { countScreenplayWords } from '@core/model/word-count';
 import { US_FEATURE_PRESET } from '@core/layout';
+import type { SaveStatus } from '@application/use-cases/script/autosave-script';
+import type { AppError } from '@shared/errors';
 import type { ActiveDocument } from '@renderer/stores/app-store';
 import type { EditorSelectionInfo } from '@renderer/features/script-editor';
 import { normalizeEditorFontScale } from '@renderer/features/script-editor/typography';
 import { Button } from '@renderer/ui/button';
+import { StatusBar } from '@renderer/ui/status-bar';
 
 export interface EditorStatusBarProps {
   /** 当前打开的剧本；空态为 null。 */
@@ -24,6 +27,15 @@ export interface EditorStatusBarProps {
   readonly fontScale?: number;
   /** 点击字号按钮按档位循环。 */
   readonly onCycleZoom?: () => void;
+  /** 保存状态；提供时在底栏展示「已保存 + 标题 + 元素/场次」摘要。 */
+  readonly saveStatus?: SaveStatus;
+  readonly saveError?: AppError | null;
+  readonly fileName?: string | undefined;
+  readonly title?: string | undefined;
+  readonly elementCount?: number | undefined;
+  readonly sceneCount?: number | undefined;
+  readonly onRetrySave?: (() => void) | undefined;
+  readonly onOpenConflict?: (() => void) | undefined;
 }
 
 /** 场次展示文案：未分场归为「未分场」，其余按派生序号展示「第 N 场」。 */
@@ -43,8 +55,8 @@ function sceneLabel(
 }
 
 /**
- * 编辑页底部状态栏（28px）：左侧展示当前元素类型 / 场次 / 字数，右侧展示排版规格与快捷键入口。
- * 保存状态由顶栏的 `StatusBar` 负责，本组件不重复渲染保存状态。
+ * 编辑页底部状态栏（28px）：左侧展示保存状态 / 文档摘要与当前元素类型 / 场次 / 字数，
+ * 右侧展示排版规格与快捷键入口。
  */
 export function EditorStatusBar({
   active,
@@ -54,6 +66,14 @@ export function EditorStatusBar({
   onOpenStats,
   fontScale,
   onCycleZoom,
+  saveStatus,
+  saveError,
+  fileName,
+  title,
+  elementCount,
+  sceneCount,
+  onRetrySave,
+  onOpenConflict,
 }: EditorStatusBarProps) {
   const latest = screenplay ?? active?.initialScreenplay ?? null;
   const scale = normalizeEditorFontScale(fontScale);
@@ -69,8 +89,23 @@ export function EditorStatusBar({
 
   return (
     <footer className="editor-status-bar" data-testid="editor-status-bar" role="status">
-      <span className="editor-status-bar-left" data-testid="editor-status-label">
-        {leftLabel}
+      <span className="editor-status-bar-left">
+        {saveStatus !== undefined ? (
+          <StatusBar
+            status={saveStatus}
+            error={saveError}
+            fileName={fileName}
+            title={title}
+            elementCount={elementCount}
+            sceneCount={sceneCount}
+            selectionLabel={selection?.kind ?? undefined}
+            onRetry={onRetrySave}
+            onOpenConflict={onOpenConflict}
+          />
+        ) : null}
+        <span className="editor-status-bar-label" data-testid="editor-status-label">
+          {leftLabel}
+        </span>
       </span>
       <span className="editor-status-bar-right">
         <span className="editor-status-bar-spec">

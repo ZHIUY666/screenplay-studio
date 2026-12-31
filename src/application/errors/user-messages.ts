@@ -136,7 +136,7 @@ export const USER_MESSAGES: Readonly<Record<ErrorCode, UserMessageSpec>> = {
   },
   IMPORT_UNSUPPORTED_FORMAT: {
     title: '文件格式不受支持',
-    hint: '仅支持 .txt、.md、.markdown 与 .docx 粗稿文件，请选择其它格式后重试。',
+    hint: '仅支持 .txt、.md、.markdown、.docx 粗稿文件或 .screenplay 纸游剧本文件，请选择其它格式后重试。',
     retryable: false,
   },
   IMPORT_EMPTY_FILE: {

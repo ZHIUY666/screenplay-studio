@@ -8,6 +8,7 @@ import type {
   SaveScriptPayload,
   ScriptFilePayload,
   ScriptSummary,
+  TrashedScriptSummary,
 } from '@shared/types';
 
 /**
@@ -45,6 +46,15 @@ export interface CreateScriptRepoInput extends ProjectRepoInput {
 export interface DeleteScriptRepoInput extends ProjectRepoInput {
   readonly dir: string;
   readonly fileName: string;
+}
+
+export interface ListTrashedScriptsRepoInput extends ProjectRepoInput {
+  readonly dir: string;
+}
+
+export interface RestoreTrashedScriptRepoInput extends ProjectRepoInput {
+  readonly dir: string;
+  readonly trashName: string;
 }
 
 export interface RenameScriptRepoInput extends ProjectRepoInput {
@@ -109,6 +119,10 @@ export interface ProjectRepository {
   createScript(input: CreateScriptRepoInput): Promise<Result<ScriptSummary>>;
   /** 删除剧本：移入 `.trash/`（可恢复），不物理删除。 */
   deleteScript(input: DeleteScriptRepoInput): Promise<Result<null>>;
+  /** 列出项目 `.trash/` 中可恢复的剧本条目（非法/越界/非 `.screenplay` 条目忽略）。 */
+  listTrashedScripts(input: ListTrashedScriptsRepoInput): Promise<Result<readonly TrashedScriptSummary[]>>;
+  /** 从回收站恢复剧本到 `scripts/`；同名冲突自动生成不冲突文件名，不覆盖。 */
+  restoreTrashedScript(input: RestoreTrashedScriptRepoInput): Promise<Result<ScriptSummary>>;
   /** 重命名：校验 expectedStamp，目标不存在时原子写入新文件并移除旧文件。 */
   renameScript(input: RenameScriptRepoInput): Promise<Result<RenameScriptPayload>>;
   readScript(input: ReadScriptRepoInput): Promise<Result<ScriptFilePayload>>;

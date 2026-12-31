@@ -28,6 +28,20 @@ export class IpcProjectRepository implements ProjectRepository {
     return resp.then((r) => unwrapIpcResponse(r, input.traceId));
   }
 
+  listTrashedScripts(input: { readonly dir: string; readonly traceId: string }) {
+    const resp = this.bridge ? this.bridge.script.listTrashed(input) : Promise.resolve(null);
+    return resp.then((r) => unwrapIpcResponse(r, input.traceId));
+  }
+
+  restoreTrashedScript(input: {
+    readonly dir: string;
+    readonly trashName: string;
+    readonly traceId: string;
+  }) {
+    const resp = this.bridge ? this.bridge.script.restoreTrashed(input) : Promise.resolve(null);
+    return resp.then((r) => unwrapIpcResponse(r, input.traceId));
+  }
+
   createScript(input: {
     readonly dir: string;
     readonly fileName: string;

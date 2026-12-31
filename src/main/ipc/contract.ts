@@ -7,7 +7,9 @@ import {
   isSafeBackupFileName,
   isSafeOpaqueId,
   isSafeScriptFileName,
+  isSafeScriptTrashFileName,
   isSafeStoryboardAssetFileName,
+  isSafeTrashedProjectId,
   isStoryboardVersionFileName,
 } from '@shared/file-name';
 
@@ -21,6 +23,8 @@ const agentId = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/, 'ID 不合法');
 const dirString = z.string().min(1).max(4096);
 const nameString = z.string().min(1).max(200);
 const scriptFileName = z.string().refine(isSafeScriptFileName, { message: '文件名不合法' });
+const scriptTrashName = z.string().refine(isSafeScriptTrashFileName, { message: '回收站文件名不合法' });
+const trashedProjectId = z.string().refine(isSafeTrashedProjectId, { message: '回收站项目 ID 不合法' });
 const opaqueId = z.string().refine(isSafeOpaqueId, { message: 'ID 不合法' });
 const backupFileName = z.string().refine(isSafeBackupFileName, { message: '备份文件名不合法' });
 const versionFileName = z.string().refine(isSafeBackupFileName, { message: '版本文件名不合法' });
@@ -84,7 +88,15 @@ const rawSchemas: Record<IpcInvokeChannel, z.ZodType<unknown>> = {
   'project:rename': z.strictObject({ dir: dirString, name: nameString, traceId }),
   'project:trash': z.strictObject({ dir: dirString, traceId }),
   'project:reveal': z.strictObject({ dir: dirString, traceId }),
+  'project:list-trashed': z.strictObject({ traceId }),
+  'project:restore-trashed': z.strictObject({ trashedId: trashedProjectId, traceId }),
   'script:list': z.strictObject({ dir: dirString, traceId }),
+  'script:list-trashed': z.strictObject({ dir: dirString, traceId }),
+  'script:restore-trashed': z.strictObject({
+    dir: dirString,
+    trashName: scriptTrashName,
+    traceId,
+  }),
   'script:create': z.strictObject({
     dir: dirString,
     fileName: scriptFileName,

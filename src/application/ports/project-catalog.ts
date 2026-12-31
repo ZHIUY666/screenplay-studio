@@ -1,5 +1,9 @@
 import type { Result } from '@shared/types';
-import type { ManagedProjectSummary, TrashProjectPayload } from '@shared/types';
+import type {
+  ManagedProjectSummary,
+  TrashProjectPayload,
+  TrashedProjectSummary,
+} from '@shared/types';
 
 /**
  * 项目目录注册表端口：列出、注册、重命名、移入回收站、在文件管理器中显示项目。
@@ -19,6 +23,15 @@ export interface ProjectCatalog {
   }): Promise<Result<ManagedProjectSummary>>;
   /** 非破坏性删除：移入父目录 `.trash/`，再移除注册记录。 */
   trashProject(input: { readonly dir: string; readonly traceId: string }): Promise<Result<TrashProjectPayload>>;
+  /** 列出项目回收站条目（索引 + 已注册父目录 `.trash` 历史扫描派生）。 */
+  listTrashedProjects(input: {
+    readonly traceId: string;
+  }): Promise<Result<readonly TrashedProjectSummary[]>>;
+  /** 从回收站恢复项目：移回父目录（冲突自动改名）、重新注册并移除索引条目。 */
+  restoreTrashedProject(input: {
+    readonly trashedId: string;
+    readonly traceId: string;
+  }): Promise<Result<ManagedProjectSummary>>;
   /** 在系统文件管理器中打开项目所在目录。 */
   revealProject(input: { readonly dir: string; readonly traceId: string }): Promise<Result<null>>;
 }

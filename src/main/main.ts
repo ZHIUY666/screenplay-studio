@@ -9,6 +9,7 @@ import { createSystemIdGenerator } from './system/id-generator';
 import { createFsProjectRepository } from './persistence/fs-project-repository';
 import { createProjectRegistryStore } from './project-registry/project-registry-store';
 import { createFsProjectCatalog } from './project-registry/fs-project-catalog';
+import { createProjectTrashIndexStore } from './project-registry/project-trash-index';
 import { createFileLogger, type FileLogger } from './logging/file-logger';
 import { attachCrashHandlers } from './logging/crash-handlers';
 import { createSettingsStore } from './settings/settings-store';
@@ -141,6 +142,7 @@ async function bootstrap(): Promise<void> {
   const projects = createFsProjectRepository({ clock: systemClock, ids: createSystemIdGenerator() });
   const storyboards = createFsStoryboardRepository({ clock: systemClock });
   const registry = createProjectRegistryStore(path.join(userDataDir, 'projects.json'));
+  const trashIndex = createProjectTrashIndexStore(path.join(userDataDir, 'trash-index.json'));
   const catalog = createFsProjectCatalog({
     registry,
     clock: systemClock,
@@ -148,6 +150,7 @@ async function bootstrap(): Promise<void> {
       const failure = await shell.openPath(dir);
       return failure === '' ? null : failure;
     },
+    trashIndex,
   });
   const pdfExporter = createPrintPdfExporter({
     getMainWindow: () => mainWindow,

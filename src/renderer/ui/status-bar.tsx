@@ -23,7 +23,7 @@ const STATUS_TEXT: Readonly<Record<SaveStatus, string>> = {
   conflict: '外部已修改',
 };
 
-/** 顶栏保存状态：6px 状态圆点 + 文本；error / conflict 提供对应动作与错误码短编号。 */
+/** 保存状态与文档摘要：6px 状态圆点 + 文本；error / conflict 提供对应动作与错误码短编号。 */
 export function StatusBar({
   status,
   error,
@@ -46,16 +46,16 @@ export function StatusBar({
         </span>
       ) : null}
       {status === 'error' && onRetry !== undefined ? (
-        <Button testId="retry-save-button" kind="primary" onClick={onRetry}>
+        <Button testId="retry-save-button" kind="primary" size="sm" onClick={onRetry}>
           重试
         </Button>
       ) : null}
       {status === 'conflict' && onOpenConflict !== undefined ? (
-        <Button testId="resolve-conflict-button" kind="primary" onClick={onOpenConflict}>
+        <Button testId="resolve-conflict-button" kind="primary" size="sm" onClick={onOpenConflict}>
           处理冲突
         </Button>
       ) : null}
-      <span className="status-meta">
+      <span className="status-meta status-meta-title">
         {title ?? fileName ?? ''}
         {selectionLabel ? ` · ${selectionLabel}` : ''}
       </span>

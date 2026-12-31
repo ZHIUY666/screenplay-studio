@@ -1,0 +1,64 @@
+/* 剧本回收站对话框：条目列表；类名前缀 script-trash-*。 */
+
+.script-trash-hint {
+  margin: 0;
+  padding: var(--ui-space-3);
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.script-trash-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.script-trash-item {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  background: var(--ui-color-raised);
+  border: 1px solid var(--ui-color-border);
+  border-radius: var(--ui-radius-sm);
+}
+
+.script-trash-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  min-width: 0;
+  flex: 1;
+}
+
+.script-trash-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text);
+}
+
+.script-trash-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  font-size: var(--ui-text-caption-size);
+  color: var(--ui-color-text-secondary);
+}
+
+.script-trash-item-status {
+  padding: 0 var(--ui-space-1);
+  border-radius: var(--ui-radius-xs);
+  background: var(--ui-color-hover);
+}
+
+.script-trash-item-status[data-recoverable='false'] {
+  color: var(--ui-color-text-disabled);
+}

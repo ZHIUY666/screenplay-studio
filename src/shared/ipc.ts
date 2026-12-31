@@ -41,6 +41,8 @@ import type {
   StoryboardSaveAsset,
   StoryboardSavePayload,
   TrashProjectPayload,
+  TrashedProjectSummary,
+  TrashedScriptSummary,
 } from './types';
 
 /**
@@ -55,9 +57,13 @@ export const IPC_CHANNELS = {
   projectRename: 'project:rename',
   projectTrash: 'project:trash',
   projectReveal: 'project:reveal',
+  projectListTrashed: 'project:list-trashed',
+  projectRestoreTrashed: 'project:restore-trashed',
   scriptList: 'script:list',
   scriptCreate: 'script:create',
   scriptDelete: 'script:delete',
+  scriptListTrashed: 'script:list-trashed',
+  scriptRestoreTrashed: 'script:restore-trashed',
   scriptRename: 'script:rename',
   scriptRead: 'script:read',
   scriptSave: 'script:save',
@@ -72,7 +78,7 @@ export const IPC_CHANNELS = {
   settingsGet: 'settings:get',
   settingsUpdate: 'settings:update',
   dialogChooseDirectory: 'dialog:choose-directory',
-  /** 选择并读取粗稿文件（txt/md/docx）；用户取消返回 null。 */
+  /** 选择并读取导入文件（txt/md/markdown/docx 粗稿或 screenplay 原生剧本）；用户取消返回 null。 */
   draftPick: 'draft:pick',
   storyboardRead: 'storyboard:read',
   storyboardSave: 'storyboard:save',
@@ -129,7 +135,15 @@ export interface IpcRequestMap {
   'project:rename': { readonly dir: string; readonly name: string; readonly traceId: string };
   'project:trash': { readonly dir: string; readonly traceId: string };
   'project:reveal': { readonly dir: string; readonly traceId: string };
+  'project:list-trashed': { readonly traceId: string };
+  'project:restore-trashed': { readonly trashedId: string; readonly traceId: string };
   'script:list': { readonly dir: string; readonly traceId: string };
+  'script:list-trashed': { readonly dir: string; readonly traceId: string };
+  'script:restore-trashed': {
+    readonly dir: string;
+    readonly trashName: string;
+    readonly traceId: string;
+  };
   'script:create': {
     readonly dir: string;
     readonly fileName: string;
@@ -324,7 +338,11 @@ export interface IpcResponseMap {
   'project:rename': ManagedProjectSummary;
   'project:trash': TrashProjectPayload;
   'project:reveal': null;
+  'project:list-trashed': readonly TrashedProjectSummary[];
+  'project:restore-trashed': ManagedProjectSummary;
   'script:list': readonly ScriptSummary[];
+  'script:list-trashed': readonly TrashedScriptSummary[];
+  'script:restore-trashed': ScriptSummary;
   'script:create': ScriptSummary;
   'script:delete': null;
   'script:rename': RenameScriptPayload;
@@ -412,9 +430,25 @@ export interface IpcContractMap {
     req: IpcRequestMap['project:reveal'];
     res: IpcResponseMap['project:reveal'];
   };
+  [IPC_CHANNELS.projectListTrashed]: {
+    req: IpcRequestMap['project:list-trashed'];
+    res: IpcResponseMap['project:list-trashed'];
+  };
+  [IPC_CHANNELS.projectRestoreTrashed]: {
+    req: IpcRequestMap['project:restore-trashed'];
+    res: IpcResponseMap['project:restore-trashed'];
+  };
   [IPC_CHANNELS.scriptList]: {
     req: IpcRequestMap['script:list'];
     res: IpcResponseMap['script:list'];
+  };
+  [IPC_CHANNELS.scriptListTrashed]: {
+    req: IpcRequestMap['script:list-trashed'];
+    res: IpcResponseMap['script:list-trashed'];
+  };
+  [IPC_CHANNELS.scriptRestoreTrashed]: {
+    req: IpcRequestMap['script:restore-trashed'];
+    res: IpcResponseMap['script:restore-trashed'];
   };
   [IPC_CHANNELS.scriptCreate]: {
     req: IpcRequestMap['script:create'];

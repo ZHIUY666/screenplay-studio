@@ -28,6 +28,8 @@ import type {
   StoryboardImportPayload,
   StoryboardSavePayload,
   TrashProjectPayload,
+  TrashedProjectSummary,
+  TrashedScriptSummary,
 } from '@shared/types';
 
 /** 记录到的调用：key 为方法路径，value 为每次调用的入参列表。 */
@@ -191,10 +193,30 @@ export interface FakeBridgeOverrides {
     readonly dir: string;
     readonly traceId: string;
   }) => IpcResponse<null> | Promise<IpcResponse<null>>;
+  readonly projectListTrashed?: (input: {
+    readonly traceId: string;
+  }) =>
+    | IpcResponse<readonly TrashedProjectSummary[]>
+    | Promise<IpcResponse<readonly TrashedProjectSummary[]>>;
+  readonly projectRestoreTrashed?: (input: {
+    readonly trashedId: string;
+    readonly traceId: string;
+  }) => IpcResponse<ManagedProjectSummary> | Promise<IpcResponse<ManagedProjectSummary>>;
   readonly scriptList?: (input: {
     readonly dir: string;
     readonly traceId: string;
   }) => IpcResponse<readonly ScriptSummary[]> | Promise<IpcResponse<readonly ScriptSummary[]>>;
+  readonly scriptListTrashed?: (input: {
+    readonly dir: string;
+    readonly traceId: string;
+  }) =>
+    | IpcResponse<readonly TrashedScriptSummary[]>
+    | Promise<IpcResponse<readonly TrashedScriptSummary[]>>;
+  readonly scriptRestoreTrashed?: (input: {
+    readonly dir: string;
+    readonly trashName: string;
+    readonly traceId: string;
+  }) => IpcResponse<ScriptSummary> | Promise<IpcResponse<ScriptSummary>>;
   readonly scriptCreate?: (input: {
     readonly dir: string;
     readonly fileName: string;
@@ -320,11 +342,38 @@ export function createFakeBridge(overrides: FakeBridgeOverrides = {}): {
         record('project.reveal', input);
         return overrides.projectReveal ? overrides.projectReveal(input) : OK(null);
       },
+      listTrashed: async (input) => {
+        record('project.listTrashed', input);
+        return overrides.projectListTrashed ? overrides.projectListTrashed(input) : OK([]);
+      },
+      restoreTrashed: async (input) => {
+        record('project.restoreTrashed', input);
+        return overrides.projectRestoreTrashed
+          ? overrides.projectRestoreTrashed(input)
+          : OK(fakeSummary('', '已恢复项目'));
+      },
     },
     script: {
       list: async (input) => {
         record('script.list', input);
         return overrides.scriptList ? overrides.scriptList(input) : OK([]);
+      },
+      listTrashed: async (input) => {
+        record('script.listTrashed', input);
+        return overrides.scriptListTrashed ? overrides.scriptListTrashed(input) : OK([]);
+      },
+      restoreTrashed: async (input) => {
+        record('script.restoreTrashed', input);
+        if (overrides.scriptRestoreTrashed) return overrides.scriptRestoreTrashed(input);
+        return OK({
+          fileName: 'restored.screenplay',
+          scriptId: 'sp_fake',
+          title: '已恢复剧本',
+          sizeBytes: 1,
+          modifiedAtMs: 0,
+          createdAtMs: 0,
+          parseOk: true,
+        });
       },
       create: async (input) => {
         record('script.create', input);

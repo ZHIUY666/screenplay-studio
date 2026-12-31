@@ -46,6 +46,9 @@
 | `project.rename_failed` | error | 项目重命名失败（含输入校验拒绝） |
 | `project.trashed` | info | 项目移入父目录 `.trash/` |
 | `project.trash_failed` | error | 项目删除（移入回收站）失败 |
+| `project.restored` | info | 项目从回收站恢复成功（带 `projectId`（若可解析）、`durationMs`） |
+| `project.restore_failed` | warn / error | 恢复项目失败，级别按 `levelForRepoError` 映射并带 `errorCode`；不含路径与项目名 |
+| `project.trash_list_failed` | warn / error | 列出项目回收站失败，级别按 `levelForRepoError` 映射并带 `errorCode`；不含路径 |
 | `project.reveal_failed` | error | 在系统文件管理器中显示项目失败 |
 | `project.registry_failed` | warn | 项目目录注册表刷新失败（best-effort，不影响打开/创建成功结果） |
 
@@ -59,6 +62,9 @@
 | `script.deleted` | info | 剧本移入回收站 |
 | `script.delete_rejected` | warn | 删除被输入校验拒绝 |
 | `script.delete_failed` | error | 删除失败 |
+| `script.restored` | info | 剧本从回收站恢复成功（带 `scriptId`（若可解析）、`durationMs`） |
+| `script.restore_failed` | warn / error | 恢复剧本失败，级别按 `levelForRepoError` 映射并带 `errorCode`；不含回收条目名、原文件名与目录 |
+| `script.trash_list_failed` | warn / error | 列出剧本回收站失败，级别按 `levelForRepoError` 映射并带 `errorCode`；不含目录与文件名 |
 | `script.renamed` | info | 剧本重命名成功 |
 | `script.rename_rejected` | warn | 重命名被输入校验拒绝 |
 | `script.rename_failed` | error | 重命名失败 |

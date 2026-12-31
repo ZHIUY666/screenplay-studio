@@ -17,7 +17,9 @@ export interface MainDraftPickerDeps {
 }
 
 const DIALOG_TITLE = '选择粗稿文件';
-const FILE_FILTERS = [{ name: '粗稿文件', extensions: ['txt', 'md', 'markdown', 'docx'] }];
+const FILE_FILTERS = [
+  { name: '粗稿文件', extensions: ['txt', 'md', 'markdown', 'docx', 'screenplay'] },
+];
 
 /** E2E 注入：预置粗稿文件路径；设置后跳过原生文件对话框。 */
 const ENV_PICK_DRAFT = 'SCREENPLAY_E2E_PICK_DRAFT';

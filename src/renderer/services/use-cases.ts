@@ -4,6 +4,10 @@ import { listProjects as listProjectsUseCase } from '@application/use-cases/proj
 import { renameProject as renameProjectUseCase } from '@application/use-cases/project/rename-project';
 import { trashProject as trashProjectUseCase } from '@application/use-cases/project/trash-project';
 import { revealProject as revealProjectUseCase } from '@application/use-cases/project/reveal-project';
+import { listTrashedProjects as listTrashedProjectsUseCase } from '@application/use-cases/project/list-trashed-projects';
+import { restoreTrashedProject as restoreTrashedProjectUseCase } from '@application/use-cases/project/restore-trashed-project';
+import { listTrashedScripts as listTrashedScriptsUseCase } from '@application/use-cases/script/list-trashed-scripts';
+import { restoreTrashedScript as restoreTrashedScriptUseCase } from '@application/use-cases/script/restore-trashed-script';
 import { listScripts as listScriptsUseCase } from '@application/use-cases/project/list-scripts';
 import { createScript as createScriptUseCase } from '@application/use-cases/project/create-script';
 import { deleteScript as deleteScriptUseCase } from '@application/use-cases/project/delete-script';
@@ -77,6 +81,8 @@ import type {
   StoryboardSaveAsset,
   StoryboardSavePayload,
   TrashProjectPayload,
+  TrashedProjectSummary,
+  TrashedScriptSummary,
 } from '@shared/types';
 
 /**
@@ -90,7 +96,11 @@ export interface UseCases {
   renameProject(input: { dir: string; name: string }): Promise<Result<ManagedProjectSummary>>;
   trashProject(input: { dir: string }): Promise<Result<TrashProjectPayload>>;
   revealProject(input: { dir: string }): Promise<Result<null>>;
+  listTrashedProjects(): Promise<Result<readonly TrashedProjectSummary[]>>;
+  restoreTrashedProject(input: { trashedId: string }): Promise<Result<ManagedProjectSummary>>;
   listScripts(dir: string): Promise<Result<readonly ScriptSummary[]>>;
+  listTrashedScripts(dir: string): Promise<Result<readonly TrashedScriptSummary[]>>;
+  restoreTrashedScript(input: { dir: string; trashName: string }): Promise<Result<ScriptSummary>>;
   createScript(input: {
     dir: string;
     title: string;
@@ -257,9 +267,25 @@ export function bindUseCases(deps: UseCaseDeps): UseCases {
       const traceId = ids.nextTraceId();
       return revealProjectUseCase({ dir, traceId }, projectDeps);
     },
+    async listTrashedProjects() {
+      const traceId = ids.nextTraceId();
+      return listTrashedProjectsUseCase({ traceId }, projectDeps);
+    },
+    async restoreTrashedProject({ trashedId }) {
+      const traceId = ids.nextTraceId();
+      return restoreTrashedProjectUseCase({ trashedId, traceId }, projectDeps);
+    },
     async listScripts(dir) {
       const traceId = ids.nextTraceId();
       return listScriptsUseCase({ dir, traceId }, { projects, logger });
+    },
+    async listTrashedScripts(dir) {
+      const traceId = ids.nextTraceId();
+      return listTrashedScriptsUseCase({ dir, traceId }, { projects, logger });
+    },
+    async restoreTrashedScript({ dir, trashName }) {
+      const traceId = ids.nextTraceId();
+      return restoreTrashedScriptUseCase({ dir, trashName, traceId }, { projects, logger });
     },
     async createScript({ dir, title, fileName }) {
       const traceId = ids.nextTraceId();

@@ -70,16 +70,35 @@
   min-width: 0;
 }
 
-/* 顶栏内保存状态：圆点 + 文本，不再占整条状态栏。 */
-.ws-topbar-actions .status-bar {
+/* 底栏内保存状态：圆点 + 文本 + 文档摘要，紧凑嵌入 28px 状态栏。 */
+.editor-status-bar .status-bar {
   display: flex;
   align-items: center;
   gap: var(--ui-space-2);
+  min-width: 0;
   padding: 0;
   background: transparent;
   border: none;
-  font-size: var(--ui-text-body-sm-size);
+  font-size: var(--ui-text-caption-size);
   color: var(--ui-color-text-secondary);
+  white-space: nowrap;
+}
+
+.editor-status-bar .status-bar .status-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-status-bar .status-bar .status-meta-title {
+  color: var(--ui-color-text);
+  min-width: 40px;
+}
+
+.editor-status-bar .status-bar .btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: var(--ui-text-caption-size);
 }
 
 .status-dot {
@@ -534,6 +553,16 @@
 }
 
 .editor-status-bar-left {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.editor-status-bar-label {
+  flex-shrink: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -543,6 +572,7 @@
   display: flex;
   align-items: center;
   gap: var(--ui-space-3);
+  flex-shrink: 0;
 }
 
 .editor-status-bar-spec {
@@ -920,12 +950,17 @@
 [data-focus-mode='true'] .ws-sidebar,
 [data-focus-mode='true'] .ws-breadcrumb,
 [data-focus-mode='true'] .preview-area,
-[data-focus-mode='true'] .ws-scene-nav,
-[data-focus-mode='true'] .editor-status-bar {
+[data-focus-mode='true'] .ws-scene-nav {
   display: none;
 }
 
-[data-focus-mode='true'] .ws-topbar-actions > :not(.status-bar) {
+[data-focus-mode='true'] .ws-topbar-actions {
+  display: none;
+}
+
+/* 专注模式保留底栏的保存状态与文档摘要，隐藏其余操作。 */
+[data-focus-mode='true'] .editor-status-bar-label,
+[data-focus-mode='true'] .editor-status-bar-right {
   display: none;
 }
 

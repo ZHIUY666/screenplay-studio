@@ -1414,4 +1414,196 @@ describe('FsProjectRepository', () => {
       if (!missingAuto.ok) expect(missingAuto.error.code).toBe('FS_NOT_FOUND');
     });
   });
+
+  describe('剧本回收站：listTrashedScripts / restoreTrashedScript', () => {
+    it('删除剧本后列出条目：原名/大小/可恢复，按删除时间倒序', async () => {
+      const h = await harness();
+      const projectDir = await createSampleProject(h);
+      await h.repo.createScript({
+        dir: projectDir,
+        fileName: 'a.screenplay',
+        text: '甲内容',
+        traceId: 'tr-trash',
+      });
+      await h.repo.createScript({
+        dir: projectDir,
+        fileName: 'b.screenplay',
+        text: '乙',
+        traceId: 'tr-trash',
+      });
+      await h.repo.deleteScript({ dir: projectDir, fileName: 'a.screenplay', traceId: 'tr-trash' });
+      await h.repo.deleteScript({ dir: projectDir, fileName: 'b.screenplay', traceId: 'tr-trash' });
+
+      const listed = await h.repo.listTrashedScripts({ dir: projectDir, traceId: 'tr-trash' });
+      expect(listed.ok).toBe(true);
+      if (!listed.ok) return;
+      expect(listed.value).toHaveLength(2);
+      const byName = Object.fromEntries(listed.value.map((s) => [s.originalFileName, s]));
+      expect(byName['a.screenplay']?.recoverable).toBe(true);
+      expect(byName['a.screenplay']?.sizeBytes).toBeGreaterThan(0);
+      expect(byName['b.screenplay']?.deletedAtMs).toBeGreaterThanOrEqual(
+        byName['a.screenplay']!.deletedAtMs,
+      );
+      expect(listed.value[0]!.trashName.endsWith('__b.screenplay')).toBe(true);
+    });
+
+    it('恢复：内容可读、listScripts 可见，摘要文件名与解析正确', async () => {
+      const h = await harness();
+      const projectDir = await createSampleProject(h);
+      await h.repo.createScript({
+        dir: projectDir,
+        fileName: 'ep-01.screenplay',
+        text: SAMPLE_SCREENPLAY,
+        traceId: 'tr-trash',
+      });
+      await h.repo.deleteScript({ dir: projectDir, fileName: 'ep-01.screenplay', traceId: 'tr-trash' });
+
+      const listed = await h.repo.listTrashedScripts({ dir: projectDir, traceId: 'tr-trash' });
+      expect(listed.ok).toBe(true);
+      if (!listed.ok) return;
+      const entry = listed.value[0]!;
+      expect(entry.originalFileName).toBe('ep-01.screenplay');
+
+      const restored = await h.repo.restoreTrashedScript({
+        dir: projectDir,
+        trashName: entry.trashName,
+        traceId: 'tr-trash',
+      });
+      expect(restored.ok).toBe(true);
+      if (!restored.ok) return;
+      expect(restored.value.fileName).toBe('ep-01.screenplay');
+      expect(restored.value.parseOk).toBe(true);
+
+      const scripts = await h.repo.listScripts({ dir: projectDir, traceId: 'tr-trash' });
+      expect(scripts.ok).toBe(true);
+      if (!scripts.ok) return;
+      expect(scripts.value.map((s) => s.fileName)).toContain('ep-01.screenplay');
+
+      const read = await h.repo.readScript({
+        dir: projectDir,
+        fileName: 'ep-01.screenplay',
+        traceId: 'tr-trash',
+      });
+      expect(read.ok).toBe(true);
+      if (read.ok) expect(read.value.text).toBe(SAMPLE_SCREENPLAY);
+    });
+
+    it('同名冲突：自动 -恢复 / -恢复-2，不覆盖现有文件', async () => {
+      const h = await harness();
+      const projectDir = await createSampleProject(h);
+      await h.repo.createScript({
+        dir: projectDir,
+        fileName: 'night.screenplay',
+        text: '现存版本',
+        traceId: 'tr-trash',
+      });
+      const trashDir = path.join(projectDir, TRASH_DIR_NAME);
+      await mkdir(trashDir, { recursive: true });
+      await writeFile(path.join(trashDir, 'stamp1__night.screenplay'), '被删版本一', 'utf8');
+      await writeFile(path.join(trashDir, 'stamp2-1__night.screenplay'), '被删版本二', 'utf8');
+
+      const first = await h.repo.restoreTrashedScript({
+        dir: projectDir,
+        trashName: 'stamp1__night.screenplay',
+        traceId: 'tr-trash',
+      });
+      expect(first.ok).toBe(true);
+      if (!first.ok) return;
+      expect(first.value.fileName).toBe('night-恢复.screenplay');
+
+      const second = await h.repo.restoreTrashedScript({
+        dir: projectDir,
+        trashName: 'stamp2-1__night.screenplay',
+        traceId: 'tr-trash',
+      });
+      expect(second.ok).toBe(true);
+      if (!second.ok) return;
+      expect(second.value.fileName).toBe('night-恢复-2.screenplay');
+
+      const scriptsDir = path.join(projectDir, SCRIPTS_DIR_NAME);
+      expect(await readFile(path.join(scriptsDir, 'night.screenplay'), 'utf8')).toBe('现存版本');
+      expect(await readFile(path.join(scriptsDir, 'night-恢复.screenplay'), 'utf8')).toBe('被删版本一');
+      expect(await readFile(path.join(scriptsDir, 'night-恢复-2.screenplay'), 'utf8')).toBe(
+        '被删版本二',
+      );
+    });
+
+    it('忽略子目录、非剧本文件与非法条目名', async () => {
+      const h = await harness();
+      const projectDir = await createSampleProject(h);
+      const trashDir = path.join(projectDir, TRASH_DIR_NAME);
+      await mkdir(path.join(trashDir, 'subdir'), { recursive: true });
+      await writeFile(path.join(trashDir, 'notes.txt'), '说明', 'utf8');
+      await writeFile(path.join(trashDir, 'bad!__x.screenplay'), '非法前缀', 'utf8');
+      await writeFile(path.join(trashDir, 'autosave.screenplay'), '无分隔符', 'utf8');
+
+      const listed = await h.repo.listTrashedScripts({ dir: projectDir, traceId: 'tr-trash' });
+      expect(listed.ok).toBe(true);
+      if (!listed.ok) return;
+      expect(listed.value).toHaveLength(0);
+    });
+
+    it('stamp 无法解码时 deletedAtMs 回退条目 mtimeMs', async () => {
+      const h = await harness();
+      const projectDir = await createSampleProject(h);
+      const trashDir = path.join(projectDir, TRASH_DIR_NAME);
+      await mkdir(trashDir, { recursive: true });
+      const legacyName = '0__legacy.screenplay';
+      await writeFile(path.join(trashDir, legacyName), '旧条目', 'utf8');
+      const legacyMs = 1_600_000_000_000;
+      utimesSync(path.join(trashDir, legacyName), new Date(legacyMs), new Date(legacyMs));
+
+      const listed = await h.repo.listTrashedScripts({ dir: projectDir, traceId: 'tr-trash' });
+      expect(listed.ok).toBe(true);
+      if (!listed.ok) return;
+      expect(listed.value).toHaveLength(1);
+      expect(listed.value[0]!.deletedAtMs).toBe(legacyMs);
+    });
+
+    it('恢复缺失 / 非法条目返回明确错误，且不破坏现有条目', async () => {
+      const h = await harness();
+      const projectDir = await createSampleProject(h);
+      await h.repo.createScript({
+        dir: projectDir,
+        fileName: 'keep.screenplay',
+        text: '保留',
+        traceId: 'tr-trash',
+      });
+      const trashDir = path.join(projectDir, TRASH_DIR_NAME);
+      await mkdir(trashDir, { recursive: true });
+      await writeFile(path.join(trashDir, 'stamp__ghost.screenplay'), '幽灵', 'utf8');
+
+      const missing = await h.repo.restoreTrashedScript({
+        dir: projectDir,
+        trashName: 'stamp__ghost-2.screenplay',
+        traceId: 'tr-trash',
+      });
+      expect(missing.ok).toBe(false);
+      if (!missing.ok) expect(missing.error.code).toBe('FS_NOT_FOUND');
+
+      const traversal = await h.repo.restoreTrashedScript({
+        dir: projectDir,
+        trashName: '../escape.screenplay',
+        traceId: 'tr-trash',
+      });
+      expect(traversal.ok).toBe(false);
+      if (!traversal.ok) expect(traversal.error.code).toBe('FS_INVALID_PATH');
+
+      // 现有剧本与未恢复条目均未被破坏。
+      const scripts = await h.repo.listScripts({ dir: projectDir, traceId: 'tr-trash' });
+      expect(scripts.ok).toBe(true);
+      if (scripts.ok) expect(scripts.value.map((s) => s.fileName)).toEqual(['keep.screenplay']);
+      expect(await readFile(path.join(trashDir, 'stamp__ghost.screenplay'), 'utf8')).toBe('幽灵');
+    });
+
+    it('项目目录不存在时 .trash 列表返回空', async () => {
+      const h = await harness();
+      const listed = await h.repo.listTrashedScripts({
+        dir: path.join(h.dir, 'no-such-project'),
+        traceId: 'tr-trash',
+      });
+      expect(listed.ok).toBe(true);
+      if (listed.ok) expect(listed.value).toEqual([]);
+    });
+  });
 });

@@ -347,12 +347,18 @@ blockquote {
   gap: var(--ui-space-4);
   width: var(--ui-size-dialog-confirm-width);
   max-width: 100%;
+  max-height: calc(100vh - 48px);
   padding: var(--ui-space-6);
   background: var(--ui-color-raised);
   border: 1px solid var(--ui-color-border);
   border-radius: var(--ui-radius-lg);
   box-shadow: var(--ui-shadow-dialog);
   z-index: var(--ui-z-dialog);
+}
+
+.dialog-header,
+.dialog-footer {
+  flex-shrink: 0;
 }
 
 .dialog[data-size="form"] {
@@ -376,6 +382,8 @@ blockquote {
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-3);
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .dialog-footer {

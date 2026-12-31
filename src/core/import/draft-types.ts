@@ -2,9 +2,10 @@ import type { ElementKind } from '../model/element';
 
 /**
  * 粗稿来源格式。`docx` 由主进程先解压提取为纯文本后再传入解析器，
- * 解析器内部对 `docx` 与 `txt` 采用同一套纯文本规则。
+ * 解析器内部对 `docx` 与 `txt` 采用同一套纯文本规则；
+ * `screenplay` 为原生 `.screenplay`，由专用转换模块交给原生解析器处理。
  */
-export type DraftSourceFormat = 'txt' | 'md' | 'docx';
+export type DraftSourceFormat = 'txt' | 'md' | 'docx' | 'screenplay';
 
 /**
  * 粗稿解析产出的单个草稿元素。`kind` 为六类领域元素之一；

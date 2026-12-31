@@ -58,8 +58,23 @@ function defaultUseCases(bridge: ScreenplayBridge): UseCases {
     async revealProject({ dir }) {
       return unwrapIpcResponse(await bridge.project.reveal({ dir, traceId: TRACE }), TRACE);
     },
+    async listTrashedProjects() {
+      return unwrapIpcResponse(await bridge.project.listTrashed({ traceId: TRACE }), TRACE);
+    },
+    async restoreTrashedProject({ trashedId }) {
+      return unwrapIpcResponse(await bridge.project.restoreTrashed({ trashedId, traceId: TRACE }), TRACE);
+    },
     async listScripts(dir) {
       return unwrapIpcResponse(await bridge.script.list({ dir, traceId: TRACE }), TRACE);
+    },
+    async listTrashedScripts(dir) {
+      return unwrapIpcResponse(await bridge.script.listTrashed({ dir, traceId: TRACE }), TRACE);
+    },
+    async restoreTrashedScript({ dir, trashName }) {
+      return unwrapIpcResponse(
+        await bridge.script.restoreTrashed({ dir, trashName, traceId: TRACE }),
+        TRACE,
+      );
     },
     async createScript({ dir, fileName, title: _title }) {
       const resp = await bridge.script.create({ dir, fileName, text: '', traceId: TRACE });

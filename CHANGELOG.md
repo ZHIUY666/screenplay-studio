@@ -2,6 +2,70 @@
 
 本项目变更记录面向用户。格式参考 Keep a Changelog；版本号遵循语义化版本。
 
+## [Unreleased] - 分镜 Delete 删除快捷键
+
+### Added
+
+- **分镜表 Delete 删除快捷键**：非输入控件、无修饰键、无打开的模态对话框且分镜未锁定时，按 `Delete` 优先删除多选集合，否则删除当前单选镜头；无选中行不触发、不拦截原生行为。复用既有 `removeShots` / `deleteShots` 与统一 `persist`（撤销历史 / 重做 / 自动保存），删除后单选 / 多选 / 编辑态自动清理，可一步 Ctrl+Z 撤销。
+  - 守卫：焦点在 `input/textarea/select/contentEditable` 内不触发；导入 / 版本 / 拆镜对话框、`locked` 锁定期间不触发；壳层插件对话框按 `[role="dialog"]` / `[aria-modal="true"]` 兜底拦截；`Ctrl/Cmd/Alt/Shift + Delete` 等修饰键组合不触发。
+  - 可发现性：批量工具条提示「Delete 删除所选」，批量删除按钮与编辑面板删除按钮补充 `title` 快捷键说明；`StoryboardWorkbench` 新增可选 `locked` prop，由 `StoryboardPage` 传入。
+
+### Tests
+
+- 组件：`tests/component/app/storyboard-workbench.test.tsx` 新增 Delete 快捷键 9 例（单选删除、多选删除、多选优先于单选、输入框聚焦不触发、无选中不触发、模态对话框不触发、锁定不触发、修饰键组合不触发、撤销恢复）。
+- E2E：`tests/e2e/storyboard.spec.ts` 新增 3 例（单选删除并落盘 + Ctrl+Z 撤销恢复、多选批量删除、输入框内不删除）。
+
+### Docs
+
+- 更新 `docs/spec/storyboard.md`（批量条提示与 Delete 快捷键守卫约定、测试覆盖）、`CHANGELOG.md`。
+
+## [Unreleased] - 回收站恢复 + 原生 `.screenplay` 导入
+
+### Added
+
+- **应用内回收站（项目）**：首页标题区新增「回收站」入口（`trash-button`）与 `project-trash-dialog`，展示已删除项目名称、删除时间与可恢复状态，支持加载/错误重试/空态/禁用不可恢复项/恢复/关闭；恢复成功 toast「已恢复项目」并刷新回收站与首页项目列表（对话框保持打开）。
+  - 删除项目保留现有移入父目录 `.trash/<文件夹名>-<stamp>[-counter]` 与移出 `projects.json` 的行为，同时在 `<userData>/trash-index.json`（`schemaVersion: 1`、原子写、串行队列、损坏回退空表）记录 `{id,parentDir,trashName,originalDir,name,deletedAtMs}`；不写项目内文件。兼容历史未索引 `.trash` 条目（按父目录扫描 + `project.json` 推断，`legacy_*` id），损坏/缺失条目显示不可恢复或忽略。
+  - 恢复 `project:restore-trashed`：校验 `.trash` 内路径与 `originalDir` 为父目录直接子目录；原目录不存在直接移回，冲突自动生成 `<原文件夹名>-恢复` / `-恢复-2`… 不覆盖；移动回父目录后重新注册项目注册表、移除索引条目并返回摘要；失败回滚且不丢条目。
+- **应用内回收站（剧本）**：剧本编辑台侧栏底部新增「回收站」按钮（`script-trash-button`）与 `script-trash-dialog`，列出当前项目 `.trash` 中安全 `.screenplay` 条目（原文件名、删除时间、大小、可恢复状态），支持加载/错误重试/空态/恢复/关闭；恢复成功 toast「已恢复剧本」，刷新回收站与侧栏列表，**不切换当前文档、不触发离开保护**，不干扰未保存编辑。
+  - 仓库新增 `listTrashedScripts` / `restoreTrashedScript`：解析 `<stamp>[-counter]__<原文件名>`（stamp base36 可解码则用作删除时间，否则回退 mtime），忽略非法/越界/非 `.screenplay`/目录条目，按删除时间降序、原文件名升序、条目名升序排列；恢复回 `scripts/`，同名冲突自动 `<base>-恢复.screenplay` / `-恢复-2.screenplay`… 不覆盖，返回恢复后的 `ScriptSummary`。
+- **回收站 IPC/用例/日志**：新增 `project:list-trashed`、`project:restore-trashed`、`script:list-trashed`、`script:restore-trashed` 4 个 Zod `strictObject` 通道、preload 命名方法、应用用例与 fake 同步；新增脱敏日志事件 `project.restored`、`project.restore_failed`、`project.trash_list_failed`、`script.restored`、`script.restore_failed`、`script.trash_list_failed`（不记录路径、回收目录名、原文件名、标题或正文）。
+- **原生 `.screenplay` 导入**：导入文件对话框白名单加入 `.screenplay`（保留 `.txt` / `.md` / `.markdown` / `.docx`，大小写不敏感）；`parseDraftFile` 对 `.screenplay` 沿用编码探测与 2 MB 大小限制并回传 `format: 'screenplay'`；渲染层识别后经核心 `convertScreenplayToDraft`（`parseScreenplay`）解析并转换为现有 `ImportDraftDialog` 预览数据（保留标题、元素类型/文本/顺序、统计与文件信息，来源标签「纸游剧本（.screenplay）」）；解析失败弹出可读错误且不回退粗稿解析；确认仍走既有 `importDraft` 落盘为项目内唯一命名新剧本并打开，原粗稿路径不变。
+
+### Tests
+
+- 单元：`tests/unit/core/trash/trash-names.test.ts`（回收条目名解析）、`tests/unit/main/project-trash-index.test.ts`（索引原子写/串行/损坏回退/非法条目过滤）、`tests/unit/application/project/trash-recovery.test.ts`（回收站用例与脱敏日志）、`tests/unit/core/import/screenplay-draft.test.ts`（原生预览转换成功/失败）、`tests/unit/main/draft-file.test.ts`（`.screenplay` 大小写不敏感/编码/大小上限）。
+- 集成：`tests/integration/project-trash.test.ts`（删项目→索引→列表→恢复/冲突改名/历史条目/损坏项/路径越界）、`tests/integration/fs-project-catalog.test.ts` 回归、`tests/integration/fs-project-repository.test.ts`（删剧本→列表→恢复/同名冲突/非法条目）、`tests/integration/ipc-contract.test.ts`（4 个新通道合法/非法载荷与端口路由）。
+- 组件：`tests/component/app/project-trash.test.tsx`（首页回收站空态/列表/恢复/错误重试/不可恢复/关闭）、`tests/component/app/script-trash-dialog.test.tsx`（编辑台回收站空态/列表/恢复刷新且不切换文档/错误）、`tests/component/app/import-draft-dialog.test.tsx`、`workspace-import-draft.test.tsx`（原生标签与弹窗流程）。
+- E2E：`tests/e2e/project-trash.spec.ts`（删除项目→首页回收站恢复→卡片可见可打开）、`tests/e2e/script-trash.spec.ts`（删除剧本→侧栏回收站恢复→回列表可打开且不切换当前文档）、`tests/e2e/import-draft.spec.ts`（新增 `.screenplay` 原生导入 + 原粗稿 3 例回归）。
+- 全量 `npm run verify`：typecheck + lint + Vitest **153 文件 / 1407 用例**通过（lint 0 error，仅 2 条既存 `agent-panel` 告警）；`npm run build` 成功；全量 Playwright E2E **69 条**全部通过（3.7m，含新增项目回收站 1 条、剧本回收站 1 条、原生 `.screenplay` 导入 1 条及原粗稿 3 条回归）。
+
+### Docs
+
+- 新增 `docs/development/trash-recovery-design.md`、`docs/spec/trash.md`；更新 `docs/spec/draft-import.md`（§12 原生 `.screenplay` 导入）、`docs/architecture/overview.md`、`docs/ops/observability.md`（6 个事件与隐私边界）、`docs/product/scope-and-acceptance.md`（验收 26/27）、`docs/development/implementation-parts.md`（§N）、`README.md`、`CHANGELOG.md`。
+
+> 验收：`npm run verify`（typecheck + eslint + Vitest 153 文件 / 1407 用例）全绿；`npm run build` 成功（renderer / main+preload / MCP 三产物）；全量 Playwright E2E 69 条全部通过（3.7m）。不执行 `git commit` 与 `npm run pack:win`；不新增 npm 依赖；不改 Gold 样例、`.screenplay`/`.storyboard` 数据格式、MCP/Agent 契约与插件逻辑。
+
+## [Unreleased] - 分镜创作台侧栏：收起 / 展开与拖拽调宽
+
+### Added
+
+- **分镜创作台侧栏折叠与拖拽调宽**：顶栏左侧新增侧栏开关（`IconButton` + `PanelLeftIcon`，testId `sb-sidebar-toggle-button`），收起后侧栏宽 0、拖拽条隐藏、主工作区占满；展开恢复上次宽度；折叠偏好持久化到 `screenplay.sidebarCollapsed`（与剧本编辑台共享策略，重新挂载恢复）。
+- **鼠标拖拽调整侧栏宽度**：侧栏右缘 4px 分隔条（`sb-sidebar-resizer`，`role="separator"`、`aria-orientation="vertical"`、`aria-valuemin/max/now`、可 Tab 聚焦），hover / focus-visible 显示 accent 竖线，`cursor: col-resize`；默认 248px，区间 200–420px 并夹取；拖拽时直接更新根节点 CSS 变量与 `aria-valuenow`，不逐帧触发 React 重渲染，锁定 `col-resize` 光标与禁止文本选中，松开后提交状态并持久化到 `screenplay.storyboardSidebarWidth`；支持 `ArrowLeft / ArrowRight`（8px）、`Home`（最小）、`End`（最大）键盘调整。
+- **窄屏抽屉兼容**：窗口 `< 1180px` 默认收起，展开为左侧 fixed 浮层抽屉 + `--ui-color-overlay` 遮罩（`sb-sidebar-overlay`），点击遮罩或切换剧本后收起；窄屏不显示拖拽条，窗口跨阈值时通过 resize 监听同步抽屉状态。
+- **共享侧栏偏好模块**：新增 `src/renderer/features/sidebar/sidebar-preferences.ts` 与 `use-sidebar-layout.ts`；剧本编辑台改为复用共享折叠偏好常量/读写（行为不变）。侧栏内剧本列表与场次列表在宽度变化/收起展开后保持滚动与单行省略布局。
+
+### Tests
+
+- 组件：`tests/component/app/storyboard-sidebar.test.tsx`（7 用例：宽屏收起展开与持久化 / 重挂载恢复、收起后分隔条移除、窄屏默认收起 + 抽屉遮罩 / 点击遮罩收起、列表存在、分隔条无障碍属性、拖拽夹取到 200/420 并持久化 / 重挂载恢复、键盘调整）。
+- E2E：`tests/e2e/storyboard-sidebar.spec.ts`（2 条：收起 / 展开、宽度归零与主区占满、分隔条显隐、偏好写入 localStorage；拖拽调宽夹取到 200px 并持久化）；`tests/e2e/storyboard.spec.ts` 22 条回归通过。
+- 全量 `npm run verify`：typecheck + lint + Vitest **146 文件 / 1334 用例**通过；`npm run build` 成功；全量 Playwright E2E **66 条**通过。
+
+### Docs
+
+- 更新 `docs/ui/ui-design-system.md`（§4.1 尺寸表、§4.3 侧栏折叠偏好、§4.3.1 分镜创作台侧栏规范、§4.8 响应式）、`docs/product/scope-and-acceptance.md`（验收 25）与 `CHANGELOG.md`。
+
+> 验收：`npm run verify`（typecheck + eslint + Vitest 146 文件 / 1334 用例）全绿；`npm run build` 成功（renderer / main+preload / MCP 三产物）；全量 Playwright E2E 66 条全部通过（含新增分镜侧栏 2 条与既有分镜 22 条回归）。本轮不改 Gold 样例、`.screenplay`/`.storyboard` 数据格式、MCP/Agent 契约与插件逻辑；未新增 npm 依赖；未执行 `git commit` 与 `npm run pack:win`。
+
 ## [Unreleased] - 插件系统 Phase 0–2：本地受控扩展 + 报告安全视图 + Agent 技能/只读工具
 
 ### Added

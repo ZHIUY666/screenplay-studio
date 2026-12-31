@@ -13,6 +13,8 @@ import type {
   DeleteVersionRepoInput,
   ListBackupsRepoInput,
   ListScriptsRepoInput,
+  ListTrashedScriptsRepoInput,
+  RestoreTrashedScriptRepoInput,
   OpenProjectRepoInput,
   ProjectRepository,
   ReadBackupRepoInput,
@@ -43,6 +45,8 @@ import type {
   StoryboardSaveAsset,
   StoryboardSavePayload,
   TrashProjectPayload,
+  TrashedProjectSummary,
+  TrashedScriptSummary,
 } from '@shared/types';
 import { err, ok } from '@shared/types';
 import type { Screenplay } from '@core/model/screenplay';
@@ -138,6 +142,10 @@ export class FakeProjectRepository implements ProjectRepository {
     createProject?: (input: CreateProjectRepoInput) => Promise<Result<OpenedProject>>;
     openProject?: (input: OpenProjectRepoInput) => Promise<Result<OpenedProject>>;
     listScripts?: (input: ListScriptsRepoInput) => Promise<Result<readonly ScriptSummary[]>>;
+    listTrashedScripts?: (
+      input: ListTrashedScriptsRepoInput,
+    ) => Promise<Result<readonly TrashedScriptSummary[]>>;
+    restoreTrashedScript?: (input: RestoreTrashedScriptRepoInput) => Promise<Result<ScriptSummary>>;
     createScript?: (input: CreateScriptRepoInput) => Promise<Result<ScriptSummary>>;
     deleteScript?: (input: DeleteScriptRepoInput) => Promise<Result<null>>;
     renameScript?: (input: RenameScriptRepoInput) => Promise<Result<RenameScriptRepoResult>>;
@@ -166,6 +174,16 @@ export class FakeProjectRepository implements ProjectRepository {
 
   listScripts(input: ListScriptsRepoInput): Promise<Result<readonly ScriptSummary[]>> {
     return this.dispatch('listScripts', input, () => ok([]));
+  }
+
+  listTrashedScripts(
+    input: ListTrashedScriptsRepoInput,
+  ): Promise<Result<readonly TrashedScriptSummary[]>> {
+    return this.dispatch('listTrashedScripts', input, () => ok([]));
+  }
+
+  restoreTrashedScript(input: RestoreTrashedScriptRepoInput): Promise<Result<ScriptSummary>> {
+    return this.dispatch('restoreTrashedScript', input, () => ok(cannedSummary(input.trashName)));
   }
 
   createScript(input: CreateScriptRepoInput): Promise<Result<ScriptSummary>> {
@@ -557,6 +575,8 @@ export class FakeProjectCatalog implements ProjectCatalog {
   renameProjectResult: Result<ManagedProjectSummary> = ok(cannedManagedSummary('renamed'));
   trashProjectResult: Result<TrashProjectPayload> = ok({ trashed: true });
   revealProjectResult: Result<null> = ok(null);
+  listTrashedProjectsResult: Result<readonly TrashedProjectSummary[]> = ok([]);
+  restoreTrashedProjectResult: Result<ManagedProjectSummary> = ok(cannedManagedSummary());
 
   private track(method: string, input: unknown): void {
     this.calls.push({ method, input });
@@ -595,6 +615,21 @@ export class FakeProjectCatalog implements ProjectCatalog {
   async revealProject(input: { readonly dir: string; readonly traceId: string }): Promise<Result<null>> {
     this.track('revealProject', input);
     return this.revealProjectResult;
+  }
+
+  async listTrashedProjects(input: {
+    readonly traceId: string;
+  }): Promise<Result<readonly TrashedProjectSummary[]>> {
+    this.track('listTrashedProjects', input);
+    return this.listTrashedProjectsResult;
+  }
+
+  async restoreTrashedProject(input: {
+    readonly trashedId: string;
+    readonly traceId: string;
+  }): Promise<Result<ManagedProjectSummary>> {
+    this.track('restoreTrashedProject', input);
+    return this.restoreTrashedProjectResult;
   }
 }
 

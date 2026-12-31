@@ -34,6 +34,8 @@ import type {
   StoryboardSaveAsset,
   StoryboardSavePayload,
   TrashProjectPayload,
+  TrashedProjectSummary,
+  TrashedScriptSummary,
 } from './types';
 import type {
   PluginConfigPatch,
@@ -64,9 +66,20 @@ export interface ScreenplayBridge {
     }): Promise<IpcResponse<ManagedProjectSummary>>;
     trash(input: { dir: string; traceId: string }): Promise<IpcResponse<TrashProjectPayload>>;
     reveal(input: { dir: string; traceId: string }): Promise<IpcResponse<null>>;
+    listTrashed(input: { traceId: string }): Promise<IpcResponse<readonly TrashedProjectSummary[]>>;
+    restoreTrashed(input: {
+      trashedId: string;
+      traceId: string;
+    }): Promise<IpcResponse<ManagedProjectSummary>>;
   };
   readonly script: {
     list(input: { dir: string; traceId: string }): Promise<IpcResponse<readonly ScriptSummary[]>>;
+    listTrashed(input: { dir: string; traceId: string }): Promise<IpcResponse<readonly TrashedScriptSummary[]>>;
+    restoreTrashed(input: {
+      dir: string;
+      trashName: string;
+      traceId: string;
+    }): Promise<IpcResponse<ScriptSummary>>;
     create(input: {
       dir: string;
       fileName: string;

@@ -21,9 +21,10 @@
 端到端链路：
 
 ```text
-用户选择粗稿文件（txt / md / docx）
-  → 主进程读取字节、编码探测、二进制拦截、DOCX 解压提取纯文本
-  → core 纯解析器 parseRoughDraft 产出 DraftElement[] + stats + issues + suggestedTitle
+用户选择导入文件（txt / md / markdown / docx 粗稿，或 .screenplay 原生剧本）
+  → 主进程读取字节、编码探测、二进制拦截、DOCX 解压提取纯文本（.screenplay 按文本解码，format:'screenplay'）
+  → 粗稿：core parseRoughDraft 产出 DraftElement[] + stats + issues + suggestedTitle
+    / 原生 .screenplay：core convertScreenplayToDraft → parseScreenplay 产出同形预览数据（失败给出可读错误，不回退粗稿解析）
   → 渲染层预览对话框：逐项核对类型、可改类型、可丢弃、低置信度高亮
   → application 用例构造 Screenplay（注入 id）→ 不变量校验 → 序列化落盘
   → 刷新列表并自动打开新剧本
@@ -245,8 +246,8 @@ export function parseRoughDraft(
 
 | 项 | 规则 |
 | --- | --- |
-| 扩展名白名单 | `.txt`、`.md`、`.markdown`、`.docx` |
-| 文本大小上限 | `.txt` / `.md` / `.markdown` 不超过 2 MB |
+| 扩展名白名单 | `.txt`、`.md`、`.markdown`、`.docx`、`.screenplay`（大小写不敏感） |
+| 文本大小上限 | `.txt` / `.md` / `.markdown` / `.screenplay` 不超过 2 MB |
 | DOCX 大小上限 | `.docx` 不超过 10 MB |
 | 越界 | 超过上限返回 `IMPORT_FILE_TOO_LARGE` |
 | 扩展名不在白名单 | 返回 `IMPORT_UNSUPPORTED_FORMAT` |
@@ -330,3 +331,12 @@ core 单元测试位于 `tests/unit/core/import/`，覆盖：
 - `DraftEnhancer` 类型可从入口导入并满足接口形状。
 
 验收要点：标准中英剧本格式可直接产出可用初稿；自由格式误判可在预览层改类型/丢弃；解析器本身无 IO、无网络、无随机与时间依赖。
+
+## 12. 原生 `.screenplay` 导入（2026-12-31 增补）
+
+- 文件对话框白名单加入 `.screenplay`（保留 txt/md/markdown/docx），扩展名大小写不敏感；`DraftFilePayload.format` 新增 `'screenplay'`。
+- 主进程 `parseDraftFile` 对 `.screenplay` 沿用文本解码（BOM / UTF-8 / GB18030 / UTF-16 回退）、2 MB 上限与 NUL/空内容拦截，**不做语法解析**，只回传 `format: 'screenplay'` 与文本。
+- 渲染层导入流程按 `format === 'screenplay'` 分支：调用 core `convertScreenplayToDraft`（内部使用 `parseScreenplay`）解析原生剧本，成功后转换为现有 `ImportDraftDialog` 预览数据（保留标题、元素类型/文本/顺序、统计与文件信息，`sourceLine` 按标签顺序回标，confidence 固定 1）；来源格式标签显示「纸游剧本（.screenplay）」。
+- 解析失败（版本头/标签/诊断错误）返回可读错误并在界面提示，**不**回退粗稿解析；不打开预览对话框。
+- 预览后的改标题、改类型、删行与确认流程不变；确认仍经既有 `importDraft` 落盘为项目内唯一命名的新剧本并自动打开。
+- 原有 txt/md/markdown/docx 粗稿解析路径、测试与行为保持不变。

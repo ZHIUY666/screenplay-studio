@@ -1188,3 +1188,92 @@ test('分镜版本管理：保存 / 预览 / 二次确认切换 / 删除与自�
   const regenerated = await readFile(path.join(backupDir, 'autosave.storyboard'), 'utf8');
   expect(regenerated).toContain('版本一改');
 });
+
+test('Delete 快捷键：单选删除镜头并自动落盘，Ctrl+Z 撤销恢复', async () => {
+  const projectDir = await createProject({ '夜班.screenplay': SEED_SCREENPLAY });
+  dirs.push(projectDir);
+
+  const app = await launchApp({ projectDir });
+  apps.push(app);
+  const page = await getWorkspacePage(app);
+  await openStoryboard(page);
+
+  await addShot(page, '删除甲');
+  await waitSbSaved(page);
+  await addShot(page, '删除乙');
+  await waitSbSaved(page);
+
+  // 单选第一行后按 Delete 删除。
+  await selectCard(page, 0);
+  await page.locator('body').click();
+  await page.keyboard.press('Delete');
+  await expect(page.locator('[data-testid="sb-shot-card"]')).toHaveCount(1);
+  await expect(page.locator('[data-testid="sb-shot-title"]')).toHaveText(['删除乙']);
+  await waitSbSaved(page);
+
+  // 磁盘同步：只剩第二镜。
+  const storyboard = await readStoryboardJson(projectDir);
+  expect(shotsOf(storyboard).map((shot) => shot.title)).toEqual(['删除乙']);
+
+  // Ctrl+Z 撤销，镜头恢复并再次落盘。
+  await page.locator('body').click();
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('[data-testid="sb-shot-title"]')).toHaveText(['删除甲', '删除乙']);
+  await waitSbSaved(page);
+  const restored = await readStoryboardJson(projectDir);
+  expect(shotsOf(restored).map((shot) => shot.title)).toEqual(['删除甲', '删除乙']);
+});
+
+test('Delete 快捷键：多选批量删除勾选镜头', async () => {
+  const projectDir = await createProject({ '夜班.screenplay': SEED_SCREENPLAY });
+  dirs.push(projectDir);
+
+  const app = await launchApp({ projectDir });
+  apps.push(app);
+  const page = await getWorkspacePage(app);
+  await openStoryboard(page);
+
+  await addShot(page, '多选甲');
+  await waitSbSaved(page);
+  await addShot(page, '多选乙');
+  await waitSbSaved(page);
+  await addShot(page, '多选丙');
+  await waitSbSaved(page);
+
+  const checkboxes = page.locator('[data-testid="sb-shot-select-checkbox"]');
+  await checkboxes.nth(0).check();
+  await checkboxes.nth(1).check();
+  await page.locator('[data-testid="sb-batch-bar"]').waitFor();
+
+  await page.locator('body').click();
+  await page.keyboard.press('Delete');
+  await expect(page.locator('[data-testid="sb-shot-card"]')).toHaveCount(1);
+  await expect(page.locator('[data-testid="sb-shot-title"]')).toHaveText(['多选丙']);
+  await waitSbSaved(page);
+
+  const storyboard = await readStoryboardJson(projectDir);
+  expect(shotsOf(storyboard).map((shot) => shot.title)).toEqual(['多选丙']);
+});
+
+test('Delete 快捷键：焦点在输入框内时按 Delete 不删除镜头', async () => {
+  const projectDir = await createProject({ '夜班.screenplay': SEED_SCREENPLAY });
+  dirs.push(projectDir);
+
+  const app = await launchApp({ projectDir });
+  apps.push(app);
+  const page = await getWorkspacePage(app);
+  await openStoryboard(page);
+
+  await addShot(page, '输入框内不删除');
+  await waitSbSaved(page);
+
+  await selectCard(page, 0);
+  const titleInput = page.locator('[data-testid="sb-field-title"]');
+  await titleInput.focus();
+  await page.keyboard.press('Delete');
+
+  await expect(page.locator('[data-testid="sb-shot-card"]')).toHaveCount(1);
+  await waitSbSaved(page);
+  const storyboard = await readStoryboardJson(projectDir);
+  expect(shotsOf(storyboard)).toHaveLength(1);
+});

@@ -1,6 +1,11 @@
 import type { ProjectCatalog } from '@application/ports/project-catalog';
 import type { ScreenplayBridge } from '@shared/bridge';
-import type { ManagedProjectSummary, Result, TrashProjectPayload } from '@shared/types';
+import type {
+  ManagedProjectSummary,
+  Result,
+  TrashProjectPayload,
+  TrashedProjectSummary,
+} from '@shared/types';
 import { unwrapIpcResponse } from './ipc-result';
 
 /**
@@ -43,6 +48,21 @@ export class IpcProjectCatalog implements ProjectCatalog {
 
   revealProject(input: { readonly dir: string; readonly traceId: string }): Promise<Result<null>> {
     const resp = this.bridge ? this.bridge.project.reveal(input) : Promise.resolve(null);
+    return resp.then((r) => unwrapIpcResponse(r, input.traceId));
+  }
+
+  listTrashedProjects(input: {
+    readonly traceId: string;
+  }): Promise<Result<readonly TrashedProjectSummary[]>> {
+    const resp = this.bridge ? this.bridge.project.listTrashed(input) : Promise.resolve(null);
+    return resp.then((r) => unwrapIpcResponse(r, input.traceId));
+  }
+
+  restoreTrashedProject(input: {
+    readonly trashedId: string;
+    readonly traceId: string;
+  }): Promise<Result<ManagedProjectSummary>> {
+    const resp = this.bridge ? this.bridge.project.restoreTrashed(input) : Promise.resolve(null);
     return resp.then((r) => unwrapIpcResponse(r, input.traceId));
   }
 }

@@ -4,7 +4,7 @@ import type { DraftParseOptions, DraftSourceFormat } from './draft-types';
 const TITLE_MAX_LENGTH = 200;
 
 /** 粗稿来源文件可识别的扩展名（用于标题回退时剥离）。 */
-const DRAFT_EXTENSIONS = ['.markdown', '.txt', '.md', '.docx'];
+const DRAFT_EXTENSIONS = ['.markdown', '.txt', '.md', '.docx', '.screenplay'];
 
 export interface NormalizedLine {
   /** 清理排版噪声后的可读文本；空行不出现在列表中。 */
@@ -30,6 +30,7 @@ export function resolveDraftFormat(options?: DraftParseOptions): DraftSourceForm
   const lower = base.toLowerCase();
   if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'md';
   if (lower.endsWith('.docx')) return 'docx';
+  if (lower.endsWith('.screenplay')) return 'screenplay';
   return 'txt';
 }
 

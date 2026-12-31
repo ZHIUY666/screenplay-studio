@@ -22,6 +22,27 @@ const DRAFT_PAYLOAD: DraftFilePayload = {
   encoding: 'utf-8',
 };
 
+const SCREENPLAY_PAYLOAD: DraftFilePayload = {
+  fileName: '夜班.screenplay',
+  format: 'screenplay',
+  text: [
+    '%screenplay 1',
+    '%title 夜班',
+    '',
+    '@scene{id=s01} INT. 便利店 - 夜',
+    '',
+    '@action{id=a01} 白炽灯嗡嗡作响。',
+  ].join('\n'),
+  sizeBytes: 128,
+  encoding: 'utf-8',
+};
+
+const BAD_SCREENPLAY_PAYLOAD: DraftFilePayload = {
+  ...SCREENPLAY_PAYLOAD,
+  fileName: '损坏.screenplay',
+  text: '这只是一段普通文字，不是原生剧本。',
+};
+
 const NEW_SUMMARY: ScriptSummary = {
   fileName: '夜班.screenplay',
   scriptId: 'sp_fake',
@@ -108,6 +129,15 @@ describe('工作区粗稿导入入口', () => {
     await screen.findByTestId('import-draft-dialog');
     expect(pickDraft).toHaveBeenCalledTimes(1);
   });
+
+  it('原生剧本解析失败：弹出错误 toast，不打开预览对话框', async () => {
+    const pickDraft = vi.fn().mockResolvedValue(ok(BAD_SCREENPLAY_PAYLOAD));
+    renderWorkspace({ pickDraft });
+    fireEvent.click(screen.getByTestId('import-draft-button'));
+    const toast = await screen.findByTestId('toast');
+    expect(toast.textContent).toContain('原生剧本解析失败');
+    expect(screen.queryByTestId('import-draft-dialog')).toBeNull();
+  });
 });
 
 describe('工作区粗稿导入流程', () => {
@@ -139,6 +169,31 @@ describe('工作区粗稿导入流程', () => {
       ),
     );
     await screen.findByText('已导入剧本');
+  });
+
+  it('原生剧本导入：预览展示原生元素与来源标签，确认后调用 importDraft', async () => {
+    const pickDraft = vi.fn().mockResolvedValue(ok(SCREENPLAY_PAYLOAD));
+    const importDraft = vi.fn().mockResolvedValue({
+      ok: true,
+      value: { summary: NEW_SUMMARY, screenplay: TEST_SCREENPLAY, text: '' },
+    });
+    const loadScript = vi.fn().mockResolvedValue({ ok: true, value: loaded() });
+    renderWorkspace({ pickDraft, importDraft, loadScript });
+
+    fireEvent.click(screen.getByTestId('import-draft-button'));
+    await screen.findByTestId('import-draft-dialog');
+    const body = screen.getByTestId('import-draft-dialog').textContent ?? '';
+    expect(body).toContain('纸游剧本（.screenplay）');
+    const rows = screen.getAllByTestId('import-draft-element-row');
+    expect(rows).toHaveLength(2);
+
+    fireEvent.click(screen.getByTestId('import-draft-confirm'));
+    await vi.waitFor(() => expect(importDraft).toHaveBeenCalledTimes(1));
+    const payload = importDraft.mock.calls[0]![0];
+    expect(payload.elements).toEqual([
+      { kind: 'sceneHeading', text: 'INT. 便利店 - 夜' },
+      { kind: 'action', text: '白炽灯嗡嗡作响。' },
+    ]);
   });
 
   it('导入失败：对话框保留、显示错误、不切换当前剧本', async () => {

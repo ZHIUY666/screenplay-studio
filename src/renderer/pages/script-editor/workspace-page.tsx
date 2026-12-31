@@ -5,7 +5,7 @@ import {
   type AutosaveController,
 } from '@application/use-cases/script/autosave-script';
 import { createEmptyScreenplay, type Screenplay } from '@core/model/screenplay';
-import { parseRoughDraft, type DraftParseResult } from '@core/import';
+import { parseRoughDraft, convertScreenplayToDraft, type DraftParseResult } from '@core/import';
 import { serializeScreenplay } from '@core/screenplay-format';
 import { deriveScenes } from '@core/model/derive-scenes';
 import { countScreenplayWords } from '@core/model/word-count';
@@ -24,6 +24,11 @@ import {
   writeDailyGoal,
   writeFontScale,
 } from '@renderer/features/script-editor/preferences';
+import {
+  NARROW_WIDTH_PX,
+  persistCollapsed,
+  readInitialCollapsed,
+} from '@renderer/features/sidebar/sidebar-preferences';
 import {
   nextEditorFontScale,
   type EditorFontScale,
@@ -48,7 +53,6 @@ import { Button } from '@renderer/ui/button';
 import { IconButton } from '@renderer/ui/icon-button';
 import { Menu, type MenuEntry } from '@renderer/ui/menu';
 import { ChevronDownIcon, MoreHorizontalIcon, PanelLeftIcon, PlusIcon } from '@renderer/ui/icons';
-import { StatusBar } from '@renderer/ui/status-bar';
 import { EditorStatusBar } from '@renderer/pages/script-editor/editor-status-bar';
 import { ToastQueue, type ToastItem } from '@renderer/ui/toast';
 import { RepairView } from '@renderer/pages/script-editor/repair-view';
@@ -57,6 +61,7 @@ import { NewScriptDialog } from '@renderer/features/project/new-script-dialog';
 import { ImportDraftDialog } from '@renderer/features/project/import-draft-dialog';
 import { RenameScriptDialog } from '@renderer/features/project/rename-script-dialog';
 import { DeleteConfirmDialog } from '@renderer/features/project/delete-confirm-dialog';
+import { ScriptTrashDialog } from '@renderer/features/project/script-trash-dialog';
 import { ConflictDialog } from '@renderer/features/project/conflict-dialog';
 import {
   VersionsDialog,
@@ -91,33 +96,11 @@ export interface WorkspacePageProps {
   readonly onOpenOtherProject: () => void;
 }
 
-/** 侧栏折叠偏好的 localStorage 键；窗口窄于该宽度时默认折叠并以浮层抽屉展开。 */
-const SIDEBAR_COLLAPSED_KEY = 'screenplay.sidebarCollapsed';
-const NARROW_WIDTH_PX = 1180;
-
 type OpenMenu = 'more' | 'project' | 'script' | null;
 
 interface MenuAnchor {
   readonly x: number;
   readonly y: number;
-}
-
-function readInitialCollapsed(): boolean {
-  try {
-    const stored = window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
-    if (stored !== null) return stored === 'true';
-  } catch {
-    /* 存储不可用时回退到窗口宽度判断。 */
-  }
-  return typeof window !== 'undefined' && window.innerWidth < NARROW_WIDTH_PX;
-}
-
-function persistCollapsed(collapsed: boolean): void {
-  try {
-    window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? 'true' : 'false');
-  } catch {
-    /* 存储不可用时不阻塞交互。 */
-  }
 }
 
 /** 工作区：剧本列表、编辑器、自动保存、冲突 / 备份 / 导出 / 诊断 / 快捷键等全部壳层流程。 */
@@ -152,6 +135,7 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
   } | null>(null);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<AppError | null>(null);
+  const [trashOpen, setTrashOpen] = useState(false);
 
   const [projectSummaries, setProjectSummaries] = useState<readonly ManagedProjectSummary[]>([]);
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
@@ -561,6 +545,22 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     }
     const file = picked.value;
     if (file === null) return;
+
+    if (file.format === 'screenplay') {
+      const converted = convertScreenplayToDraft(file.text);
+      if (!converted.ok) {
+        pushToast(converted.message, 'error');
+        return;
+      }
+      if (converted.draft.elements.length === 0) {
+        pushToast(converted.draft.issues[0]?.message ?? '原生剧本中没有可导入的元素', 'error');
+        return;
+      }
+      setImportError(null);
+      setImportPreview({ draft: converted.draft, file });
+      return;
+    }
+
     const parsed = parseRoughDraft(file.text, { format: file.format, fileName: file.fileName });
     if (parsed.elements.length === 0) {
       pushToast(parsed.issues[0]?.message ?? '粗稿中没有可导入的内容', 'error');
@@ -1451,17 +1451,6 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
               助手
             </Button>
           ) : null}
-          <StatusBar
-            status={state.saveStatus}
-            error={state.saveError}
-            fileName={active?.fileName}
-            title={active?.title}
-            elementCount={elementCount}
-            sceneCount={sceneCount}
-            selectionLabel={selection?.kind ?? undefined}
-            onRetry={retrySave}
-            onOpenConflict={() => dispatch({ type: 'SET_DIALOG', dialog: 'conflict' })}
-          />
           <Button
             testId="storyboard-entry-button"
             size="sm"
@@ -1587,6 +1576,13 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
             >
               导入剧本…
             </Button>
+            <Button
+              testId="script-trash-button"
+              size="sm"
+              onClick={() => setTrashOpen(true)}
+            >
+              回收站
+            </Button>
           </div>
         </aside>
 
@@ -1665,6 +1661,14 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
         onOpenStats={() => setStatsOpen(true)}
         fontScale={fontScale}
         onCycleZoom={cycleZoom}
+        saveStatus={state.saveStatus}
+        saveError={state.saveError}
+        fileName={active?.fileName}
+        title={active?.title}
+        elementCount={elementCount}
+        sceneCount={sceneCount}
+        onRetrySave={retrySave}
+        onOpenConflict={() => dispatch({ type: 'SET_DIALOG', dialog: 'conflict' })}
       />
 
       {statsOpen && (
@@ -1733,6 +1737,14 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
           error={importError}
           onConfirm={(payload) => void handleImportConfirm(payload)}
           onCancel={handleImportCancel}
+        />
+      ) : null}
+      {trashOpen ? (
+        <ScriptTrashDialog
+          dir={dir}
+          onClose={() => setTrashOpen(false)}
+          onRestored={() => void refreshScripts()}
+          onToast={pushToast}
         />
       ) : null}
       {state.dialog === 'rename-script' && active !== null ? (

@@ -1,3 +1,4 @@
+import { Button } from '@renderer/ui/button';
 import { usePlugins } from './plugin-context';
 import { PluginsDialog } from './plugins-dialog';
 
@@ -10,14 +11,13 @@ export function PluginsEntry() {
 
   return (
     <>
-      <button
-        type="button"
-        data-testid="plugins-button"
-        className="ui-icon-button"
+      <Button
+        testId="plugins-button"
+        size="sm"
         onClick={() => setDialogOpen(true)}
       >
         插件
-      </button>
+      </Button>
       <PluginsDialog />
     </>
   );

@@ -36,7 +36,8 @@ shared：IPC 线类型、Result 形状、纯常量
 | `src/core/model` | 领域模型：`Screenplay`、`ScriptElement`、`Project`；场次/对白组派生；不变量校验 | `element.ts`、`screenplay.ts`、`project.ts`、`derive-scenes.ts`、`invariants.ts` |
 | `src/core/screenplay-format` | `.screenplay` 语法、解析、序列化、属性/转义、自动 id、迁移链 | `parser.ts`、`serializer.ts`、`grammar.ts`、`migrations/index.ts` |
 | `src/core/layout` | 排版预设、文本换行、对白组、分页与 keep 规则 | `presets/us-feature.ts`、`paginate.ts`、`speech-groups.ts`、`wrap-text.ts` |
-| `src/core/import` | 粗稿纯文本启发式解析：格式推断、Markdown 清理、六类元素识别、置信度分级、issues 与统计；纯函数、无 IO、无网络 | `index.ts`、`draft-types.ts`、`heuristic-parser.ts`、`normalize.ts`、`build-result.ts` |
+| `src/core/import` | 粗稿纯文本启发式解析：格式推断、Markdown 清理、六类元素识别、置信度分级、issues 与统计；`.screenplay` 原生预览转换（复用 `parseScreenplay`）；纯函数、无 IO、无网络 | `index.ts`、`draft-types.ts`、`heuristic-parser.ts`、`normalize.ts`、`build-result.ts`、`screenplay-draft.ts` |
+| `src/core/trash` | 回收站条目名纯解析：剧本 `<stamp>[-counter]__<原文件名>` 与项目 `<folder>-<stamp>[-counter]`，base36 时间解码、安全名校验；无 IO/时间/随机数 | `trash-names.ts` |
 | `src/core/storyboard` | 分镜领域模型：`.storyboard` 解析/序列化、场次联动与视图派生、镜头操作、CSV 与导入匹配；Round 10 增补时长统计、搜索筛选、剧本原文联动、规则化拆镜、`.xlsx` 序列化/解析、剪贴板解析与分镜打印 HTML；纯函数、无 IO/DOM/时间/随机数 | `index.ts`、`types.ts`、`format.ts`、`scene-link.ts`、`script-link.ts`、`operations.ts`、`stats.ts`、`filter.ts`、`breakdown.ts`、`xlsx.ts`、`clipboard.ts`、`print.ts`、`csv.ts`、`import.ts` |
 | `src/application/ports` | 端口接口（只建在会替换的边界） | 见 §4 |
 | `src/application/use-cases` | 用例编排：项目、剧本、备份与版本管理、导出、粗稿选择与导入、分镜创作台与外部分镜导入；返回 `Result`，不抛异常 | `project/`（含 `pick-draft.ts`、`import-draft.ts`）、`script/`（含 `create-version.ts`、`delete-version.ts`）、`export/`、`storyboard/` |
@@ -47,8 +48,8 @@ shared：IPC 线类型、Result 形状、纯常量
 | `src/main/plugins` | 插件门面与宿主：清单解析/暂存/状态快照、内置插件注册、进程型插件宿主（JSON-RPC NDJSON）、报告服务、工具适配器；IPC 与 Agent 运行时只依赖门面端口 | `plugin-facade.ts`、`plugin-manager.ts`、`process-host.ts`、`report-service.ts`、`plugin-tool-adapter.ts`、`builtin-plugins.ts`、`package-reader.ts` |
 | `src/renderer/features/plugins` | 插件管理对话框、安装预览/权限确认/卸载/详情/报告安全视图；顶栏入口；Agent 技能与工具来源徽标 | `plugin-context.tsx`、`plugins-dialog.tsx`、`report-dialog.tsx`、`report-view.tsx`、`plugins-entry.tsx` |
 | `src/core/agent` | Agent 纯策略：审批风险分级、上下文预算裁剪、结构化 Diff、系统提示词；无 IO/网络/时间/随机数 | `approval-policy.ts`、`context-budget.ts`、`diff.ts`、`prompt.ts` |
-| `src/main` | 主进程组合根、IPC handler、仓库适配器、项目目录注册表、原子写、备份轮转、日志、菜单、崩溃兜底 | `main.ts`、`ipc/`、`persistence/`、`project-registry/`、`logging/`、`export/`、`import/`、`storyboard/` |
-| `src/main/import` | 粗稿文件解码与 DOCX 提取：扩展名白名单、大小上限、编码探测、NUL/二进制拦截、DOCX 解压取正文；`MainDraftPicker` 系统对话框适配 | `draft-file.ts`、`main-draft-picker.ts` |
+| `src/main` | 主进程组合根、IPC handler、仓库适配器、项目目录注册表、回收站索引（`trash-index.json`）、原子写、备份轮转、日志、菜单、崩溃兜底 | `main.ts`、`ipc/`、`persistence/`、`project-registry/`（含 `project-trash-index.ts`）、`logging/`、`export/`、`import/`、`storyboard/` |
+| `src/main/import` | 导入文件解码与 DOCX 提取：扩展名白名单（txt/md/markdown/docx/screenplay）、大小上限、编码探测、NUL/二进制拦截、DOCX 解压取正文；`MainDraftPicker` 系统对话框适配 | `draft-file.ts`、`main-draft-picker.ts` |
 | `src/main/storyboard` | 分镜仓库适配器：`.storyboard` 原子写、每次真实保存刷新唯一自动快照 `autosave.storyboard`、替换前自动备份 `storyboard-v-*`、版本管理（列出/读取/保存 `sb-v-*` + `.meta.json`/删除/切换并刷新自动快照，版本文件名白名单 + `safeJoin` 防穿越）、图片资产读写、导入文件/图片选择与同目录图片收集、导出文件适配；路径经安全拼接限定在项目目录内；Round 10 起 `pickImport` 支持 `.xlsx`（读取字节 → 核心 `parseStoryboardXlsx` 转 CSV 文本）、`exportStoryboard` 支持 `xlsx`（base64 解码后二进制原子写） | `fs-storyboard-repository.ts` |
 | `src/mcp` | 独立 Node.js 本地 MCP Server（stdio JSON-RPC 2.0，不依赖 Electron/UI）：绑定单个项目目录，16 个工具覆盖项目/剧本/分镜读写、规则拆镜、导入导出；复用 `@core/storyboard` 纯函数；自带 stamp 冲突校验、原子写、替换前备份、只读模式与路径安全；日志只写 stderr | `main.ts`、`server.ts`、`protocol.ts`、`tools.ts`、`project.ts`、`errors.ts`、`ids.ts`（规范见 `docs/spec/mcp-server.md`） |
 | `src/preload` | `contextBridge` 暴露 `window.screenplay` 命名 API | `preload.ts` |
@@ -84,9 +85,9 @@ dirty → 自动保存 / 手动保存用例 → IPC → 主进程原子写盘 �
 
 | 端口 | 职责 | 生产适配器 | 测试替身 |
 | --- | --- | --- | --- |
-| `ProjectRepository` | 项目/剧本的创建、读取、保存、删除、重命名、备份列表与读取；手动版本（里程碑）的创建与删除 | 渲染进程 `IpcProjectRepository` → IPC → 主进程 `FsProjectRepository` | 内存仓库 / 临时目录仓库 |
-| `ProjectCatalog` | 项目目录注册表：列出、注册、重命名、移入回收站、在文件管理器中显示 | 主进程 `FsProjectCatalog`（JSON 注册表 + 目录扫描）；渲染进程 `IpcProjectCatalog` → IPC | 内存替身 `FakeProjectCatalog` |
-| `DraftPicker` | 选择并读取粗稿文件（txt/md/docx），返回不含绝对路径的内容载荷；用户取消返回 `null`（取消不是错误） | 主进程 `MainDraftPicker`（系统对话框 + 本地读取 + 文件层解析）；渲染进程 `IpcDraftPicker` → IPC `draft:pick` | 内存假端口 |
+| `ProjectRepository` | 项目/剧本的创建、读取、保存、删除、重命名、备份列表与读取、回收站列剧本与恢复；手动版本（里程碑）的创建与删除 | 渲染进程 `IpcProjectRepository` → IPC → 主进程 `FsProjectRepository` | 内存仓库 / 临时目录仓库 |
+| `ProjectCatalog` | 项目目录注册表：列出、注册、重命名、移入回收站、回收站列表与恢复、在文件管理器中显示 | 主进程 `FsProjectCatalog`（JSON 注册表 + 目录扫描 + `<userData>/trash-index.json`）；渲染进程 `IpcProjectCatalog` → IPC | 内存替身 `FakeProjectCatalog` |
+| `DraftPicker` | 选择并读取导入文件（txt/md/markdown/docx 粗稿或 `.screenplay` 原生剧本），返回不含绝对路径的内容载荷；用户取消返回 `null`（取消不是错误） | 主进程 `MainDraftPicker`（系统对话框 + 本地读取 + 文件层解析）；渲染进程 `IpcDraftPicker` → IPC `draft:pick` | 内存假端口 |
 | `StoryboardRepository` | 分镜 `.storyboard` 读写、唯一自动快照刷新、版本管理（列表/读取/创建/删除/切换）、图片资产读写、导入文件/图片选择、分镜导出；文件不存在返回 `null`，用户取消返回 `null`（取消不是错误），不回传绝对路径 | 主进程 `FsStoryboardRepository`（系统对话框 + 本地读写 + 资产复制 + `.backup/<scriptId>/storyboards/` 版本存储）；渲染进程 IPC 适配器 → IPC `storyboard:*` | 内存替身 |
 | `Logger` | 提交结构化日志事件（不携带正文、标题、作者、绝对路径） | 渲染进程 `IpcLogger` → IPC `log:append` → 主进程 `FileLogger` | 内存 logger |
 | `ErrorReporter` | 未捕获异常/崩溃/重试后仍失败的上报；一期无真实后端 | 渲染进程 `RendererErrorReporter`（开启后写本地 `error_report.queued`） | 记录型 reporter |
@@ -114,7 +115,11 @@ dirty → 自动保存 / 手动保存用例 → IPC → 主进程原子写盘 �
 | `project:rename` | 项目目录、项目名、`traceId` | `ManagedProjectSummary` |
 | `project:trash` | 项目目录、`traceId` | `TrashProjectPayload` |
 | `project:reveal` | 项目目录、`traceId` | `null` |
+| `project:list-trashed` | `traceId` | `readonly TrashedProjectSummary[]` |
+| `project:restore-trashed` | 回收条目 `trashedId`、`traceId` | `ManagedProjectSummary` |
 | `script:list` | 项目目录、`traceId` | `readonly ScriptSummary[]` |
+| `script:list-trashed` | 项目目录、`traceId` | `readonly TrashedScriptSummary[]` |
+| `script:restore-trashed` | 项目目录、回收条目名 `trashName`、`traceId` | `ScriptSummary` |
 | `script:create` | 目录、文件名、文本、`traceId` | `ScriptSummary` |
 | `script:delete` | 目录、文件名、`traceId` | `null` |
 | `script:rename` | 目录、旧文件名、新文件名、文本、`expectedStamp`、`traceId` | `RenameScriptPayload` |
@@ -181,11 +186,11 @@ dirty → 自动保存 / 手动保存用例 → IPC → 主进程原子写盘 �
 主进程收口所有特权 IO：
 
 - 项目/剧本读写经 `FsProjectRepository`；原子写流程为同目录临时文件 → `fsync` → `rename`。
-- 项目目录注册表经 `FsProjectCatalog`：`<userData>/projects.json` 原子写，仅缓存 `dir / name / createdAtMs / lastOpenedAtMs`；剧本数、字数、修改时间每次列出时扫描派生，不回写 `project.json`；删除项目为非破坏性移入父目录 `.trash/`。
+- 项目目录注册表经 `FsProjectCatalog`：`<userData>/projects.json` 原子写，仅缓存 `dir / name / createdAtMs / lastOpenedAtMs`；剧本数、字数、修改时间每次列出时扫描派生，不回写 `project.json`；删除项目为非破坏性移入父目录 `.trash/`，同时在 `<userData>/trash-index.json`（`schemaVersion: 1`，原子写、串行写队列、损坏回退空表）记录回收条目（父目录、回收目录名、原目录、展示名、删除时间），不写项目内文件；回收站列表合并索引与注册表父目录 `.trash` 历史扫描（`legacy_*` id），恢复时校验 `.trash` 内路径与 `originalDir` 为父目录直接子目录，原目录冲突自动 `<原文件夹名>-恢复`、`-恢复-2`… 不覆盖，移动回父目录后重新注册并移除索引；剧本回收站扫描 `<项目>/.trash/` 并恢复回 `scripts/`，同名冲突自动 `<base>-恢复.screenplay`、`-恢复-2.screenplay`… 不覆盖；只提供恢复，不提供永久清空/自动清理。规范见 `docs/spec/trash.md`。
 - 每次**真实修改**后的保存：先把当前修改后的新文本原子写入唯一自动快照 `.backup/<scriptId>/autosave.screenplay`（只保留这一份自动版本，覆盖旧单份；新旧内容完全相同时保存为 no-op 不写盘）；自动快照失败则不覆盖原文件。同一目录下还存放手动里程碑版本 `v-<timestamp>.screenplay` 及其 `.meta.json` sidecar（标签、创建时间），手动版本及其 sidecar 永久保留；`listBackups` 读取前迁移清理历史多余自动备份（只留 1 份）；自动快照与手动版本都可由用户删除（自动快照下次真实保存时重新生成）。
 - 应用菜单由 `buildAppMenu` 生成，菜单项与命令 ID 从命令目录读取；菜单命令经 `menu:command` 下发。
 - 崩溃兜底：主进程 `uncaughtException` / `unhandledRejection`、渲染进程 `render-process-gone` 均记录结构化 error 日志；不退出进程。
-- 粗稿文件选择/读取收口在主进程 `MainDraftPicker`：弹系统对话框（或 E2E 环境变量 `SCREENPLAY_E2E_PICK_DRAFT` 注入路径），读取字节后经纯函数 `parseDraftFile` 做扩展名白名单、大小上限、编码探测、NUL/二进制拦截与 DOCX 提取；只回传基础文件名与文本内容，不暴露绝对路径。
+- 导入文件选择/读取收口在主进程 `MainDraftPicker`：弹系统对话框（或 E2E 环境变量 `SCREENPLAY_E2E_PICK_DRAFT` 注入路径），白名单含 `.txt` / `.md` / `.markdown` / `.docx` / `.screenplay`（大小写不敏感），读取字节后经纯函数 `parseDraftFile` 做扩展名白名单、大小上限、编码探测、NUL/二进制拦截与 DOCX 提取；`.screenplay` 只做文本解码并回传 `format: 'screenplay'`，渲染层用 core `convertScreenplayToDraft`（`parseScreenplay`）解析原生格式并转换为导入预览，失败给出可读错误而不回退粗稿解析；只回传基础文件名与文本内容，不暴露绝对路径。
 - 分镜存储/备份/图片收口在主进程 `FsStoryboardRepository`：`.storyboard` 经原子写落盘；每次真实保存刷新唯一自动快照 `.backup/<scriptId>/storyboards/autosave.storyboard`；替换/覆盖保存前自动备份到 `.backup/<scriptId>/storyboards/storyboard-v-*.storyboard`，备份失败不覆盖原文件；手动版本 `sb-v-*.storyboard` + `.meta.json` 长期保留，版本文件名白名单 + `safeJoin` 防穿越；图片资产写入 `storyboards/assets/<scriptId>/`，路径经安全拼接限定在项目目录内（拒绝 `..` / 越界）；导入文件同目录图片收集与导出文件适配均在主进程，不向渲染进程暴露绝对路径。
 - 窗口关闭保护：有待保存内容或保存失败/冲突时，`beforeunload` 阻止卸载并弹出确认。
 - 剪贴板读取收口在主进程 IPC `clipboard:read-text`（`clipboard.readText()`；E2E 可经 `SCREENPLAY_E2E_CLIPBOARD_TEXT` 注入）；渲染层 `services.readClipboardText()` 封装，无 bridge 时回退 `navigator.clipboard`。

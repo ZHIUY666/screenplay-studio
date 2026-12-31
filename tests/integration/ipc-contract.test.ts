@@ -36,7 +36,15 @@ const VALID_PAYLOADS: { [K in IpcInvokeChannel]: IpcRequestMap[K] } = {
   'project:rename': { dir: '/tmp/proj', name: '夜班', traceId: TRACE },
   'project:trash': { dir: '/tmp/proj', traceId: TRACE },
   'project:reveal': { dir: '/tmp/proj', traceId: TRACE },
+  'project:list-trashed': { traceId: TRACE },
+  'project:restore-trashed': { trashedId: 'trp_abc123', traceId: TRACE },
   'script:list': { dir: '/tmp/proj', traceId: TRACE },
+  'script:list-trashed': { dir: '/tmp/proj', traceId: TRACE },
+  'script:restore-trashed': {
+    dir: '/tmp/proj',
+    trashName: 'abc123__a.screenplay',
+    traceId: TRACE,
+  },
   'script:create': { dir: '/tmp/proj', fileName: 'a.screenplay', text: 'x', traceId: TRACE },
   'script:delete': { dir: '/tmp/proj', fileName: 'a.screenplay', traceId: TRACE },
   'script:rename': {
@@ -218,6 +226,8 @@ function makeContext(): FakeContext {
     createProject: handler('createProject'),
     openProject: handler('openProject'),
     listScripts: handler('listScripts'),
+    listTrashedScripts: handler('listTrashedScripts'),
+    restoreTrashedScript: handler('restoreTrashedScript'),
     createScript: handler('createScript'),
     deleteScript: handler('deleteScript'),
     renameScript: handler('renameScript'),
@@ -240,6 +250,8 @@ function makeContext(): FakeContext {
     renameProject: catalogHandler('renameProject'),
     trashProject: catalogHandler('trashProject'),
     revealProject: catalogHandler('revealProject'),
+    listTrashedProjects: catalogHandler('listTrashedProjects'),
+    restoreTrashedProject: catalogHandler('restoreTrashedProject'),
   } as unknown as ProjectCatalog;
 
   const loggerRecords: LogEventInput[] = [];
@@ -409,6 +421,17 @@ describe('IPC contract / dispatcher', () => {
     expect(ctx.catalogCalls['renameProject']?.[0]).toEqual(VALID_PAYLOADS['project:rename']);
     expect(ctx.catalogCalls['trashProject']?.[0]).toEqual(VALID_PAYLOADS['project:trash']);
     expect(ctx.catalogCalls['revealProject']?.[0]).toEqual(VALID_PAYLOADS['project:reveal']);
+    expect(ctx.catalogCalls['listTrashedProjects']?.[0]).toEqual({
+      traceId: TRACE,
+    });
+    expect(ctx.catalogCalls['restoreTrashedProject']?.[0]).toEqual({
+      trashedId: 'trp_abc123',
+      traceId: TRACE,
+    });
+    expect(ctx.repoCalls['listTrashedScripts']?.[0]).toEqual(VALID_PAYLOADS['script:list-trashed']);
+    expect(ctx.repoCalls['restoreTrashedScript']?.[0]).toEqual(
+      VALID_PAYLOADS['script:restore-trashed'],
+    );
     expect(ctx.appended[0]?.[0]).toEqual(validRecord);
     expect(ctx.repoCalls['createVersion']?.[0]).toEqual(VALID_PAYLOADS['script:version-create']);
     expect(ctx.repoCalls['deleteVersion']?.[0]).toEqual(VALID_PAYLOADS['script:version-delete']);
@@ -460,6 +483,17 @@ describe('IPC contract / dispatcher', () => {
       ['project:register', { dir: '', traceId: 't' }, '空目录'],
       ['project:trash', { traceId: 't' }, '缺 dir'],
       ['project:reveal', { dir: '/p', name: 'x', traceId: 't' }, '未知字段'],
+      ['project:list-trashed', { traceId: 't', extra: 1 }, '回收站列表未知字段'],
+      [
+        'project:restore-trashed',
+        { trashedId: '../escape', traceId: 't' },
+        '非法回收站项目 ID',
+      ],
+      [
+        'script:restore-trashed',
+        { dir: '/p', trashName: '../x.screenplay', traceId: 't' },
+        '非法回收站剧本名',
+      ],
       [
         'script:create',
         { dir: '/p', fileName: '../x.screenplay', text: 'x', traceId: 't' },

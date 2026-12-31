@@ -1,3 +1,4 @@
+import type { Dirent } from 'node:fs';
 import { mkdir, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import type { Clock } from '@application/ports/clock';
@@ -26,6 +27,8 @@ import {
   isSafeBackupFileName,
   isSafeOpaqueId,
   isSafeScriptFileName,
+  isSafeScriptTrashFileName,
+  MAX_SCRIPT_FILE_NAME_LENGTH,
 } from '@shared/file-name';
 import type {
   BackupInfo,
@@ -36,7 +39,9 @@ import type {
   SaveScriptPayload,
   ScriptFilePayload,
   ScriptSummary,
+  TrashedScriptSummary,
 } from '@shared/types';
+import { parseScriptTrashName } from '@core/trash/trash-names';
 import { err, ok } from '@shared/types';
 import type { Project } from '@core/model/project';
 import { DEFAULT_PROJECT_AUTOSAVE_MS, PROJECT_SCHEMA_VERSION } from '@core/model/project';
@@ -185,6 +190,28 @@ async function uniqueVersionPaths(
     counter += 1;
   }
   return { snapshotName: snapshot, metaName: meta };
+}
+
+/**
+ * 为恢复回 `scripts/` 的剧本挑选不冲突文件名：
+ * 原名占用时依次尝试 `<base>-恢复.screenplay`、`<base>-恢复-2.screenplay`…，保持长度上限与扩展名，绝不覆盖。
+ */
+async function uniqueRestoreScriptName(
+  scriptsDir: string,
+  originalFileName: string,
+): Promise<string> {
+  const ext = SCREENPLAY_FILE_EXTENSION;
+  const base = originalFileName.slice(0, -ext.length);
+  let candidate = originalFileName;
+  let counter = 1;
+  while (await entryExists(join(scriptsDir, candidate))) {
+    const suffix = counter === 1 ? '-恢复' : `-恢复-${counter}`;
+    const maxBaseLength = MAX_SCRIPT_FILE_NAME_LENGTH - ext.length - suffix.length;
+    const trimmedBase = base.length > maxBaseLength ? base.slice(0, maxBaseLength) : base;
+    candidate = `${trimmedBase}${suffix}${ext}`;
+    counter += 1;
+  }
+  return candidate;
 }
 
 /** 创建本地文件系统仓库适配器。 */
@@ -372,6 +399,104 @@ export function createFsProjectRepository(deps: FsProjectRepositoryDeps): Projec
         trashName = `${stamp}-${counter}__${fileName}`;
         counter += 1;
       }
+    },
+
+    async listTrashedScripts({ dir, traceId }) {
+      const resolved = resolveProjectDir(dir, traceId);
+      if (!resolved.ok) return resolved;
+      const projectDir = resolved.value;
+      const trashDir = join(projectDir, TRASH_DIR_NAME);
+      let entries: readonly Dirent[];
+      try {
+        entries = await readdir(trashDir, { withFileTypes: true });
+      } catch (error) {
+        const code = (error as { code?: string }).code;
+        if (code === 'ENOENT') return ok<readonly TrashedScriptSummary[]>([]);
+        return err(mapReadError(error, traceId));
+      }
+      const summaries: TrashedScriptSummary[] = [];
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const trashName = entry.name;
+        if (!isSafeScriptTrashFileName(trashName)) continue;
+        const parsed = parseScriptTrashName(trashName);
+        if (parsed === null) continue;
+        const sourcePath = join(trashDir, trashName);
+        let info;
+        try {
+          info = await stat(sourcePath);
+        } catch (error) {
+          // 条目缺失（并发清理）时忽略；其它读取错误按既有口径映射。
+          const code = (error as { code?: string }).code;
+          if (code === 'ENOENT') continue;
+          return err(mapReadError(error, traceId));
+        }
+        const deletedAtMs = parsed.deletedAtMs ?? Math.floor(info.mtimeMs);
+        summaries.push({
+          trashName,
+          originalFileName: parsed.originalFileName,
+          deletedAtMs,
+          sizeBytes: info.size,
+          recoverable: info.isFile(),
+        });
+      }
+      summaries.sort((a, b) => {
+        if (b.deletedAtMs !== a.deletedAtMs) return b.deletedAtMs - a.deletedAtMs;
+        const byOriginal = a.originalFileName.localeCompare(b.originalFileName, 'en');
+        if (byOriginal !== 0) return byOriginal;
+        return a.trashName.localeCompare(b.trashName, 'en');
+      });
+      return ok(summaries);
+    },
+
+    async restoreTrashedScript({ dir, trashName, traceId }) {
+      const resolved = resolveProjectDir(dir, traceId);
+      if (!resolved.ok) return resolved;
+      const projectDir = resolved.value;
+      if (!isSafeScriptTrashFileName(trashName)) {
+        return err(invalidPath(traceId, '回收条目名不合法'));
+      }
+      const trashDir = join(projectDir, TRASH_DIR_NAME);
+      const source = safeJoin(trashDir, trashName);
+      if (source === null) {
+        return err(invalidPath(traceId, '回收条目越界'));
+      }
+      let sourceStat;
+      try {
+        sourceStat = await stat(source);
+      } catch (error) {
+        return err(mapReadError(error, traceId));
+      }
+      if (!sourceStat.isFile()) {
+        return err(invalidPath(traceId, '回收条目不是文件'));
+      }
+      const parsed = parseScriptTrashName(trashName);
+      const separator = trashName.indexOf('__');
+      const fallbackName = separator >= 0 ? trashName.slice(separator + 2) : '';
+      const originalFileName = parsed?.originalFileName ?? fallbackName;
+      if (!isSafeScriptFileName(originalFileName)) {
+        return err(invalidPath(traceId, '回收条目原文件名不合法'));
+      }
+      const scriptsDir = join(projectDir, SCRIPTS_DIR_NAME);
+      await mkdir(scriptsDir, { recursive: true });
+      const targetName = await uniqueRestoreScriptName(scriptsDir, originalFileName);
+      const target = safeJoin(scriptsDir, targetName);
+      if (target === null) {
+        return err(invalidPath(traceId, '目标文件名越界'));
+      }
+      try {
+        await rename(source, target);
+      } catch (error) {
+        return err(mapWriteError(error, traceId));
+      }
+      let text: string;
+      try {
+        text = await readFile(target, 'utf8');
+      } catch (error) {
+        return err(mapReadError(error, traceId));
+      }
+      const summary = await ensureScriptSummary(projectDir, targetName, text);
+      return ok(summary);
     },
 
     async renameScript({ dir, fileName, newFileName, text, expectedStamp, traceId }) {

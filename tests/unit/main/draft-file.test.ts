@@ -14,12 +14,14 @@ function utf8(text: string): Uint8Array {
 }
 
 describe('draftFormatFromFileName', () => {
-  it('按扩展名（大小写不敏感）识别文本 / Markdown / Word', () => {
+  it('按扩展名（大小写不敏感）识别文本 / Markdown / Word / 原生剧本', () => {
     expect(draftFormatFromFileName('剧情.txt')).toBe('txt');
     expect(draftFormatFromFileName('剧情.TXT')).toBe('txt');
     expect(draftFormatFromFileName('剧情.md')).toBe('md');
     expect(draftFormatFromFileName('剧情.markdown')).toBe('md');
     expect(draftFormatFromFileName('剧情.DOCX')).toBe('docx');
+    expect(draftFormatFromFileName('剧情.screenplay')).toBe('screenplay');
+    expect(draftFormatFromFileName('剧情.SCREENPLAY')).toBe('screenplay');
   });
 
   it('其它扩展名返回 null', () => {
@@ -100,6 +102,50 @@ describe('parseDraftFile：文本编码', () => {
   });
 });
 
+describe('parseDraftFile：原生 .screenplay 文本解码', () => {
+  const SCREENPLAY = [
+    '%screenplay 1',
+    '%title 夜班',
+    '',
+    '@scene{id=s01} INT. 便利店 - 夜',
+    '',
+    '@action{id=a01} 白炽灯嗡嗡作响。',
+  ].join('\n');
+
+  it('UTF-8 原生剧本：回传 format 为 screenplay，文本与字节数保留', () => {
+    const bytes = utf8(SCREENPLAY);
+    const result = parseDraftFile({ fileName: '/tmp/夜班.screenplay', bytes, traceId: TRACE });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value).toEqual({
+        fileName: '夜班.screenplay',
+        format: 'screenplay',
+        text: SCREENPLAY,
+        sizeBytes: bytes.length,
+        encoding: 'utf-8',
+      });
+    }
+  });
+
+  it('扩展名大小写不敏感：.SCREENPLAY 同样识别为 screenplay', () => {
+    const result = parseDraftFile({ fileName: '大写.SCREENPLAY', bytes: utf8(SCREENPLAY), traceId: TRACE });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.format).toBe('screenplay');
+  });
+
+  it('沿用文本编码探测：GB18030 字节回退解码', () => {
+    // 「你好」GBK/GB18030 字节：C4 E3 BA C3
+    const bytes = new Uint8Array([0xc4, 0xe3, 0xba, 0xc3]);
+    const result = parseDraftFile({ fileName: 'gbk.screenplay', bytes, traceId: TRACE });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.format).toBe('screenplay');
+      expect(result.value.text).toBe('你好');
+      expect(result.value.encoding).toBe('gb18030');
+    }
+  });
+});
+
 describe('parseDraftFile：限制与拒绝分支', () => {
   it('不支持的扩展名 → IMPORT_UNSUPPORTED_FORMAT', () => {
     const result = parseDraftFile({ fileName: '剧情.rtf', bytes: utf8('x'), traceId: TRACE });
@@ -146,6 +192,20 @@ describe('parseDraftFile：限制与拒绝分支', () => {
     const result = parseDraftFile({ fileName: '大.docx', bytes, traceId: TRACE });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe('IMPORT_FILE_TOO_LARGE');
+  });
+
+  it('.screenplay 超 2MB 文本上限 → IMPORT_FILE_TOO_LARGE', () => {
+    const bytes = new Uint8Array(DRAFT_TEXT_MAX_BYTES + 1).fill(0x61);
+    const result = parseDraftFile({ fileName: '大.screenplay', bytes, traceId: TRACE });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe('IMPORT_FILE_TOO_LARGE');
+  });
+
+  it('.screenplay 含 NUL → IMPORT_READ_FAILED', () => {
+    const bytes = utf8('@action{id=a01} 前面有 NUL\0 后面');
+    const result = parseDraftFile({ fileName: '二进制.screenplay', bytes, traceId: TRACE });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe('IMPORT_READ_FAILED');
   });
 });
 
