@@ -10,9 +10,10 @@ import { deleteBackward } from '../commands/delete-backward';
 import { detectPlatform } from './labels';
 
 /**
- * 目录之外仅允许两个非命令按键：
+ * 目录之外的非命令按键：
  * - `Escape`：焦点移出编辑器；
- * - `Backspace`：块首合并/删除的自定义行为。
+ * - `Backspace`：块首合并/删除的自定义行为；
+ * - `Delete`：删除显式块选择由 `EditorSurface` 的 handleDOMEvents / window 兜底处理（不在本 keymap 注册）。
  * 其余键位一律由命令目录推导，不在本文件手抄快捷键表。
  */
 

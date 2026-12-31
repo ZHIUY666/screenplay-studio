@@ -4,9 +4,7 @@ import { idAt, makeElement, makeScreenplay, stateWithPlugins } from './helpers';
 import { screenplayToDoc } from '@renderer/features/script-editor/editor/mapping';
 import { editorSchema } from '@renderer/features/script-editor/editor/schema';
 import { blockStartPos } from '@renderer/features/script-editor/operations/block-ops';
-import {
-  blockMultiSelectPlugin,
-} from '@renderer/features/script-editor/multiselect/plugin';
+import { blockMultiSelectPlugin } from '@renderer/features/script-editor/multiselect/plugin';
 import { sceneNumberAutoFillPlugin } from '@renderer/features/script-editor/editor/scene-number';
 import { blockMultiSelectPluginKey } from '@renderer/features/script-editor/multiselect/selection';
 import {
@@ -18,6 +16,10 @@ import {
   deleteSelectedBlocks,
   moveSelectedBlocks,
 } from '@renderer/features/script-editor/multiselect/batch-ops';
+import {
+  hasDeleteShortcutModifier,
+  hasExplicitBlockSelection,
+} from '@renderer/features/script-editor/multiselect/shortcut-guard';
 
 const elements = [
   makeElement('b1', 'action', '第一段'),
@@ -97,19 +99,12 @@ describe('批量上移 / 下移', () => {
 
   it('跨块选区派生的多选上移后写回显式集合，全部选中块保持选中', () => {
     const doc = screenplayToDoc(makeScreenplay(elements), editorSchema);
-    const state = stateWithSelection(
-      blockStartPos(doc, 1) + 1,
-      blockStartPos(doc, 3),
-    );
+    const state = stateWithSelection(blockStartPos(doc, 1) + 1, blockStartPos(doc, 3));
     expect(getSelectedBlockIndices(state)).toEqual([1, 2]);
     const tr = moveSelectedBlocks(state, 'up');
     expect(tr).not.toBeNull();
     const applied = state.apply(tr!);
-    expect([idAt(applied, 0), idAt(applied, 1), idAt(applied, 2)]).toEqual([
-      'b2',
-      'b3',
-      'b1',
-    ]);
+    expect([idAt(applied, 0), idAt(applied, 1), idAt(applied, 2)]).toEqual(['b2', 'b3', 'b1']);
     expect(blockMultiSelectPluginKey.getState(applied)).toEqual(['b2', 'b3']);
     expect(getSelectedBlockIndices(applied)).toEqual([0, 1]);
   });
@@ -176,5 +171,36 @@ describe('批量转换', () => {
     const dialogue = [makeElement('b1', 'dialogue', '台词')];
     const next = selectExplicit(stateWithPlugins(dialogue, [blockMultiSelectPlugin]), ['b1']);
     expect(convertSelectedBlocks(next, 'dialogue')).toBeNull();
+  });
+});
+
+describe('Delete 快捷键显式选择判定', () => {
+  it('显式集合非空（含仅 1 块）才判定为显式块选择', () => {
+    const one = selectExplicit(stateWithPlugins(elements, [blockMultiSelectPlugin]), ['b2']);
+    expect(hasExplicitBlockSelection(one)).toBe(true);
+    const many = selectExplicit(stateWithPlugins(elements, [blockMultiSelectPlugin]), ['b1', 'b3']);
+    expect(hasExplicitBlockSelection(many)).toBe(true);
+  });
+
+  it('跨块文本选区派生的多选不算显式块选择', () => {
+    const doc = screenplayToDoc(makeScreenplay(elements), editorSchema);
+    const derived = stateWithSelection(blockStartPos(doc, 0) + 1, blockStartPos(doc, 2));
+    expect(hasExplicitBlockSelection(derived)).toBe(false);
+  });
+
+  it('清除显式集合后判定为 false', () => {
+    const afterSet = selectExplicit(stateWithPlugins(elements, [blockMultiSelectPlugin]), ['b2']);
+    const clearTr = afterSet.tr;
+    clearTr.setMeta(blockMultiSelectPluginKey, { type: 'clear' });
+    expect(hasExplicitBlockSelection(afterSet.apply(clearTr))).toBe(false);
+  });
+
+  it('Delete 快捷键不响应 Ctrl/Cmd/Alt/Shift 修饰键组合', () => {
+    expect(hasDeleteShortcutModifier({ key: 'Delete' } as unknown as KeyboardEvent)).toBe(false);
+    for (const mod of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey'] as const) {
+      expect(
+        hasDeleteShortcutModifier({ key: 'Delete', [mod]: true } as unknown as KeyboardEvent),
+      ).toBe(true);
+    }
   });
 });

@@ -39,6 +39,12 @@ import {
   deleteSelectedBlocks,
   moveSelectedBlocks,
 } from '../multiselect/batch-ops';
+import {
+  hasDeleteShortcutModifier,
+  hasExplicitBlockSelection,
+  hasOpenModalDialog,
+  isEditableShortcutTarget,
+} from '../multiselect/shortcut-guard';
 import { BatchToolbar } from '../multiselect/components/BatchToolbar';
 import { smartPastePlugin } from '../paste/paste-plugin';
 import { normalizeEditorFontScale, editorFontStyle } from '../typography';
@@ -232,6 +238,7 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
             return false;
           },
           keydown: (v, event) => {
+            if (tryDeleteExplicitSelection(v, event, false)) return true;
             if (event.key === 'Escape') {
               const explicit = blockMultiSelectPluginKey.getState(v.state) as
                 readonly string[] | null;
@@ -298,6 +305,19 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
       viewRef.current?.setProps({ editable: () => !readOnlyRef.current });
     }, [props.readOnly]);
 
+    // 编辑器外焦点（批量工具条按钮 / body）时的 Delete 兜底：显式块选择命中才删除。
+    // 编辑区内按键已由 handleDOMEvents 路径处理；冒泡到 window 时由 defaultPrevented、
+    // 只读态、可编辑目标判定与显式集合已清空等守卫避免二次触发。
+    useEffect(() => {
+      const onKeyDown = (event: KeyboardEvent) => {
+        const view = viewRef.current;
+        if (view === null) return;
+        tryDeleteExplicitSelection(view, event, true);
+      };
+      window.addEventListener('keydown', onKeyDown);
+      return () => window.removeEventListener('keydown', onKeyDown);
+    }, []);
+
     const dispatchFindTr = (tr: Transaction | null): void => {
       const view = viewRef.current;
       if (view !== null && tr !== null) view.dispatch(tr);
@@ -314,6 +334,31 @@ export const ScriptEditor = forwardRef<ScriptEditorHandle, ScriptEditorProps>(
     const dispatchBatchTr = (tr: Transaction | null): void => {
       const view = viewRef.current;
       if (view !== null && tr !== null) view.dispatch(tr);
+    };
+
+    /**
+     * Delete 删除显式块选择：命中守卫时走既有批量删除事务（自动保存 / 撤销链路不变，一步可撤销）。
+     * `checkEditableTarget` 仅用于编辑器外兜底路径（工具条按钮 / body 聚焦）；编辑区自身是 contenteditable，
+     * 由 handleDOMEvents 路径直接处理，不再二次判定目标。
+     */
+    const tryDeleteExplicitSelection = (
+      view: EditorView,
+      event: KeyboardEvent,
+      checkEditableTarget: boolean,
+    ): boolean => {
+      if (event.defaultPrevented) return false;
+      if (readOnlyRef.current) return false;
+      if (event.key !== 'Delete') return false;
+      if (hasDeleteShortcutModifier(event)) return false;
+      if (event.isComposing || view.composing) return false;
+      if (checkEditableTarget && isEditableShortcutTarget(event.target)) return false;
+      if (hasOpenModalDialog()) return false;
+      if (!hasExplicitBlockSelection(view.state)) return false;
+      const tr = deleteSelectedBlocks(view.state);
+      if (tr === null) return false;
+      event.preventDefault();
+      view.dispatch(tr);
+      return true;
     };
 
     useImperativeHandle(

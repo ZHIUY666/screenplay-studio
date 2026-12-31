@@ -182,3 +182,57 @@ test('多选：跨块拖选后连续上移保持整组选中与整组移动', as
   await expect(page.locator('.sp-block-multi-selected')).toHaveCount(3);
   await waitSaved(page);
 });
+
+test('Delete 快捷键：显式选中单个块后删除，Ctrl+Z 撤销恢复', async () => {
+  const projectDir = await createProject({ 'night-shift.screenplay': SEED_SCREENPLAY });
+  dirs.push(projectDir);
+
+  const app = await launchApp({ projectDir });
+  apps.push(app);
+  const page = await getWorkspacePage(app);
+  await page.locator('[data-testid="script-list-item"]').first().click();
+  await expect(page.locator('.sp-block')).toHaveCount(5);
+
+  const blocks = page.locator('.sp-block');
+  // 先点首块落锚点，再 Shift+点击首块，显式选中仅 1 个块（工具条仍不显示）。
+  await blocks.nth(0).click({ force: true });
+  await blocks.nth(0).click({ force: true, modifiers: ['Shift'] });
+  await expect(page.locator('.sp-block-multi-selected')).toHaveCount(1);
+
+  await page.keyboard.press('Delete');
+  await expect(page.locator('.sp-block')).toHaveCount(4);
+  await waitSaved(page);
+
+  // 一步撤销恢复。
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.sp-block')).toHaveCount(5);
+  await waitSaved(page);
+});
+
+test('Delete 快捷键：显式选中多个块后批量删除，Ctrl+Z 撤销恢复', async () => {
+  const projectDir = await createProject({ 'night-shift.screenplay': SEED_SCREENPLAY });
+  dirs.push(projectDir);
+
+  const app = await launchApp({ projectDir });
+  apps.push(app);
+  const page = await getWorkspacePage(app);
+  await page.locator('[data-testid="script-list-item"]').first().click();
+  await expect(page.locator('.sp-block')).toHaveCount(5);
+
+  const blocks = page.locator('.sp-block');
+  await blocks.nth(0).click({ force: true });
+  await blocks.nth(1).click({ force: true, modifiers: ['Shift'] });
+  await expect(page.locator('[data-testid="batch-toolbar"]')).toBeVisible();
+  await expect(page.locator('[data-testid="batch-count-label"]')).toHaveText('已选 2 个元素块');
+  await expect(page.locator('.sp-block-multi-selected')).toHaveCount(2);
+
+  await page.keyboard.press('Delete');
+  await expect(page.locator('.sp-block')).toHaveCount(3);
+  await expect(page.locator('[data-testid="batch-toolbar"]')).toBeHidden();
+  await waitSaved(page);
+
+  // 一步撤销恢复。
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.sp-block')).toHaveCount(5);
+  await waitSaved(page);
+});

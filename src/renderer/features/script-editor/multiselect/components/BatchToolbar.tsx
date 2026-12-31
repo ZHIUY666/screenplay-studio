@@ -50,6 +50,9 @@ export function BatchToolbar({
       <span data-testid="batch-count-label" className="sp-batch-count">
         {`已选 ${count} 个元素块`}
       </span>
+      <span className="sp-batch-hint" aria-hidden="true">
+        Delete 删除所选
+      </span>
       <button
         type="button"
         data-testid="batch-move-up-button"
@@ -85,6 +88,7 @@ export function BatchToolbar({
         data-testid="batch-delete-button"
         className="sp-batch-btn sp-batch-danger"
         disabled={readOnly}
+        title="删除所选（Delete）"
         onClick={onDelete}
       >
         删除

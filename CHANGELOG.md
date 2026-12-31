@@ -2,6 +2,26 @@
 
 本项目变更记录面向用户。格式参考 Keep a Changelog；版本号遵循语义化版本。
 
+## [Unreleased] - 剧本编辑器 Delete 删除显式块选择快捷键
+
+### Added
+
+- **剧本编辑器 Delete 删除快捷键**：存在显式块选择（`Shift+点击` 保存的元素 id 集合，含仅 1 块）时，按 `Delete` 删除全部已选元素块，复用既有 `deleteSelectedBlocks` 批量事务与 `dispatchBatchTr` 链路（自动保存 / 撤销重做不变，一步可 Ctrl+Z 撤销），删除后光标落到既有批量删除目标位置（下一块开头 / 上一块末尾 / 空文档）。
+  - 守卫：只读 / 修复态不触发；焦点位于 `input/textarea/select/contentEditable`（查找替换栏、标题、弹窗输入等）不触发；模态对话框（`[role="dialog"]` / `[aria-modal="true"]`）打开时不触发；`Ctrl/Cmd/Alt/Shift + Delete` 修饰键组合不触发；输入法组合态（事件 `isComposing` 或视图 composing 状态）跳过；仅命中且可删时才 `preventDefault()`。
+  - 路径与去重：编辑区聚焦由 `handleDOMEvents.keydown` 在 PM 原生 keymap 之前处理；工具条按钮 / body 聚焦由 window keydown 兜底；两条路径经 `defaultPrevented`、只读态、可编辑目标判定与显式集合清空避免二次触发。
+  - 可发现性：批量工具条显示「Delete 删除所选」提示，删除按钮补充 title「删除所选（Delete）」。
+  - 边界：跨块文本选区派生的多选不是显式选择，`Delete` 保持 ProseMirror 原生删字符行为，不整块删除；普通光标、块内选区、输入法组合态行为不变；不改 `.screenplay` 数据格式、MCP/Agent 契约与插件逻辑。
+
+### Tests
+
+- 单元：`tests/unit/editor/multiselect.test.ts` 新增显式选择判定与修饰键守卫用例（显式集合含 1/多块为 true、跨块派生为 false、clear 后 false、Ctrl/Cmd/Alt/Shift 组合不触发）。
+- 组件：`tests/component/script-editor/editor-surface.test.tsx` 新增 8 例（单块显式选择 Delete 删除、多块批量删除、一步撤销恢复、普通光标不删整块、输入框聚焦不触发、模态对话框不触发、只读态不触发、修饰键组合不触发）；`tests/component/script-editor/batch-toolbar.test.tsx` 补充工具条提示文案与删除按钮 title 断言。
+- E2E：`tests/e2e/multiselect.spec.ts` 新增 2 例（单块显式选择 Delete 删除 + Ctrl+Z 撤销恢复；多块批量删除 + Ctrl+Z 撤销恢复）。
+
+### Docs
+
+- 更新 `docs/spec/editor-and-shortcuts.md`（§5.3 Delete 快捷键、守卫、路径去重与可发现性）、`docs/development/round9-p0p1-design.md`（§2.4 键盘与 §2.7 快捷键汇总）、本文件。
+
 ## [Unreleased] - 分镜 Delete 删除快捷键
 
 ### Added

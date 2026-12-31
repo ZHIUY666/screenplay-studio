@@ -199,7 +199,7 @@
   - 六个转换按钮 `batch-convert-sceneHeading`、`batch-convert-action`、`batch-convert-character`、`batch-convert-parenthetical`、`batch-convert-dialogue`、`batch-convert-transition`（文案用 `ELEMENT_KIND_LABELS`）
   - `batch-clear-button`（取消选择）
   - 只读下工具条不显示/按钮禁用。
-- **键盘**：`Escape` 在多选存在时先清除多选（返回 true，不失焦）；无多选时沿用现有 Esc。
+- **键盘**：`Escape` 在多选存在时先清除多选（返回 true，不失焦）；无多选时沿用现有 Esc。`Delete` 删除显式块选择（含仅 1 块）：仅当多选插件状态中的显式 id 集合非空时触发，复用既有 `deleteSelectedBlocks` 事务与撤销/自动保存链路；跨块文本选区派生的多选不触发，`Delete` 保持原生删字符行为。守卫：只读/修复态、焦点在 `input/textarea/select/contentEditable`、模态对话框（`[role="dialog"]`/`[aria-modal="true"]`）、`Ctrl/Cmd/Alt/Shift` 修饰键、IME 组合态均跳过；编辑区聚焦由 `handleDOMEvents.keydown` 处理，工具条按钮/ body 聚焦由 window keydown 兜底并避免二次触发。
 - **操作语义**（基于 A 的 `block-ops.ts`；全部单事务 + `closeHistory`，一步撤销）：
   - **上移/下移**：把选中块作为一组整体与紧邻上/下方的未选中块交换一位（`firstSelected === 0` 不可上移；`lastSelected === childCount-1` 不可下移 → 按钮禁用/无事务）；选中块相对顺序不变，`id`/文本/`number` 不变；移动后仍保持这些 id 被选中（工具条不消失），焦点回到首个选中块。
   - **删除**：单事务删除全部选中块；允许删到空文档；删除后清除多选、光标落到删除位置附近（下一块开头，无则上一块末尾/空文档）。剩余元素 id 不变。
@@ -322,7 +322,7 @@ export function normalizeDailyGoal(value: unknown): number; // 正整数 50..500
 | `Mod+Alt+=` / `Mod+Alt+-` / `Mod+Alt+0` | `view.zoomIn` / `view.zoomOut` / `view.zoomReset` | app |
 | 无默认键 | `view.toggleSceneNavigator`、`view.writingStats` | app（按钮/菜单入口） |
 
-查找浮层内：`Enter` 下一个、`Shift+Enter` 上一个、`Escape` 关闭。多选：`Shift+点击` 扩展、`Escape` 取消多选。专注模式：`Escape` 退出（无模态对话框时）。
+查找浮层内：`Enter` 下一个、`Shift+Enter` 上一个、`Escape` 关闭。多选：`Shift+点击` 扩展、`Escape` 取消多选、`Delete` 删除显式选中块（派生多选不触发）。专注模式：`Escape` 退出（无模态对话框时）。
 
 ---
 

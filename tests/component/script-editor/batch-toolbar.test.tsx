@@ -63,4 +63,12 @@ describe('批量工具条', () => {
     expect((screen.getByTestId('batch-convert-action') as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId('batch-move-up-button') as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it('显示 Delete 快捷键提示，删除按钮附带 title 说明', () => {
+    renderToolbar();
+    expect(screen.getByTestId('batch-delete-button').getAttribute('title')).toBe(
+      '删除所选（Delete）',
+    );
+    expect(document.querySelector('.sp-batch-hint')?.textContent).toContain('Delete 删除所选');
+  });
 });

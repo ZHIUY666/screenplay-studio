@@ -444,3 +444,132 @@ describe('ScriptEditor 表面', () => {
     expect(container.querySelectorAll('.sp-block-current')).toHaveLength(1);
   });
 });
+
+describe('ScriptEditor：Delete 删除显式块选择快捷键', () => {
+  const elements = [
+    el('a1', 'action', '第一段'),
+    el('a2', 'action', '第二段'),
+    el('a3', 'action', '第三段'),
+  ];
+
+  function mountEditor(readOnly = false) {
+    const onChange = vi.fn();
+    const ref = createRef<ScriptEditorHandle>();
+    const renderResult = render(
+      <ScriptEditor
+        ref={ref}
+        screenplay={sp(elements)}
+        documentKey="k-delete-shortcut"
+        readOnly={readOnly}
+        onChange={onChange}
+      />,
+    );
+    const blocks = () => [...renderResult.container.querySelectorAll('.sp-block')] as HTMLElement[];
+    const editorDom = renderResult.container.querySelector('.sp-editor') as HTMLElement;
+    return { onChange, ref, blocks, editorDom, ...renderResult };
+  }
+
+  function plainSelect(block: HTMLElement): void {
+    fireEvent.mouseDown(block, { button: 0 });
+  }
+
+  function shiftSelect(block: HTMLElement): void {
+    fireEvent.mouseDown(block, { button: 0, shiftKey: true });
+  }
+
+  it('显式选中单个块后按 Delete 删除该块（编辑区焦点路径）', () => {
+    const { onChange, blocks, editorDom, ref } = mountEditor();
+    const first = blocks()[0]!;
+    plainSelect(first);
+    shiftSelect(first);
+    expect(document.querySelectorAll('.sp-block-multi-selected')).toHaveLength(1);
+
+    fireEvent.keyDown(editorDom, { key: 'Delete' });
+    const latest = onChange.mock.calls.at(-1)?.[0] as Screenplay;
+    expect(latest.elements.map((e) => e.id)).toEqual(['a2', 'a3']);
+    expect(ref.current?.getScreenplay().elements).toHaveLength(2);
+  });
+
+  it('显式选中多个块后按 Delete 删除全部所选（编辑器外兜底路径）', async () => {
+    const { onChange, blocks, ref } = mountEditor();
+    plainSelect(blocks()[0]!);
+    shiftSelect(blocks()[1]!);
+    await screen.findByTestId('batch-toolbar');
+    expect(screen.getByTestId('batch-count-label').textContent).toBe('已选 2 个元素块');
+
+    // 焦点回到 body，走 window keydown 兜底路径删除。
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    const latest = onChange.mock.calls.at(-1)?.[0] as Screenplay;
+    expect(latest.elements.map((e) => e.id)).toEqual(['a3']);
+    expect(ref.current?.getScreenplay().elements).toHaveLength(1);
+  });
+
+  it('删除显式多选后一步撤销恢复全部块', async () => {
+    const { blocks, ref } = mountEditor();
+    plainSelect(blocks()[0]!);
+    shiftSelect(blocks()[1]!);
+    await screen.findByTestId('batch-toolbar');
+
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    expect(ref.current?.getScreenplay().elements).toHaveLength(1);
+
+    expect(ref.current?.executeCommand('edit.undo')).toBe(true);
+    expect(ref.current?.getScreenplay().elements.map((e) => e.id)).toEqual(['a1', 'a2', 'a3']);
+  });
+
+  it('无显式选择（普通光标）时按 Delete 不删除整块', () => {
+    const { blocks, editorDom, ref } = mountEditor();
+    const before = blocks().length;
+    fireEvent.keyDown(editorDom, { key: 'Delete' });
+    expect(blocks()).toHaveLength(before);
+    expect(ref.current?.getScreenplay().elements).toHaveLength(3);
+  });
+
+  it('焦点位于输入框时按 Delete 不删除块', async () => {
+    const { blocks, ref } = mountEditor();
+    plainSelect(blocks()[0]!);
+    shiftSelect(blocks()[1]!);
+    await screen.findByTestId('batch-toolbar');
+
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    input.focus();
+    fireEvent.keyDown(input, { key: 'Delete' });
+    expect(ref.current?.getScreenplay().elements).toHaveLength(3);
+    input.remove();
+  });
+
+  it('模态对话框打开时按 Delete 不删除块', async () => {
+    const { blocks, ref } = mountEditor();
+    plainSelect(blocks()[0]!);
+    shiftSelect(blocks()[1]!);
+    await screen.findByTestId('batch-toolbar');
+
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    document.body.appendChild(dialog);
+    fireEvent.keyDown(document.body, { key: 'Delete' });
+    expect(ref.current?.getScreenplay().elements).toHaveLength(3);
+    dialog.remove();
+  });
+
+  it('只读态下按 Delete 不删除块', () => {
+    const { onChange, editorDom, ref } = mountEditor(true);
+    fireEvent.keyDown(editorDom, { key: 'Delete' });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(ref.current?.getScreenplay().elements).toHaveLength(3);
+  });
+
+  it('Ctrl/Cmd/Alt/Shift + Delete 修饰键组合不触发删除', async () => {
+    const { blocks, ref } = mountEditor();
+    plainSelect(blocks()[0]!);
+    shiftSelect(blocks()[1]!);
+    await screen.findByTestId('batch-toolbar');
+
+    for (const mod of ['ctrlKey', 'metaKey', 'altKey', 'shiftKey'] as const) {
+      fireEvent.keyDown(document.body, { key: 'Delete', [mod]: true });
+    }
+    expect(ref.current?.getScreenplay().elements).toHaveLength(3);
+  });
+});

@@ -423,6 +423,13 @@
   white-space: nowrap;
 }
 
+.sp-batch-hint {
+  margin-right: var(--ui-space-1);
+  font-size: var(--ui-text-body-sm-size);
+  color: var(--ui-color-text-secondary);
+  white-space: nowrap;
+}
+
 .sp-batch-btn {
   display: inline-flex;
   align-items: center;

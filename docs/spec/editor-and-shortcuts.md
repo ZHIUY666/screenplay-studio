@@ -163,6 +163,9 @@
 ### 5.3 多选与批量操作
 - 触发：`Shift+点击` 顶层块（锚点..目标区间）；跨 ≥2 个顶层块的文本选区自动派生为多选；`Esc` 或普通点击/取消选择/文档变化清除。
 - 选中块装饰 `.sp-block-multi-selected` / `data-multi-selected="true"`；选区 ≥2 块且非只读时显示 `batch-toolbar`：`batch-count-label`（「已选 N 个元素块」）、`batch-move-up-button`、`batch-move-down-button`、`batch-delete-button`、`batch-convert-sceneHeading` / `batch-convert-action` / `batch-convert-character` / `batch-convert-parenthetical` / `batch-convert-dialogue` / `batch-convert-transition`、`batch-clear-button`。
+- `Delete` 删除显式块选择：存在显式块选择（`Shift+点击` 保存的元素 id 集合，含仅 1 块）时，按 `Delete` 删除全部已选块，走既有批量删除事务（自动保存 / 撤销链路不变，一步可撤销），删除后选区/光标落到既有批量删除目标位置（下一块开头 / 上一块末尾 / 空文档）。跨块文本选区派生的多选不是显式选择，`Delete` 保持 ProseMirror 原生删字符行为，不整块删除。
+  - 守卫：只读 / 修复态不触发；焦点位于 `input/textarea/select/contentEditable`（查找替换栏、标题、弹窗输入等）不触发；模态对话框（`[role="dialog"]` / `[aria-modal="true"]`）打开时不触发；`Ctrl/Cmd/Alt/Shift + Delete` 修饰键组合不触发；输入法组合态（事件 `isComposing` 或视图 composing 状态）跳过；仅命中且可删时才 `preventDefault()`。编辑区聚焦由 `handleDOMEvents.keydown` 处理，工具条按钮 / body 聚焦由 window keydown 兜底，两条路径经 `defaultPrevented`、只读态、可编辑目标与显式集合清空避免二次触发。
+  - 可发现性：批量工具条显示「Delete 删除所选」提示，删除按钮附带 title「删除所选（Delete）」。
 - 上移/下移：选中块作为一组与紧邻未选中块整体交换一位；首/尾禁用；跨块拖选派生的多选在批量操作后仍保持整组选中（写回显式元素 id），自动补号等 appended 事务不清除多选；焦点落回首个选中块。删除允许删到空文档。转换保留 `id` 与文本，转离 `sceneHeading` 清 `number`，转为 `sceneHeading` 时 `number` 置空后自动补号。全部单事务一步撤销；无块需要变化时不产生事务。
 
 ### 5.4 粘贴智能识别
