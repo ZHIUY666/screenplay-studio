@@ -1247,7 +1247,8 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     };
 
     const failStage = async (code: ErrorCode, message: string, text: string): Promise<void> => {
-      const failed: AgentMessage = { ...assistant, status: 'failed', errorCode: code, text };
+      // 失败消息始终带上可见文字（优先 CLI 错误输出，没有时退回错误说明），避免出现空白失败气泡。
+      const failed: AgentMessage = { ...assistant, status: 'failed', errorCode: code, text: text.trim() !== '' ? text : message };
       await replaceMessage(failed);
       emit({
         type: 'run_failed',

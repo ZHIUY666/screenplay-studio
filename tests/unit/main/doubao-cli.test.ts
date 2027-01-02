@@ -5,7 +5,9 @@ import {
   buildDoubaoArgs,
   classifyExit,
   classifySpawnError,
+  createDoubaoOutputParser,
   createDoubaoCliRunner,
+  detectDoubaoCliCapabilities,
   detectCliKind,
   extractJsonText,
   resolveDoubaoCli,
@@ -28,12 +30,70 @@ describe('doubao-cli 纯函数', () => {
     expect(modify).toContain('改一下标题');
   });
 
-  it('classic 只读用 ask_always，修改用 ask_risky，绝不使用 always_allow', () => {
-    const readonlyArgs = buildDoubaoArgs({ kind: 'classic', mode: 'readonly', dir: '/proj', prompt: 'p' });
-    expect(readonlyArgs).toEqual(['-C', '/proj', '--permission-mode', 'ask_always', '-p', 'p']);
+  it('classic 只读用 ask_risky（非交互可自动放行读取），修改用 always_allow（仅确认后），支持时附带 stream-json', () => {
+    const readonlyArgs = buildDoubaoArgs({
+      kind: 'classic',
+      mode: 'readonly',
+      dir: '/proj',
+      prompt: 'p',
+      supportsStreamJson: true,
+    });
+    expect(readonlyArgs).toEqual([
+      '-C',
+      '/proj',
+      '--permission-mode',
+      'ask_risky',
+      '--output-format',
+      'stream-json',
+      '-p',
+      'p',
+    ]);
     const modifyArgs = buildDoubaoArgs({ kind: 'classic', mode: 'modify', dir: '/proj', prompt: 'p' });
-    expect(modifyArgs).toEqual(['-C', '/proj', '--permission-mode', 'ask_risky', '-p', 'p']);
-    expect([...readonlyArgs, ...modifyArgs]).not.toContain('always_allow');
+    expect(modifyArgs).toEqual(['-C', '/proj', '--permission-mode', 'always_allow', '-p', 'p']);
+  });
+
+  it('help 声明 --output-format 与 stream-json 时启用 stream-json 能力；desktop 不启用', () => {
+    expect(detectDoubaoCliCapabilities('-p <提示词> --output-format text|json|stream-json')).toEqual({
+      kind: 'classic',
+      supportsStreamJson: true,
+    });
+    expect(detectDoubaoCliCapabilities('-C <目录> -p <提示词>')).toEqual({
+      kind: 'classic',
+      supportsStreamJson: false,
+    });
+    expect(
+      detectDoubaoCliCapabilities('--platform doubao sessions create --output-format stream-json'),
+    ).toEqual({ kind: 'desktop-sessions', supportsStreamJson: false });
+  });
+
+  it('NDJSON 解析：跨块增量回调只输出正文，最终取 result.content，不把协议 JSON 当正文', () => {
+    const chunks: string[] = [];
+    const parser = createDoubaoOutputParser((text) => chunks.push(text));
+    parser.feed('{"type":"system","subtype":"init","session_id":"s1"}\n{"type":"stream_event","session_');
+    parser.feed(
+      'id":"s1","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"分析"}}}\n',
+    );
+    parser.feed(
+      '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"完成"}}}\n{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"分析完成"}]}}\n{"type":"result","subtype":"success","is_error":false,"ok":true,"result":{"type":"text","content":"分析完成：结论"}',
+    );
+    parser.feed('}\n');
+    const summary = parser.finish();
+    expect(chunks).toEqual(['分析', '完成']);
+    expect(summary.text).toBe('分析完成：结论');
+    expect(summary.streamedText).toBe('分析完成');
+    expect(summary.sawStructuredEvents).toBe(true);
+    expect(summary.isError).toBe(false);
+  });
+
+  it('NDJSON 解析：result 错误与 permission_denials 提取为可见错误详情', () => {
+    const parser = createDoubaoOutputParser();
+    parser.feed(
+      '{"type":"result","subtype":"error_during_execution","is_error":true,"ok":false,"code":"interaction_required","errors":["User input is required..."],"denials":["write"]}\n',
+    );
+    const summary = parser.finish();
+    expect(summary.isError).toBe(true);
+    expect(summary.errorCode).toBe('interaction_required');
+    expect(summary.errors.join('\n')).toContain('User input is required');
   });
 
   it('desktop-sessions 两种模式都走 sessions create + AskOnRisk + json', () => {
@@ -202,17 +262,33 @@ class FakeChild {
   readonly stdin = null;
   private readonly emitter = new EventEmitter();
   killed = false;
-  on(event: 'exit' | 'error', cb: (...args: unknown[]) => void): this {
+  on(event: 'exit' | 'close' | 'error', cb: (...args: unknown[]) => void): this {
     this.emitter.on(event, cb);
     return this;
   }
   kill(): boolean {
     this.killed = true;
-    setImmediate(() => this.emitter.emit('exit', null, 'SIGKILL'));
+    setImmediate(() => {
+      this.emitter.emit('exit', null, 'SIGKILL');
+      this.emitter.emit('close', null, 'SIGKILL');
+    });
     return true;
   }
   exit(code: number): void {
-    setImmediate(() => this.emitter.emit('exit', code, null));
+    setImmediate(() => {
+      this.emitter.emit('exit', code, null);
+      this.emitter.emit('close', code, null);
+    });
+  }
+  /** 模拟真实子进程：`exit` 先触发，尾部 stdout 数据随后到达，最后才是 `close`。 */
+  exitWithLateOutput(code: number, lateOutput: () => void): void {
+    setImmediate(() => {
+      this.emitter.emit('exit', code, null);
+      setImmediate(() => {
+        lateOutput();
+        this.emitter.emit('close', code, null);
+      });
+    });
   }
   fail(err: NodeJS.ErrnoException): void {
     setImmediate(() => this.emitter.emit('error', err));
@@ -249,14 +325,34 @@ describe('runner 探测与执行', () => {
     expect(result.state).toBe('not_found');
   });
 
-  it('classic 完整链路：help + auth 探测就绪，run 成功且参数精确', async () => {
+  it('classic 完整链路：help + auth status（不带 --json）探测就绪，stream-json 成功输出且参数精确', async () => {
     const help = new FakeChild();
-    help.stdout.emit('data', '-C, --directory  -p, --prompt');
-  help.exit(0);
+    help.stdout.emit(
+      'data',
+      '-C, --directory  -p, --prompt  --permission-mode ask_always|ask_risky|always_allow  --output-format text|json|stream-json',
+    );
+    help.exit(0);
     const auth = new FakeChild();
+    auth.stdout.emit('data', '已登录\n');
     auth.exit(0);
     const run = new FakeChild();
-    run.stdout.emit('data', '分析结论：分镜齐全。');
+    run.stdout.emit('data', '{"type":"system","subtype":"init","session_id":"s1"}\n');
+    run.stdout.emit(
+      'data',
+      '{"type":"stream_event","session_id":"s1","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"分析结论："}}}\n',
+    );
+    run.stdout.emit(
+      'data',
+      '{"type":"stream_event","session_id":"s1","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"分镜齐全。"}}}\n',
+    );
+    run.stdout.emit(
+      'data',
+      '{"type":"assistant","session_id":"s1","message":{"role":"assistant","content":[{"type":"text","text":"分析结论：分镜齐全。"}]}}\n',
+    );
+    run.stdout.emit(
+      'data',
+      '{"type":"result","subtype":"success","is_error":false,"ok":true,"result":{"type":"text","content":"分析结论：分镜齐全。"}}\n',
+    );
     run.exit(0);
 
     const exe = 'C:/tools/doubao.exe';
@@ -265,19 +361,230 @@ describe('runner 探测与执行', () => {
     const probe = await runner.probe(exe);
     expect(probe.state).toBe('ready');
     expect(probe.cliKind).toBe('classic');
+    expect(calls[0]?.args).toEqual(['--help']);
+    expect(calls[1]?.args).toEqual(['auth', 'status']);
 
+    const chunks: string[] = [];
     const result = await runner.run({
       mode: 'readonly',
       dir: '/proj',
       projectId: 'prj',
       prompt: '分析一下',
-  signal: new AbortController().signal,
+      signal: new AbortController().signal,
       cliPath: exe,
+      onOutput: (text) => chunks.push(text),
     });
     expect(result.status).toBe('completed');
     expect(result.output).toBe('分析结论：分镜齐全。');
+    expect(chunks).toEqual(['分析结论：', '分镜齐全。']);
     const last = calls[calls.length - 1];
-    expect(last?.args).toEqual(['-C', '/proj', '--permission-mode', 'ask_always', '-p', expect.stringContaining('分析一下')]);
+    expect(last?.args).toEqual([
+      '-C',
+      '/proj',
+      '--permission-mode',
+      'ask_risky',
+      '--output-format',
+      'stream-json',
+      '-p',
+      expect.stringContaining('分析一下'),
+    ]);
+  });
+
+  it('异步到达的 stdout（spawn 返回后才 emit，且尾部数据晚于 exit、早于 close）仍被完整捕获并解析', async () => {
+    // 回归：attachOutput 若返回字符串值快照，真实子进程异步 data 会丢失，导致 help 探测失配、
+    // 最终输出为空并误报「未返回任何分析内容」；waitExit 若只等 exit 会丢掉最终 result 行。
+    const help = new FakeChild();
+    setImmediate(() => {
+      help.stdout.emit('data', '-p <提示词> --output-format text|json|stream-json');
+      help.exit(0);
+    });
+    const auth = new FakeChild();
+    setImmediate(() => {
+      auth.stderr.emit('data', '已登录\n');
+      auth.exit(0);
+    });
+    const run = new FakeChild();
+    setImmediate(() => {
+      run.stdout.emit('data', '{"type":"system","subtype":"init","session_id":"s1"}\n');
+    });
+    run.exitWithLateOutput(0, () => {
+      run.stdout.emit(
+        'data',
+        '{"type":"stream_event","session_id":"s1","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"异步分析结论"}}}\n',
+      );
+      run.stdout.emit(
+        'data',
+        '{"type":"result","subtype":"success","is_error":false,"ok":true,"result":{"type":"text","content":"异步分析结论"}}\n',
+      );
+    });
+
+    const exe = 'C:/tools/doubao.exe';
+    const { runner, calls } = makeRunner({ fs: makeFs({ [exe]: 'file' }), children: [help, auth, run] });
+    const probe = await runner.probe(exe);
+    expect(probe.state).toBe('ready');
+
+    const chunks: string[] = [];
+    const result = await runner.run({
+      mode: 'readonly',
+      dir: '/proj',
+      projectId: 'prj',
+      prompt: '分析一下',
+      signal: new AbortController().signal,
+      cliPath: exe,
+      onOutput: (text) => chunks.push(text),
+    });
+    expect(result.status).toBe('completed');
+    expect(result.output).toBe('异步分析结论');
+    expect(chunks).toEqual(['异步分析结论']);
+    const runCall = calls[calls.length - 1];
+    expect(runCall?.args).toContain('--output-format');
+    expect(runCall?.args).toContain('stream-json');
+  });
+
+  it('异步到达的 stderr（未登录）在进程 close 后仍参与错误分类与可见详情', async () => {
+    const help = new FakeChild();
+    setImmediate(() => {
+      help.stdout.emit('data', '--output-format text|json|stream-json');
+      help.exit(0);
+    });
+    const auth = new FakeChild();
+    setImmediate(() => {
+      auth.stderr.emit('data', '已登录\n');
+      auth.exit(0);
+    });
+    const run = new FakeChild();
+    run.exitWithLateOutput(4, () => {
+      run.stderr.emit('data', 'login_required: 需要登录，请在终端运行 doubao login 后重新启动 CLI。\n');
+    });
+
+    const exe = 'C:/tools/doubao.exe';
+    const { runner } = makeRunner({ fs: makeFs({ [exe]: 'file' }), children: [help, auth, run] });
+    await runner.probe(exe);
+    const result = await runner.run({
+      mode: 'readonly',
+      dir: '/proj',
+      projectId: 'prj',
+      prompt: '分析一下',
+      signal: new AbortController().signal,
+      cliPath: exe,
+    });
+    expect(result.status).toBe('failed');
+    expect(result.errorCode).toBe('AGENT_DOUBAO_CLI_LOGIN_REQUIRED');
+    expect(result.output).toContain('login_required');
+  });
+
+  it('未登录时 probe 返回 login_required（auth status stderr login_required + exit 4）', async () => {
+    const help = new FakeChild();
+    help.stdout.emit('data', '-p <提示词> --output-format stream-json');
+    help.exit(0);
+    const auth = new FakeChild();
+    auth.stderr.emit('data', 'login_required: 当前未登录，请运行 `doubao login` 登录\n');
+    auth.exit(4);
+    const exe = 'C:/tools/doubao.exe';
+    const { runner, calls } = makeRunner({ fs: makeFs({ [exe]: 'file' }), children: [help, auth] });
+    const probe = await runner.probe(exe);
+    expect(probe.state).toBe('login_required');
+    expect(probe.message).toContain('doubao login');
+    expect(calls[1]?.args).toEqual(['auth', 'status']);
+  });
+
+  it('stream-json 错误 result（login_required）→ 失败且 output 带可见错误详情', async () => {
+    const help = new FakeChild();
+    help.stdout.emit('data', '-p <提示词> --output-format stream-json');
+    help.exit(0);
+    const run = new FakeChild();
+    run.stdout.emit(
+      'data',
+      '{"type":"result","subtype":"error_during_execution","is_error":true,"ok":false,"code":"login_required","errors":["login_required: 当前未登录，请运行 doubao login 登录"]}\n',
+    );
+    run.stderr.emit('data', 'login_required: 当前未登录，请运行 `doubao login` 登录\n');
+    run.exit(4);
+    const exe = 'C:/tools/doubao.exe';
+    const { runner } = makeRunner({ fs: makeFs({ [exe]: 'file' }), children: [help, run] });
+    const result = await runner.run({
+      mode: 'readonly',
+      dir: '/proj',
+      projectId: 'prj',
+      prompt: '分析',
+      signal: new AbortController().signal,
+      cliPath: exe,
+    });
+    expect(result.status).toBe('failed');
+    expect(result.errorCode).toBe('AGENT_DOUBAO_CLI_LOGIN_REQUIRED');
+    expect(result.output).toContain('login_required');
+    expect(result.errorMessage).toContain('doubao login');
+  });
+
+  it('stream-json 成功但无正文 → 失败并提示未返回分析内容', async () => {
+    const help = new FakeChild();
+    help.stdout.emit('data', '-p <提示词> --output-format stream-json');
+    help.exit(0);
+    const run = new FakeChild();
+    run.stdout.emit(
+      'data',
+      '{"type":"result","subtype":"success","is_error":false,"ok":true,"result":{"type":"text","content":""}}\n',
+    );
+    run.exit(0);
+    const exe = 'C:/tools/doubao.exe';
+    const { runner } = makeRunner({ fs: makeFs({ [exe]: 'file' }), children: [help, run] });
+    const result = await runner.run({
+      mode: 'readonly',
+      dir: '/proj',
+      projectId: 'prj',
+      prompt: '分析',
+      signal: new AbortController().signal,
+      cliPath: exe,
+    });
+    expect(result.status).toBe('failed');
+    expect(result.errorCode).toBe('AGENT_DOUBAO_CLI_FAILED');
+    expect(result.errorMessage).toContain('未返回任何分析内容');
+  });
+
+  it('stream-json 非交互审批被自动拒绝（interaction_required）→ DENIED 且带可操作提示', async () => {
+    const help = new FakeChild();
+    help.stdout.emit('data', '-p <提示词> --output-format stream-json');
+    help.exit(0);
+    const run = new FakeChild();
+    run.stdout.emit(
+      'data',
+      '{"type":"result","subtype":"error_during_execution","is_error":true,"ok":false,"code":"interaction_required","errors":["User input is required."]}\n',
+    );
+    run.stderr.emit('data', '· Automatically rejected: file edit execution approval (approvals are unavailable in non-interactive mode)\n');
+    run.exit(0);
+    const exe = 'C:/tools/doubao.exe';
+    const { runner } = makeRunner({ fs: makeFs({ [exe]: 'file' }), children: [help, run] });
+    const result = await runner.run({
+      mode: 'readonly',
+      dir: '/proj',
+      projectId: 'prj',
+      prompt: '分析',
+      signal: new AbortController().signal,
+      cliPath: exe,
+    });
+    expect(result.status).toBe('failed');
+    expect(result.errorCode).toBe('AGENT_DOUBAO_CLI_DENIED');
+    expect(result.output).toContain('Automatically rejected');
+  });
+
+  it('text 输出失败时把 stderr（未登录）写入 output，避免空白失败气泡', async () => {
+    const help = new FakeChild();
+    help.exit(0);
+    const run = new FakeChild();
+    run.stderr.emit('data', 'login_required: 需要登录，请在终端运行 doubao login 后重新启动 CLI。\n');
+    run.exit(4);
+    const exe = 'C:/tools/doubao.exe';
+    const { runner } = makeRunner({ fs: makeFs({ [exe]: 'file' }), children: [help, run] });
+    const result = await runner.run({
+      mode: 'readonly',
+      dir: '/proj',
+      projectId: 'prj',
+      prompt: 'x',
+      signal: new AbortController().signal,
+      cliPath: exe,
+    });
+    expect(result.status).toBe('failed');
+    expect(result.errorCode).toBe('AGENT_DOUBAO_CLI_LOGIN_REQUIRED');
+    expect(result.output).toContain('login_required');
   });
 
   it('并发第二个 run 返回 BUSY', async () => {

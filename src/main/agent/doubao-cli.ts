@@ -16,8 +16,16 @@ import type { Logger } from '@application/ports/logger';
  * - 日志只记录引擎 / 模式 / cliKind / 退出码 / 耗时，不含路径、正文与提示词。
  *
  * 真实 CLI 契约（2.43.1 `@bytedance/doubao-cli`，classic）：
- * - `-C <dir>` 工作目录；`-p <prompt>` 非交互执行；
- * - `--permission-mode ask_always | ask_risky | always_allow`（本宿主绝不使用 `always_allow`）。
+ * - `-C <dir>` 工作目录；`-p <prompt>` 非交互单次执行；
+ * - `--permission-mode ask_always | ask_risky | always_allow`；
+ *   非交互模式下任何需要审批的动作都会被 CLI 自动拒绝，因此：
+ *   - 只读模式使用 `ask_risky`（读取等非风险操作自动放行，写入等风险操作被自动拒绝），
+ *     再叠加只读提示词约束；
+ *   - 修改模式仅在应用内用户已显式确认后，使用 `always_allow` 才能真正落盘（提示词约束目录）。
+ * - `--output-format stream-json` 时 stdout 逐行输出 JSON 事件：
+ *   `session.created/bound`、`message.delta` → `stream_event`、`message.replaced/completed` → `assistant`、
+ *   末尾 `result`（`ok/is_error/result.content/errors/code`）；stderr 输出进度与错误文本。
+ *   本宿主解析 NDJSON 提取增量文本与最终回复；旧版本无 `--output-format` 时退回默认 text 输出。
  * 另一个 0.x 同名包（macOS 桌面版后端）走 `--platform doubao sessions create ...` 契约，
  * 仅在 `--help` 同时包含 `--platform` 与 `sessions` 时才按 desktop-sessions 适配。
  */
@@ -72,10 +80,12 @@ export interface DoubaoArgsInput {
   readonly mode: DoubaoRunMode;
   readonly dir: string;
   readonly prompt: string;
+  /** classic 且 `--help` 声明 `--output-format`/`stream-json` 时为 true。 */
+  readonly supportsStreamJson?: boolean;
 }
 
-/** 按探测出的 CLI 契约构造参数数组；绝不生成 `always_allow`。 */
-export function buildDoubaoArgs({ kind, mode, dir, prompt }: DoubaoArgsInput): readonly string[] {
+/** 按探测出的 CLI 契约构造参数数组。 */
+export function buildDoubaoArgs({ kind, mode, dir, prompt, supportsStreamJson }: DoubaoArgsInput): readonly string[] {
   if (kind === 'desktop-sessions') {
     return [
       '--platform',
@@ -93,20 +103,40 @@ export function buildDoubaoArgs({ kind, mode, dir, prompt }: DoubaoArgsInput): r
       '--json',
     ];
   }
-  const permissionMode = mode === 'readonly' ? 'ask_always' : 'ask_risky';
-  return ['-C', dir, '--permission-mode', permissionMode, '-p', prompt];
+  // 非交互 -p 模式无法回答审批：ask_always 会让所有工具动作都被自动拒绝，只读分析改用 ask_risky；
+  // 修改模式经应用内确认与执行前快照后使用 always_allow（仅此分支，且提示词约束在当前项目目录内）。
+  const permissionMode = mode === 'readonly' ? 'ask_risky' : 'always_allow';
+  const args: string[] = ['-C', dir, '--permission-mode', permissionMode];
+  if (supportsStreamJson === true) {
+    args.push('--output-format', 'stream-json');
+  }
+  args.push('-p', prompt);
+  return args;
+}
+
+export interface DoubaoCliCapabilities {
+  readonly kind: DoubaoCliKind;
+  readonly supportsStreamJson: boolean;
+}
+
+/** 由 `--help` 文本判定 CLI 契约与输出能力；无明确桌面版特征时回退官方 classic。 */
+export function detectDoubaoCliCapabilities(helpText: string): DoubaoCliCapabilities {
+  const kind: DoubaoCliKind =
+    helpText.includes('--platform') && helpText.includes('sessions') ? 'desktop-sessions' : 'classic';
+  const supportsStreamJson =
+    kind === 'classic' && helpText.includes('--output-format') && helpText.includes('stream-json');
+  return { kind, supportsStreamJson };
 }
 
 /** 由 `--help` 文本判定 CLI 契约；无明确桌面版特征时回退官方 classic。 */
 export function detectCliKind(helpText: string): DoubaoCliKind {
-  if (helpText.includes('--platform') && helpText.includes('sessions')) {
-    return 'desktop-sessions';
-  }
-  return 'classic';
+  return detectDoubaoCliCapabilities(helpText).kind;
 }
 
-const LOGIN_PATTERN = /login_required|未登录|not logged in|请先登录|401/i;
-const DENIED_PATTERN = /permission[ _]denied|需要授权|拒绝权限|denied to/i;
+const LOGIN_PATTERN =
+  /login_required|未登录|not logged in|not_logged_in|signed_out|请先登录|请先运行\s+`?doubao login|401/i;
+const DENIED_PATTERN =
+  /permission[ _]denied|permission_denied|需要授权|拒绝权限|denied to|interaction_required|approvals? (?:is|are) unavailable|user input is required/i;
 
 export interface DoubaoClassification {
   readonly errorCode: ErrorCode;
@@ -176,6 +206,227 @@ function extractTextField(value: unknown): string | null {
 }
 
 /* -------------------------------------------------------------------------- */
+/* classic `--output-format stream-json` 逐行 JSON 事件解析                       */
+/* -------------------------------------------------------------------------- */
+
+export interface DoubaoOutputSummary {
+  /** 最终可展示文本：result 内容 > assistant 完整消息 > 流式累计文本 > 非 JSON 纯文本。 */
+  readonly text: string;
+  readonly streamedText: string;
+  readonly errors: readonly string[];
+  readonly errorCode: string | null;
+  readonly isError: boolean;
+  /** 是否至少识别到一个结构化事件（stream_event/assistant/result/user/system）。 */
+  readonly sawStructuredEvents: boolean;
+  readonly sawResult: boolean;
+}
+
+export interface DoubaoOutputParser {
+  readonly feed: (chunk: string) => void;
+  readonly finish: () => DoubaoOutputSummary;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function extractAssistantMessageText(message: unknown): string | null {
+  if (typeof message === 'string') return message;
+  const record = asRecord(message);
+  if (record === null) return null;
+  const content = record.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    let text = '';
+    for (const block of content) {
+      const item = asRecord(block);
+      if (item !== null && item.type === 'text' && typeof item.text === 'string') text += item.text;
+    }
+    return text === '' ? null : text;
+  }
+  return typeof record.text === 'string' ? record.text : null;
+}
+
+function extractErrorMessages(value: unknown): string[] {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed === '' ? [] : [trimmed];
+  }
+  if (Array.isArray(value)) return value.flatMap(extractErrorMessages);
+  const record = asRecord(value);
+  if (record === null) return [];
+  for (const key of ['message', 'error', 'msg', 'detail', 'content']) {
+    if (record[key] !== undefined) {
+      const nested = extractErrorMessages(record[key]);
+      if (nested.length > 0) return nested;
+    }
+  }
+  return typeof record.code === 'string' && record.code.trim() !== '' ? [record.code.trim()] : [];
+}
+
+/**
+ * 增量解析 classic CLI 的 NDJSON 输出（stdout 或 stderr 均可喂入）。
+ * - `stream_event` / `content_block_delta` / `text_delta` → 立即通过 onDelta 回调累积流式文本；
+ * - `assistant` 的 content[type=text] → 完整助手快照（不重复回调，避免与增量叠加）；
+ * - `result` → ok/is_error/result.content/errors/code 决定最终输出与失败分类；
+ * - 非 JSON 行按纯文本保留，作为无结构化输出时的兜底。
+ */
+export function createDoubaoOutputParser(onDelta?: (text: string) => void): DoubaoOutputParser {
+  let buffer = '';
+  let resultText: string | null = null;
+  let assistantText = '';
+  let streamedText = '';
+  let plainText = '';
+  const errors: string[] = [];
+  let errorCode: string | null = null;
+  let isError = false;
+  let sawStructuredEvents = false;
+  let sawResult = false;
+
+  const addErrors = (values: readonly string[]): void => {
+    for (const value of values) {
+      if (!errors.includes(value)) errors.push(value);
+    }
+  };
+
+  const handleObject = (value: unknown): boolean => {
+    const record = asRecord(value);
+    if (record === null) return false;
+    const type = typeof record.type === 'string' ? record.type : '';
+    switch (type) {
+      case 'stream_event': {
+        sawStructuredEvents = true;
+        const event = asRecord(record.event);
+        const delta = event === null ? null : asRecord(event.delta);
+        if (delta !== null && delta.type === 'text_delta' && typeof delta.text === 'string' && delta.text !== '') {
+          streamedText += delta.text;
+          onDelta?.(delta.text);
+        }
+        return true;
+      }
+      case 'assistant': {
+        sawStructuredEvents = true;
+        const text = extractAssistantMessageText(record.message);
+        if (text !== null && text.trim() !== '') assistantText = text;
+        return true;
+      }
+      case 'result': {
+        sawStructuredEvents = true;
+        sawResult = true;
+        const resultField = record.result;
+        if (typeof resultField === 'string') {
+          resultText = resultField;
+        } else {
+          const resultRecord = asRecord(resultField);
+          if (resultRecord !== null) {
+            if (typeof resultRecord.content === 'string') resultText = resultRecord.content;
+            else if (typeof resultRecord.text === 'string') resultText = resultRecord.text;
+          }
+        }
+        if (record.is_error === true || record.ok === false) {
+          isError = true;
+          addErrors(extractErrorMessages(record.errors));
+          addErrors(extractErrorMessages(record.error));
+          if (errors.length === 0) errors.push('豆包 CLI 返回错误但未提供详情');
+        }
+        const explicitCode = typeof record.code === 'string' ? record.code : null;
+        const errorRecord = asRecord(record.error);
+        if (explicitCode !== null && explicitCode !== '') errorCode = explicitCode;
+        else if (errorRecord !== null && typeof errorRecord.code === 'string') errorCode = errorRecord.code;
+        return true;
+      }
+      case 'system':
+      case 'user':
+      case 'tool_use':
+      case 'tool_result':
+      case 'assistant_delta':
+        sawStructuredEvents = true;
+        return true;
+      default:
+        return false;
+    }
+  };
+
+  const processLine = (rawLine: string): void => {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (line.trim() === '') return;
+    const trimmed = line.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(trimmed) as unknown;
+      } catch {
+        plainText += `${line}\n`;
+        return;
+      }
+      if (handleObject(parsed)) return;
+      // 无法识别的 JSON 行不当作正文，避免把协议噪声展示给用户。
+      return;
+    }
+    plainText += `${line}\n`;
+  };
+
+  return {
+    feed(chunk: string): void {
+      buffer += chunk;
+      for (;;) {
+        const index = buffer.indexOf('\n');
+        if (index === -1) break;
+        const line = buffer.slice(0, index);
+        buffer = buffer.slice(index + 1);
+        processLine(line);
+      }
+    },
+    finish(): DoubaoOutputSummary {
+      if (buffer !== '') {
+        const tail = buffer;
+        buffer = '';
+        processLine(tail);
+      }
+      const text =
+        resultText !== null && resultText.trim() !== ''
+          ? resultText
+          : assistantText.trim() !== ''
+            ? assistantText
+            : streamedText.trim() !== ''
+              ? streamedText
+              : plainText.replace(/\n+$/, '');
+      return {
+        text,
+        streamedText,
+        errors,
+        errorCode,
+        isError,
+        sawStructuredEvents,
+        sawResult,
+      };
+    },
+  };
+}
+
+/** 过滤 stderr 中非答案的协议/进度行，保留错误与可读文本。 */
+export function readableStderr(stderr: string): string {
+  return stderr
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('· ') && !line.startsWith('{"type":"session"'))
+    .join('\n')
+    .trim();
+}
+
+/** 失败详情：保留 `· 自动拒绝` 等进度提示，仅剔除会话握手 JSON 行。 */
+function failureStderr(stderr: string): string {
+  return stderr
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('{"type":"session"'))
+    .join('\n')
+    .trim();
+}
+
+/* -------------------------------------------------------------------------- */
 /* 可注入文件系统 / 进程形状                                                    */
 /* -------------------------------------------------------------------------- */
 
@@ -197,7 +448,7 @@ export interface DoubaoChildLike {
   readonly stderr: DoubaoChildStream | null;
   readonly stdin: null;
   readonly kill: (signal?: NodeJS.Signals) => boolean;
-  readonly on: (event: 'exit' | 'error', cb: (...args: unknown[]) => void) => void;
+  readonly on: (event: 'exit' | 'close' | 'error', cb: (...args: unknown[]) => void) => void;
 }
 
 export type SpawnImpl = (
@@ -380,7 +631,7 @@ export interface DoubaoCliRunnerOptions {
 }
 
 interface ProbeState {
-  readonly cliKind: DoubaoCliKind;
+  readonly capabilities: DoubaoCliCapabilities;
   readonly checkedAt: number;
 }
 
@@ -426,30 +677,31 @@ export function createDoubaoCliRunner(options: DoubaoCliRunnerOptions = {}): Dou
 
   function attachOutput(
     child: DoubaoChildLike,
-    onOutput?: (text: string) => void,
+    onStdoutChunk?: (text: string) => void,
   ): { stdout: string; stderr: string } {
-    let stdout = '';
-    let stderr = '';
+    // 必须返回可变对象引用：真实子进程的 data 事件在 attachOutput 返回之后才到达，
+    // 若返回 `{ stdout, stderr }` 值快照，后续累计的正文与错误会在 runOnce 里丢失。
+    const collected = { stdout: '', stderr: '' };
     let stdoutBytes = 0;
     let stderrBytes = 0;
     if (child.stdout !== null) {
       child.stdout.on('data', (chunk: Buffer | string) => {
         const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+        if (stdoutBytes + Buffer.byteLength(text, 'utf8') > STDOUT_LIMIT_BYTES) return;
         stdoutBytes += Buffer.byteLength(text, 'utf8');
-        if (stdoutBytes <= STDOUT_LIMIT_BYTES) {
-          stdout += text;
-          onOutput?.(text);
-        }
+        collected.stdout += text;
+        onStdoutChunk?.(text);
       });
     }
     if (child.stderr !== null) {
       child.stderr.on('data', (chunk: Buffer | string) => {
         const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+        if (stderrBytes + Buffer.byteLength(text, 'utf8') > STDOUT_LIMIT_BYTES) return;
         stderrBytes += Buffer.byteLength(text, 'utf8');
-        if (stderrBytes <= STDOUT_LIMIT_BYTES) stderr += text;
+        collected.stderr += text;
       });
     }
-    return { stdout, stderr };
+    return collected;
   }
 
   function waitExit(child: DoubaoChildLike): Promise<ChildExit> {
@@ -461,7 +713,10 @@ export function createDoubaoCliRunner(options: DoubaoCliRunnerOptions = {}): Dou
         settled = true;
         resolveWait({ code: null, signal: null, spawnError, ...exit });
       };
-      child.on('exit', (code, signal) =>
+      // Node 的 `exit` 可能早于 stdout/stderr 的最后一个 data 事件触发，导致尾部输出（包括
+      // `--help` 文本与 stream-json 的最终 result 行）被截断；`close` 在 stdio 全部关闭后触发，
+      // 能确保 attachOutput 已收齐所有输出。
+      child.on('close', (code, signal) =>
         finish({ code: typeof code === 'number' ? code : null, signal: (signal as NodeJS.Signals | null) ?? null }),
       );
       child.on('error', (err: unknown) => {
@@ -499,7 +754,7 @@ export function createDoubaoCliRunner(options: DoubaoCliRunnerOptions = {}): Dou
     cwd: string,
     timeout: number,
     signal: AbortSignal,
-    onOutput?: (text: string) => void,
+    onStdoutChunk?: (text: string) => void,
   ): Promise<{ stdout: string; stderr: string; exit: ChildExit; aborted: boolean }> {
     const child = spawnImpl(cli.executable, [...cli.leadingArgs, ...args], {
       cwd,
@@ -509,7 +764,7 @@ export function createDoubaoCliRunner(options: DoubaoCliRunnerOptions = {}): Dou
       env: buildChildEnv(env),
     });
     activeChild = child;
-    const collected = attachOutput(child, onOutput);
+    const collected = attachOutput(child, onStdoutChunk);
 
     let aborted = false;
     const abortHandler = (): void => {
@@ -543,16 +798,19 @@ export function createDoubaoCliRunner(options: DoubaoCliRunnerOptions = {}): Dou
     return { stdout: collected.stdout, stderr: collected.stderr, exit, aborted };
   }
 
-  async function ensureKind(cli: ResolvedCli, traceId: string): Promise<DoubaoCliKind | null> {
+  async function ensureCapabilities(
+    cli: ResolvedCli,
+    traceId: string,
+  ): Promise<DoubaoCliCapabilities | null> {
     const cacheKey = `${cli.executable}\u0000${cli.leadingArgs.join('\u0000')}`;
     const cached = helpCache.get(cacheKey);
-    if (cached !== undefined) return cached.cliKind;
+    if (cached !== undefined) return cached.capabilities;
     const probe = await runOnce(cli, ['--help'], process.cwd(), probeTimeoutMs, new AbortController().signal);
-    if (probe.exit.code !== 0) return null;
-    const kind = detectCliKind(probe.stdout);
-    helpCache.set(cacheKey, { cliKind: kind, checkedAt: now() });
-    logger?.log({ level: 'info', event: 'agent.doubao_probe', traceId, model: kind });
-    return kind;
+    if (probe.exit.code !== 0 || probe.aborted) return null;
+    const capabilities = detectDoubaoCliCapabilities(`${probe.stdout}\n${probe.stderr}`);
+    helpCache.set(cacheKey, { capabilities, checkedAt: now() });
+    logger?.log({ level: 'info', event: 'agent.doubao_probe', traceId, model: capabilities.kind });
+    return capabilities;
   }
 
   async function probe(configuredPath: string): Promise<AgentDoubaoProbeResult> {
@@ -566,33 +824,40 @@ export function createDoubaoCliRunner(options: DoubaoCliRunnerOptions = {}): Dou
       return { state, message: outcome.message };
     }
     const cli = outcome.cli;
-    let kind: DoubaoCliKind | null;
+    let capabilities: DoubaoCliCapabilities | null;
     try {
-      kind = await ensureKind(cli, 'probe');
+      capabilities = await ensureCapabilities(cli, 'probe');
     } catch {
-      kind = null;
+      capabilities = null;
     }
-    if (kind === null) {
+    if (capabilities === null) {
       return { state: 'error', message: '豆包 CLI 无法响应，请检查二进制是否完整后重试。', cliKind: null };
     }
-    const auth = await runOnce(
-      cli,
-      ['auth', 'status', '--json'],
-      process.cwd(),
-      probeTimeoutMs,
-      new AbortController().signal,
-    );
+    // 官方 classic CLI 的 auth status 不接受 --json（传了会 exit 2 invalid_arguments），
+    // 且未登录时固定把 login_required 写到 stderr 并 exit 4。
+    const authArgs = capabilities.kind === 'classic' ? ['auth', 'status'] : ['auth', 'status', '--json'];
+    let auth: Awaited<ReturnType<typeof runOnce>>;
+    try {
+      auth = await runOnce(cli, authArgs, process.cwd(), probeTimeoutMs, new AbortController().signal);
+    } catch {
+      return {
+        state: 'error',
+        message: '豆包 CLI 登录状态检测失败，请检查二进制是否可执行后重试。',
+        cliKind: capabilities.kind,
+      };
+    }
     const combined = `${auth.stdout}\n${auth.stderr}`;
-    if (auth.exit.code === 0) {
-      return { state: 'ready', message: '豆包 CLI 可用。', cliKind: kind };
-    }
     if (LOGIN_PATTERN.test(combined)) {
-      return { state: 'login_required', message: USER_FACING_LOGIN_HINT, cliKind: kind };
+      return { state: 'login_required', message: USER_FACING_LOGIN_HINT, cliKind: capabilities.kind };
     }
+    if (auth.exit.code === 0) {
+      return { state: 'ready', message: '豆包 CLI 可用。', cliKind: capabilities.kind };
+    }
+    const detail = readableStderr(auth.stderr).slice(0, 200);
     return {
       state: 'error',
-      message: '豆包 CLI 状态校验失败，请运行 doctor 或重新安装后重试。',
-      cliKind: kind,
+      message: detail === '' ? '豆包 CLI 状态校验失败，请运行 doctor 或重新安装后重试。' : `豆包 CLI 状态校验失败：${detail}`,
+      cliKind: capabilities.kind,
     };
   }
 
@@ -615,8 +880,8 @@ export function createDoubaoCliRunner(options: DoubaoCliRunnerOptions = {}): Dou
       if (input.signal.aborted) {
         return { status: 'cancelled', output: '', cliKind: null };
       }
-      const kind = await ensureKind(cli, 'run');
-      if (kind === null) {
+      const capabilities = await ensureCapabilities(cli, 'run');
+      if (capabilities === null) {
         return {
           status: 'failed',
           output: '',
@@ -625,50 +890,148 @@ export function createDoubaoCliRunner(options: DoubaoCliRunnerOptions = {}): Dou
         };
       }
       if (input.signal.aborted) {
-        return { status: 'cancelled', output: '', cliKind: kind };
+        return { status: 'cancelled', output: '', cliKind: capabilities.kind };
       }
       const prompt = wrapDoubaoPrompt(input.mode, input.prompt);
-      const args = buildDoubaoArgs({ kind, mode: input.mode, dir: input.dir, prompt });
+      const useStreamJson = capabilities.kind === 'classic' && capabilities.supportsStreamJson;
+      const parser = useStreamJson ? createDoubaoOutputParser(input.onOutput) : null;
+      const args = buildDoubaoArgs({
+        kind: capabilities.kind,
+        mode: input.mode,
+        dir: input.dir,
+        prompt,
+        supportsStreamJson: capabilities.supportsStreamJson,
+      });
 
       const startedAt = now();
       let result: DoubaoRunResult;
       try {
-        const childResult = await runOnce(cli, args, input.dir, timeoutMs, input.signal, input.onOutput);
+        const stdoutHandler =
+          parser !== null
+            ? (text: string): void => parser.feed(text)
+            : capabilities.kind === 'classic'
+              ? input.onOutput
+              : undefined;
+        const childResult = await runOnce(cli, args, input.dir, timeoutMs, input.signal, stdoutHandler);
+        const summary = parser?.finish() ?? null;
+        const exitCode = childResult.exit.code;
         if (input.signal.aborted) {
-          result = { status: 'cancelled', output: childResult.stdout, cliKind: kind };
-        } else if (childResult.aborted && childResult.exit.code === null) {
+          result = {
+            status: 'cancelled',
+            output: summary?.text.trim() ? summary.text : childResult.stdout,
+            cliKind: capabilities.kind,
+          };
+        } else if (childResult.aborted && exitCode === null) {
           result = {
             status: 'timeout',
-            output: childResult.stdout,
+            output: summary?.text.trim() ? summary.text : childResult.stdout,
             errorCode: 'AGENT_DOUBAO_CLI_TIMEOUT',
             errorMessage: '豆包 CLI 执行超时，已终止本次任务。',
-            cliKind: kind,
+            cliKind: capabilities.kind,
           };
         } else if (childResult.exit.spawnError !== null) {
           const classification = classifySpawnError(childResult.exit.spawnError);
           result = {
             status: 'failed',
-            output: childResult.stdout,
+            output: summary?.text ?? childResult.stdout,
             errorCode: classification.errorCode,
             errorMessage: classification.message,
-            cliKind: kind,
+            cliKind: capabilities.kind,
           };
-        } else if (childResult.exit.code === 0) {
-          result = { status: 'completed', output: extractJsonText(childResult.stdout), cliKind: kind, exitCode: 0 };
+        } else if (summary !== null && summary.sawStructuredEvents) {
+          const combined = `${childResult.stdout}\n${childResult.stderr}\n${summary.errors.join('\n')}`;
+          if (summary.isError || exitCode !== 0) {
+            let classification = classifyExit({ exitCode: exitCode ?? 1, stdout: combined, stderr: '' });
+            const resultCode = (summary.errorCode ?? '').toLowerCase();
+            if (
+              (resultCode === 'interaction_required' ||
+                resultCode === 'permission_denied' ||
+                resultCode === 'permission_required' ||
+                resultCode === 'denied') &&
+              classification.errorCode !== 'AGENT_DOUBAO_CLI_LOGIN_REQUIRED'
+            ) {
+              classification = {
+                errorCode: 'AGENT_DOUBAO_CLI_DENIED',
+                message:
+                  '豆包 CLI 需要交互式授权，而非交互运行无法确认，已自动拒绝该操作。只读分析请使用只读模式；需要修改请使用修改模式并确认。',
+              };
+            }
+            const detailParts = [
+              summary.errors.join('\n').trim(),
+              failureStderr(childResult.stderr),
+              childResult.stdout.trim(),
+              summary.text.trim(),
+            ].filter((candidate) => candidate !== '');
+            const detail = [...new Set(detailParts)].join('\n').slice(0, 4000);
+            result = {
+              status: 'failed',
+              output: detail,
+              errorCode: classification.errorCode,
+              errorMessage: classification.message,
+              cliKind: capabilities.kind,
+              ...(exitCode !== null ? { exitCode } : {}),
+            };
+          } else if (summary.text.trim() === '') {
+            result = {
+              status: 'failed',
+              output: readableStderr(childResult.stderr),
+              errorCode: 'AGENT_DOUBAO_CLI_FAILED',
+              errorMessage: '豆包 CLI 已完成，但未返回任何分析内容。请重试，或检查 CLI 登录状态与模型配置。',
+              cliKind: capabilities.kind,
+              ...(exitCode !== null ? { exitCode } : {}),
+            };
+          } else {
+            result = {
+              status: 'completed',
+              output: summary.text,
+              cliKind: capabilities.kind,
+              ...(exitCode !== null ? { exitCode } : {}),
+            };
+          }
         } else {
-          const classification = classifyExit({
-            exitCode: childResult.exit.code ?? -1,
-            stdout: childResult.stdout,
-            stderr: childResult.stderr,
-          });
-          result = {
-            status: 'failed',
-            output: childResult.stdout,
-            errorCode: classification.errorCode,
-            errorMessage: classification.message,
-            cliKind: kind,
-            ...(childResult.exit.code !== null ? { exitCode: childResult.exit.code } : {}),
-          };
+          const parsedOut = extractJsonText(childResult.stdout);
+          const stderrText = readableStderr(childResult.stderr);
+          const failureStderrText = failureStderr(childResult.stderr);
+          if (exitCode !== 0) {
+            const classification = classifyExit({
+              exitCode: exitCode ?? -1,
+              stdout: childResult.stdout,
+              stderr: childResult.stderr,
+            });
+            const detail =
+              parsedOut.trim() !== ''
+                ? parsedOut.trim()
+                : failureStderrText !== ''
+                  ? failureStderrText
+                  : (summary?.text.trim() ?? '');
+            result = {
+              status: 'failed',
+              output: detail,
+              errorCode: classification.errorCode,
+              errorMessage: classification.message,
+              cliKind: capabilities.kind,
+              ...(exitCode !== null ? { exitCode } : {}),
+            };
+          } else {
+            const text = parsedOut.trim() !== '' ? parsedOut : summary?.text.trim() ? summary.text : stderrText;
+            if (text.trim() === '') {
+              result = {
+                status: 'failed',
+                output: stderrText,
+                errorCode: 'AGENT_DOUBAO_CLI_FAILED',
+                errorMessage: '豆包 CLI 已完成，但未返回任何分析内容。请重试，或检查 CLI 登录状态与模型配置。',
+                cliKind: capabilities.kind,
+                ...(exitCode !== null ? { exitCode } : {}),
+              };
+            } else {
+              result = {
+                status: 'completed',
+                output: text,
+                cliKind: capabilities.kind,
+                ...(exitCode !== null ? { exitCode } : {}),
+              };
+            }
+          }
         }
       } catch (error) {
         result = {
@@ -676,7 +1039,7 @@ export function createDoubaoCliRunner(options: DoubaoCliRunnerOptions = {}): Dou
           output: '',
           errorCode: 'AGENT_DOUBAO_CLI_FAILED',
           errorMessage: error instanceof Error ? error.message : String(error),
-          cliKind: kind,
+          cliKind: capabilities.kind,
         };
       } finally {
         activeChild = null;
@@ -686,7 +1049,7 @@ export function createDoubaoCliRunner(options: DoubaoCliRunnerOptions = {}): Dou
         event: 'agent.doubao_cli_finished',
         traceId: 'run',
         provider: input.mode,
-        model: kind,
+        model: capabilities.kind,
         durationMs: Math.max(0, now() - startedAt),
         ...(result.errorCode !== undefined ? { errorCode: result.errorCode } : {}),
         ...(result.exitCode !== undefined ? { steps: result.exitCode } : {}),

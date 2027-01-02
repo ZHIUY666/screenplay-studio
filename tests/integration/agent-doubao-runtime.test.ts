@@ -32,6 +32,7 @@ interface FakeDoubao {
   enabled: boolean;
   probeResult: AgentDoubaoProbeResult;
   runResult: DoubaoRunResult;
+  emitOutput: boolean;
   runCalls: DoubaoRunInput[];
   backupCalls: Array<{ readonly projectId: string; readonly dir: string }>;
   backupThrows: boolean;
@@ -70,6 +71,7 @@ async function buildEnv(): Promise<DoubaoEnv> {
     enabled: true,
     probeResult: { state: 'ready', message: 'ok', cliKind: 'classic' },
     runResult: { status: 'completed', output: '分析结论：分镜完整。', cliKind: 'classic' },
+    emitOutput: true,
     runCalls: [],
     backupCalls: [],
     backupThrows: false,
@@ -100,7 +102,7 @@ async function buildEnv(): Promise<DoubaoEnv> {
       probe: async () => fake.probeResult,
       run: async (input) => {
         fake.runCalls.push(input);
-        input.onOutput?.('片段A');
+        if (fake.emitOutput) input.onOutput?.('片段A');
         if (fake.pending !== null) return fake.pending.promise;
         return fake.runResult;
       },
@@ -271,6 +273,30 @@ describe('Agent Runtime：豆包 CLI 引擎', () => {
     await startDoubaoRun(env, 'doubao-cli-readonly', '再试一次');
     await waitFor(() => terminalEvents(env.events).length >= 2);
     expect(terminalEvents(env.events).filter((e) => e.type === 'run_completed')).toHaveLength(1);
+  });
+
+  it('失败且 runner 无输出时，失败助手消息以错误说明兜底（不出现空白失败消息）', async () => {
+    const env = await buildEnv();
+    closed.push(env);
+    env.fake.emitOutput = false;
+    env.fake.runResult = {
+      status: 'failed',
+      output: '',
+      errorCode: 'AGENT_DOUBAO_CLI_FAILED',
+      errorMessage: '豆包 CLI 已完成，但未返回任何分析内容。请重试。',
+    };
+    await startDoubaoRun(env, 'doubao-cli-readonly', '分析一下');
+    await waitFor(() => terminalEvents(env.events).length >= 1);
+    const session = await env.runtime.getSession(PROJECT_ID, env.sessionId, TRACE_ID);
+    const last = session.messages[session.messages.length - 1];
+    expect(last?.status).toBe('failed');
+    expect(last?.errorCode).toBe('AGENT_DOUBAO_CLI_FAILED');
+    expect(last?.text).toContain('未返回任何分析内容');
+    const failedEvent = [...env.events].reverse().find((event) => event.type === 'assistant_message');
+    expect(failedEvent?.type).toBe('assistant_message');
+    if (failedEvent?.type === 'assistant_message') {
+      expect(failedEvent.message.text).toContain('未返回任何分析内容');
+    }
   });
 
   it('超时：runner 返回 timeout → AGENT_DOUBAO_CLI_TIMEOUT 失败', async () => {

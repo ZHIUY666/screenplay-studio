@@ -325,6 +325,123 @@ describe('助手面板：运行阶段 / 流式 / 取消 / 失败', () => {
     await waitFor(() => expect(calls['agent.runCancel']).toBeDefined());
   });
 
+  it('发送后展示阶段与流式文本，最终回复落在同一条助手消息中（不出现空白/重复气泡）', async () => {
+    const { calls, emitAgentEvent } = setup();
+    await openPanel();
+    selectEngine('doubao-cli-readonly');
+
+    fireEvent.change(screen.getByTestId('agent-input'), { target: { value: '分析当前剧本' } });
+    fireEvent.click(screen.getByTestId('agent-send-button'));
+    await waitFor(() => expect(calls['agent.runStart']).toBeDefined());
+
+    const pendingAssistant: AgentMessage = {
+      id: 'msg_a1',
+      role: 'assistant',
+      text: '',
+      createdAtMs: 0,
+      status: 'pending',
+    };
+    act(() => {
+      emitAgentEvent({
+        type: 'run_started',
+        runId: 'run_fake',
+        sessionId: 'sess_fake',
+        userMessage: makeUserMessage('msg_u1', '分析当前剧本'),
+      });
+      emitAgentEvent({ type: 'run_stage', runId: 'run_fake', sessionId: 'sess_fake', stage: 'running', label: '豆包 CLI 正在处理当前项目…' });
+      emitAgentEvent({ type: 'assistant_message', runId: 'run_fake', sessionId: 'sess_fake', message: pendingAssistant });
+      emitAgentEvent({ type: 'assistant_delta', runId: 'run_fake', sessionId: 'sess_fake', delta: '场景一节奏偏慢，' });
+      emitAgentEvent({ type: 'assistant_delta', runId: 'run_fake', sessionId: 'sess_fake', delta: '建议压缩对话。' });
+    });
+
+    expect((await screen.findByTestId('agent-run-stage')).textContent).toContain('正在处理当前项目');
+    expect(screen.getByText('场景一节奏偏慢，建议压缩对话。')).toBeTruthy();
+    // 流式阶段只有一条助手气泡（占位消息与增量合并）。
+    expect(document.querySelectorAll('[data-role="assistant"]')).toHaveLength(1);
+
+    const completed: AgentMessage = {
+      ...pendingAssistant,
+      status: 'completed',
+      text: '分析结论：场景一节奏偏慢，建议压缩对话。',
+    };
+    act(() => {
+      emitAgentEvent({ type: 'assistant_message', runId: 'run_fake', sessionId: 'sess_fake', message: completed });
+      emitAgentEvent({ type: 'run_completed', runId: 'run_fake', sessionId: 'sess_fake', message: completed });
+    });
+
+    expect(await screen.findByText('分析结论：场景一节奏偏慢，建议压缩对话。')).toBeTruthy();
+    expect(document.querySelectorAll('[data-role="assistant"]')).toHaveLength(1);
+    expect(screen.queryByTestId('agent-run-stage')).toBeNull();
+    expect(screen.queryByTestId('agent-run-error')).toBeNull();
+  });
+
+  it('失败时用户可见 CLI 错误详情与失败状态，而不是空白回复', async () => {
+    const { emitAgentEvent } = setup();
+    await openPanel();
+    act(() => {
+      emitAgentEvent({
+        type: 'run_started',
+        runId: 'run_fail',
+        sessionId: 'sess_1',
+        userMessage: makeUserMessage('msg_u1', '分析当前剧本'),
+      });
+      emitAgentEvent({
+        type: 'assistant_message',
+        runId: 'run_fail',
+        sessionId: 'sess_1',
+        message: { id: 'msg_a_fail', role: 'assistant', text: '', createdAtMs: 0, status: 'pending' },
+      });
+      emitAgentEvent({
+        type: 'assistant_message',
+        runId: 'run_fail',
+        sessionId: 'sess_1',
+        message: {
+          id: 'msg_a_fail',
+          role: 'assistant',
+          text: 'login_required: 当前未登录，请运行 doubao login 登录',
+          createdAtMs: 0,
+          status: 'failed',
+          errorCode: 'AGENT_DOUBAO_CLI_LOGIN_REQUIRED',
+        },
+      });
+      emitAgentEvent({
+        type: 'run_failed',
+        runId: 'run_fail',
+        sessionId: 'sess_1',
+        errorCode: 'AGENT_DOUBAO_CLI_LOGIN_REQUIRED',
+        message: '豆包 CLI 尚未登录，请在终端运行 doubao login 完成登录后重试。',
+        retryable: false,
+      });
+    });
+
+    expect(await screen.findByText('login_required: 当前未登录，请运行 doubao login 登录')).toBeTruthy();
+    expect(screen.getByTestId('agent-message-status').textContent).toContain('运行失败');
+    expect(screen.getByTestId('agent-message-status').textContent).toContain('AGENT_DOUBAO_CLI_LOGIN_REQUIRED');
+    expect((await screen.findByTestId('agent-run-error')).textContent).toContain('doubao login');
+  });
+
+  it('探测未就绪时按 Enter 不会发起 runStart（与发送按钮可用性一致）', async () => {
+    const { calls } = setup({
+      agentOverrides: {
+        doubaoCliProbe: async () => ({
+          ok: true,
+          value: { state: 'login_required', message: '豆包 CLI 尚未登录', cliKind: 'classic' },
+          traceId: 'tr',
+        }),
+      },
+    });
+    await openPanel();
+    selectEngine('doubao-cli-readonly');
+    const status = await screen.findByTestId('agent-doubao-status');
+    await waitFor(() => expect(status.textContent).toContain('尚未登录'));
+
+    const input = screen.getByTestId('agent-input');
+    fireEvent.change(input, { target: { value: '分析一下' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(calls['agent.runStart']).toBeUndefined();
+  });
+
   it('豆包 CLI 失败错误码展示错误横幅与中文提示', async () => {
     const { emitAgentEvent, onToast } = setup();
     await openPanel();

@@ -245,20 +245,24 @@ CLI 可执行文件解析优先级：配置 `doubaoCliPath` → 环境变量 `SC
 
 能力探测按 CLI `--help` 短超时结果缓存（按可执行路径缓存，不缓存登录态）：
 
-- 帮助文本同时含 `--platform` 与 `sessions`（0.x 桌面版后端契约）→ `desktop-sessions`；否则按官方 `@bytedance/doubao-cli` `classic` 契约。
-- `classic`：只读 `['-C', <dir>, '--permission-mode', 'ask_always', '-p', <prompt>]`；修改 `['-C', <dir>, '--permission-mode', 'ask_risky', '-p', <prompt>]`；**绝不使用 `always_allow`**。
+- 帮助文本同时含 `--platform` 与 `sessions`（0.x 桌面版后端契约）→ `desktop-sessions`；否则按官方 `@bytedance/doubao-cli` `classic` 契约；同时从帮助文本识别是否支持 `--output-format` / `stream-json`（按可执行路径 + 前置参数缓存）。
+- `classic`（非交互 `-p` 模式无法回答审批：任何需要审批的动作都会被 CLI 自动拒绝，并输出 `Automatically rejected ... (approvals are unavailable in non-interactive mode)`）：
+  - 只读：`['-C', <dir>, '--permission-mode', 'ask_risky', '--output-format', 'stream-json', '-p', <prompt>]`（支持时含 `--output-format stream-json`；不再使用 `ask_always`，否则读取 / 命令类工具会被自动拒绝；写入等风险操作仍被 CLI 自动拒绝，再叠加只读提示词约束）。
+  - 修改：`['-C', <dir>, '--permission-mode', 'always_allow', '--output-format', 'stream-json', '-p', <prompt>]` **仅在应用内用户显式确认修改模式后使用**，确认框明确提示将以「允许所有操作」权限运行并先创建快照；提示词仍约束只改当前项目目录内必要文件。未确认不会进入该分支。
 - `desktop-sessions`：`['--platform', 'doubao', 'sessions', 'create', <prompt>, '--runtime', 'local', '--workspace', <dir>, '--permission', 'AskOnRisk', '--wait', '--json']`；两种模式都用 `AskOnRisk`，不用 `FullAccess`。
 - 发送给 CLI 的提示词前先拼模式约束（只读：不得创建 / 修改 / 删除文件，只分析给建议；修改：仅改项目目录内必要文件，不访问目录之外，先读现有内容并保持原格式），再拼用户原文。
 - Windows `.cmd` / `.bat` shim 优先解析 npm 包内 `scripts/run.cjs`，用 Node（Electron 下设 `ELECTRON_RUN_AS_NODE=1`）执行；解析不到入口返回清晰错误，提示填写 `.exe` 或原生二进制路径。
 
-`agent:doubao-cli-probe` 调用主进程探测：存在则短超时跑 `auth status` 判断登录态，返回 `ready` / `login_required` / `not_found` / `unavailable` / `error`；探测不抛异常。
+`agent:doubao-cli-probe` 调用主进程探测：存在则短超时跑登录态检查判断登录情况——`classic` 使用 `auth status`（**不传 `--json`**：官方 2.43.1 `auth status` 不接受 `--json`，传了会 exit 2 `invalid_arguments`；未登录时把 `login_required` 写到 stderr 并 exit 4），`desktop-sessions` 保留 `auth status --json`；返回 `ready` / `login_required` / `not_found` / `unavailable` / `error`；探测不抛异常。
 
 ### 11.3 运行、超时、取消与错误映射
 
-- 进程以参数数组 `spawn`（`shell: false`、`windowsHide: true`）启动；env 仅保留白名单变量，命令行不传密钥。stdout / stderr 按 UTF-8 解码并设体积上限，逐块经 `assistant_delta` 转发；`--json` 单块输出尽量提取 `response` / `text` / `result` / `content`，取不到则原样输出。
+- 进程以参数数组 `spawn`（`shell: false`、`windowsHide: true`）启动；env 仅保留白名单变量（含 `APPDATA` / `LOCALAPPDATA` / `USERPROFILE` / `USERNAME` / `HOMEDRIVE` / `HOMEPATH` 等，确保 CLI 能读取本机登录配置），命令行不传密钥。stdout / stderr 按 UTF-8 解码并设体积上限。
+- classic `stream-json` 输出逐行解析 NDJSON：`stream_event` 的 `content_block_delta.text_delta` 只把正文经 `onOutput` → `assistant_delta` 流式转发（不把协议 JSON 当正文）；`assistant` 的 `content[type=text]` 作为完整快照；末尾 `result` 的 `result.content` 作为最终回复，`is_error/ok/errors/code` 决定失败；`result` 与 `assistant` 均不重复触发增量回调。非 JSON 行按纯文本兜底。旧版本不支持 `--output-format` 时退回默认 text 输出：stdout 作为最终回复，stdout 为空且退出码为 0 时从 stderr 过滤进度/会话握手行后兜底。
+- 失败 / 超时 / 取消时，CLI 的 stderr 错误文本（含 `· Automatically rejected ...` 等非交互拒绝提示）与 `result.errors` 合并写入结果 `output`，前端失败助手气泡与错误横幅均展示可见错误说明，不再出现空白失败消息；`output` 为空且成功退出时按「未返回任何分析内容」失败处理。
 - 超时默认 300 秒（可注入），超时终止子进程返回 `AGENT_DOUBAO_CLI_TIMEOUT`；取消经 `AbortSignal` 终止子进程，结果标记 `cancelled`（不记错误）。
-- 错误分类：spawn ENOENT → `AGENT_DOUBAO_CLI_NOT_FOUND`；EACCES / EPERM → `AGENT_DOUBAO_CLI_UNAVAILABLE`；输出 / 退出码含未登录 / 401 → `AGENT_DOUBAO_CLI_LOGIN_REQUIRED`；含权限拒绝 / 需要授权 → `AGENT_DOUBAO_CLI_DENIED`；超时 → `AGENT_DOUBAO_CLI_TIMEOUT`；其余非零退出 → `AGENT_DOUBAO_CLI_FAILED`。
-- 会话链路与内置引擎一致：记录用户消息、会话 running、`run_started`，运行中发 `run_stage`（preparing / backing_up / running / finalizing），结束落 assistant 消息并发 `run_completed` / `run_failed` / `run_cancelled`；`activeRun` 在 finally 释放，失败不留下 pending 消息。
+- 错误分类：spawn ENOENT → `AGENT_DOUBAO_CLI_NOT_FOUND`；EACCES / EPERM → `AGENT_DOUBAO_CLI_UNAVAILABLE`；输出 / 退出码含未登录 / 401 / `signed_out` → `AGENT_DOUBAO_CLI_LOGIN_REQUIRED`；含权限拒绝 / `interaction_required` / `approvals ... unavailable` / `User input is required` → `AGENT_DOUBAO_CLI_DENIED`（提示改用只读模式或确认修改模式）；超时 → `AGENT_DOUBAO_CLI_TIMEOUT`；其余非零退出或 `result.is_error` → `AGENT_DOUBAO_CLI_FAILED`。
+- 会话链路与内置引擎一致：记录用户消息、会话 running、`run_started`，运行中发 `run_stage`（preparing / backing_up / running / finalizing），结束落 assistant 消息并发 `run_completed` / `run_failed` / `run_cancelled`；`activeRun` 在 finally 释放，失败不留下 pending 消息。前端把 `assistant_delta` 合并进最后一条 pending 助手占位消息（只有一条气泡），`run_completed` / 失败的 `assistant_message` 落最终文本。
 
 ### 11.4 修改前快照与刷新
 
@@ -268,7 +272,8 @@ CLI 可执行文件解析优先级：配置 `doubaoCliPath` → 环境变量 `SC
 
 ## 12. 测试与验收
 
-- 单元：SSE 分块解析与工具调用增量累积；审批策略（风险分级、replace 升级、无自动批准）；上下文预算（首尾保留、裁剪标记、短哈希、结果裁剪）；结构化 Diff（新增/删除/修改/移动/标题/时长/省略/导出）；配置解析、会话解析与中断归一化、密钥存储（加密落盘、明文不落盘、清除、不可用仅内存）；豆包 CLI 路径解析优先级、`.cmd` 归一化、`--help` 能力探测、参数数组与提示词包装、错误分类、超时 / 取消 / 流式回调 / 并发互斥。
-- 集成：本地回环 OpenAI 兼容 mock 服务验证流式文本、tool_calls 增量拼接、401 / 403 / 429 / 500、超时、非法响应、外部取消与连接测试；真实运行时覆盖只读问答、写审批前后零写盘、批准落盘 + 备份 + `document-changed`、拒绝、stale、取消、步数上限、会话重启恢复与错误码映射。豆包 CLI 引擎以注入 fake runner 验证：无 API Key 可跑且不触发内置 provider、只读不备份且不发 `document-changed`、修改先备份并在收尾发 `document-changed` 与 `run_stage`、插件停用返回 `UNAVAILABLE`、失败 / 超时 / 取消收敛并释放 `activeRun`、并发 `BUSY`、`doubaoCliPath` 往返与非法值拒绝。
-- E2E：进程内 mock 服务驱动 UI 链路：配置保存 → 接受隐私 → 连接测试 → 只读问答流式回答 → 写提议审批卡片 → 拒绝无盘变化 → 批准后分镜页更新且有历史备份 → 取消与 stale 场景。
+- 单元：SSE 分块解析与工具调用增量累积；审批策略（风险分级、replace 升级、无自动批准）；上下文预算（首尾保留、裁剪标记、短哈希、结果裁剪）；结构化 Diff（新增/删除/修改/移动/标题/时长/省略/导出）；配置解析、会话解析与中断归一化、密钥存储（加密落盘、明文不落盘、清除、不可用仅内存）；豆包 CLI 路径解析优先级、`.cmd` 归一化、`--help` 能力探测（含 `stream-json`）、参数数组（只读 `ask_risky` / 确认后修改 `always_allow`）与提示词包装、NDJSON 增量解析（跨块 / 最终 result / 错误 result / 无正文失败）、`auth status` 探测、stderr 错误可见化、错误分类、超时 / 取消 / 流式回调 / 并发互斥。
+- 集成：本地回环 OpenAI 兼容 mock 服务验证流式文本、tool_calls 增量拼接、401 / 403 / 429 / 500、超时、非法响应、外部取消与连接测试；真实运行时覆盖只读问答、写审批前后零写盘、批准落盘 + 备份 + `document-changed`、拒绝、stale、取消、步数上限、会话重启恢复与错误码映射。豆包 CLI 引擎以注入 fake runner 验证：无 API Key 可跑且不触发内置 provider、只读不备份且不发 `document-changed`、修改先备份并在收尾发 `document-changed` 与 `run_stage`、失败且无输出时失败消息以错误说明兜底、插件停用返回 `UNAVAILABLE`、失败 / 超时 / 取消收敛并释放 `activeRun`、并发 `BUSY`、`doubaoCliPath` 往返与非法值拒绝。
+- 组件：`agent-doubao.test.tsx` 覆盖发送后 `run_stage` + `assistant_delta` 合并进同一条助手占位消息并展示最终分析结果、失败时错误详情与状态可见、探测未就绪按 Enter 不发送、引擎选择与确认 / 快照流程等。
+- E2E：进程内 mock 服务驱动 UI 链路：配置保存 → 接受隐私 → 连接测试 → 只读问答流式回答 → 写提议审批卡片 → 拒绝无盘变化 → 批准后分镜页更新且有历史备份 → 取消与 stale 场景。豆包 CLI 另以注入临时 mock CLI 子进程验证：探测就绪 → 发送 → 运行阶段 / 流式文本 / 最终分析结果落在单条助手消息；失败时错误横幅与失败消息详情可见（不依赖真实登录或网络）。
 - 不改变 `.screenplay` / `.storyboard` 格式、既有排版黄金值与本地 MCP 公共契约；不新增 npm 依赖。

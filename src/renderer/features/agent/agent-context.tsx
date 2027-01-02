@@ -237,6 +237,7 @@ export function AgentProvider({ projectId, dir, children, onToast }: AgentProvid
   const configRef = useRef(config);
   const engineRef = useRef(engine);
   const pendingCliConfirmRef = useRef(pendingCliConfirm);
+  const probeRef = useRef(probe);
 
   useEffect(() => {
     bridgeRef.current = agentBridge;
@@ -253,6 +254,9 @@ export function AgentProvider({ projectId, dir, children, onToast }: AgentProvid
   useEffect(() => {
     pendingCliConfirmRef.current = pendingCliConfirm;
   }, [pendingCliConfirm]);
+  useEffect(() => {
+    probeRef.current = probe;
+  }, [probe]);
 
   const doubaoCliPluginEnabled = useMemo(() => {
     if (pluginList === null || pluginList.killSwitch || !pluginList.systemEnabled) return false;
@@ -565,6 +569,13 @@ export function AgentProvider({ projectId, dir, children, onToast }: AgentProvid
         notify('豆包 CLI 插件已在插件管理中停用，请先启用后再使用', 'error');
         return;
       }
+      if (cliMode) {
+        const currentProbe = probeRef.current;
+        if (currentProbe !== null && currentProbe.state !== 'ready') {
+          notify(currentProbe.message || '豆包 CLI 当前不可用，请先完成检测后再试', 'error');
+          return;
+        }
+      }
       // 内置模型服务仍需模型配置；豆包 CLI 走本机命令行，不校验模型服务配置。
       if (!cliMode && !agentIsConfigured(currentConfig)) {
         notify('请先在设置中配置模型服务与 API Key', 'error');
@@ -749,6 +760,11 @@ export function AgentProvider({ projectId, dir, children, onToast }: AgentProvid
 
   const messages = useMemo<readonly AgentMessage[]>(() => {
     if (streaming === null) return messageState;
+    // 流式增量合并进最后一条待完成的助手占位消息，避免出现「空白气泡 + 流式气泡」两条。
+    const last = messageState[messageState.length - 1];
+    if (last !== undefined && last.role === 'assistant' && last.status === 'pending') {
+      return [...messageState.slice(0, -1), { ...last, text: streaming.text }];
+    }
     return [...messageState, streaming];
   }, [messageState, streaming]);
 

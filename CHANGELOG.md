@@ -17,11 +17,22 @@
 
 - 移除助手面板顶部的「分镜检查 · 分镜检查」插件技能徽标（插件管理与 `paper.shot-check` 技能逻辑保留）。
 - 新增豆包 CLI 错误码（未找到 / 未登录 / 超时 / 执行失败 / 忙 / 拒绝 / 不可用）的中文提示映射。
+- 豆包 CLI 只读模式改用 `ask_risky`（非交互 `-p` 下 `ask_always` 会让读取 / 工具调用被自动拒绝），修改模式在用户显式确认后使用 `always_allow` 以便实际落盘（确认框与文档已明确提示）。
+
+### Fixed
+
+- **豆包 CLI 发送后无回复 / 无分析结果**：
+  - 探测命令修正：官方 classic CLI `auth status` 不接受 `--json`（会 exit 2 `invalid_arguments`），改用 `auth status` 并正确识别 stderr 的 `login_required` / exit 4；修复真实 CLI 永远无法就绪的问题。
+  - 输出解析：classic 支持时改用 `--output-format stream-json` 并逐行解析 NDJSON（`stream_event` 增量、`assistant` 快照、`result` 最终正文与错误），只把正文流式转发给界面，不再把协议 JSON 当回复或等待整段结束才显示；旧版本 / desktop 分支保留 text / JSON 兼容并从 stderr 兜底提取可见内容。
+  - 子进程输出捕获：修复真实子进程异步 `stdout` / `stderr` 因返回字符串值快照而丢失的问题（导致 `--help` 能力探测永远失配、最终正文为空并误报「未返回任何分析内容」、失败详情丢失）；改为等待子进程 `close`（stdio 全部关闭）后再结算，避免 `exit` 早于尾部 `result` / 错误行触发而截断输出。
+  - 错误可见：CLI 失败时把 stderr 错误详情（含未登录、非交互自动拒绝）与 `result.errors` 写入失败助手消息；成功但无正文按失败提示「未返回任何分析内容」；运行时失败消息始终有兜底文本，不再出现空白失败气泡。
+  - 前端展示：流式增量合并进最后一条 pending 助手占位消息（单条气泡），最终回复正确落位；探测未就绪时按 Enter 与发送按钮一致不再绕过探测发起运行；CLI 探测未就绪发送时给出明确提示。
 
 ### Tests
 
-- 组件：新增 `tests/component/agent/agent-doubao.test.tsx`，覆盖引擎选择默认值与持久化（按项目隔离）、只读 / 修改模式 `runStart` engine 携带、修改模式确认框（取消不发 / 确认后先 flush 再发送）、CLI 探测结果与重新检测、未安装 / 未登录提示、插件停用禁用、`run_stage` 阶段展示、流式累加、取消调用 `runCancel`、新错误码失败提示、设置读写 `doubaoCliPath`、徽标移除；既有 Agent 组件测试夹具补齐 `doubaoCliPath` 与 `doubaoCliProbe`。
-- E2E：新增 `tests/e2e/agent-doubao.spec.ts`（UI 层：引擎选择器三选项、无技能徽标、修改模式说明条；不依赖真实 CLI 登录 / 网络）；更新 `tests/e2e/plugins.spec.ts` 移除徽标消失断言、保留插件管理条目断言。
+- 组件：新增 `tests/component/agent/agent-doubao.test.tsx`，覆盖引擎选择默认值与持久化（按项目隔离）、只读 / 修改模式 `runStart` engine 携带、修改模式确认框（取消不发 / 确认后先 flush 再发送）、CLI 探测结果与重新检测、未安装 / 未登录提示、插件停用禁用、`run_stage` 阶段展示、流式累加并合并为单条助手消息、最终分析结果展示、失败详情可见、探测未就绪按 Enter 不发送、取消调用 `runCancel`、新错误码失败提示、设置读写 `doubaoCliPath`、徽标移除；既有 Agent 组件测试夹具补齐 `doubaoCliPath` 与 `doubaoCliProbe`。
+- 单元 / 集成：`tests/unit/main/doubao-cli.test.ts` 新增 NDJSON 跨块解析、错误 result、无正文、`auth status` 参数、stderr 错误可见化、异步到达的 stdout / stderr 捕获与尾部输出晚于 exit 等回归；`tests/integration/agent-doubao-runtime.test.ts` 新增无输出失败消息兜底用例。
+- E2E：`tests/e2e/agent-doubao.spec.ts` 除 UI 层用例外，新增注入临时 mock CLI 子进程的回归用例——发送后展示运行阶段、流式文本与最终分析结果（单条助手消息），以及 CLI 返回未登录失败时错误横幅与失败消息详情可见（mock 对 `auth status --json` 返回 `invalid_arguments` 与真实 CLI 契约一致）；更新 `tests/e2e/plugins.spec.ts` 移除徽标消失断言、保留插件管理条目断言。
 
 ### Docs
 

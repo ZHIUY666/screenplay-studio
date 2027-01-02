@@ -86,7 +86,7 @@ export function AgentPanel() {
     ctx.engine === 'doubao-cli-readonly'
       ? '由本机豆包 CLI 在当前项目目录内只读分析，不会修改项目文件。'
       : ctx.engine === 'doubao-cli-modify'
-        ? '将由本机豆包 CLI（支持桌面平台时使用豆包电脑版后端）直接修改当前打开项目目录中的文件；执行前会再次确认，并自动创建执行前快照。'
+        ? '将由本机豆包 CLI 直接修改当前打开项目目录中的文件；执行前会再次确认，确认后 CLI 以「允许所有操作」权限运行（可能访问项目外文件与网络），并自动创建项目文件快照。'
         : null;
 
   return (
@@ -290,6 +290,8 @@ export function AgentPanel() {
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault();
+                // 与发送按钮保持同一可用性判断（如 CLI 探测未就绪 / 插件停用时不可发送）。
+                if (!canSend) return;
                 handleSend();
               }
             }}
@@ -358,8 +360,8 @@ export function AgentPanel() {
           }
         >
           <p className="agent-confirm-text">
-            本轮将由本机豆包 CLI 直接在当前项目目录中创建 / 修改 / 覆盖项目文件。执行前会自动创建安全快照，可在版本管理中恢复；
-            你仍可在运行中随时停止。是否继续？
+            本轮将由本机豆包 CLI 直接在当前项目目录中创建 / 修改 / 覆盖项目文件。确认后 CLI 将以「允许所有操作」权限运行（可能访问项目目录之外的文件或网络），请只对可信项目使用；
+            执行前会自动创建项目内受支持文件的快照，可在版本管理中恢复，运行中也可随时停止。是否继续？
           </p>
         </Dialog>
       ) : null}
