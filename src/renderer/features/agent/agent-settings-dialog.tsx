@@ -32,6 +32,7 @@ export function AgentSettingsDialog({
   const [baseUrl, setBaseUrl] = useState(config.baseUrl);
   const [model, setModel] = useState(config.model);
   const [maxSteps, setMaxSteps] = useState(String(config.maxSteps));
+  const [doubaoCliPath, setDoubaoCliPath] = useState(config.doubaoCliPath);
   const [apiKey, setApiKey] = useState('');
   const [saving, setSaving] = useState(false);
   const [secretBusy, setSecretBusy] = useState(false);
@@ -50,6 +51,7 @@ export function AgentSettingsDialog({
       baseUrl: baseUrl.trim(),
       model: model.trim(),
       maxSteps: maxStepsValid ? maxStepsNumber : AGENT_DEFAULTS.maxSteps,
+      doubaoCliPath: doubaoCliPath.trim(),
     });
     setSaving(false);
     if (ok) onClose();
@@ -150,6 +152,21 @@ export function AgentSettingsDialog({
             onChange={(event) => setMaxSteps(event.target.value)}
           />
         </label>
+
+        <label className="form-row">
+          <span className="agent-settings-label">豆包 CLI 路径</span>
+          <input
+            type="text"
+            data-testid="agent-settings-doubao-cli-path"
+            value={doubaoCliPath}
+            placeholder="留空自动探测 doubao / 常见路径"
+            onChange={(event) => setDoubaoCliPath(event.target.value)}
+          />
+        </label>
+        <p className="dialog-hint">
+          填写本机 doubao CLI 可执行文件 / 命令路径（如 doubao.exe 完整路径）；留空时按 PATH 自动探测，也可由环境变量
+          SCREENPLAY_DOUBAO_CLI_PATH 指定。仅豆包 CLI 模式使用，不影响内置模型服务。
+        </p>
 
         <div className="agent-settings-secret">
           <span className="agent-settings-label">API Key</span>

@@ -230,12 +230,14 @@ const rawSchemas: Record<IpcInvokeChannel, z.ZodType<unknown>> = {
       model: z.string().max(120).optional(),
       maxSteps: z.number().int().min(1).max(24).optional(),
       privacyAccepted: z.boolean().optional(),
+      doubaoCliPath: z.string().max(1024).optional(),
     }),
     traceId,
   }),
   'agent:secret-set': z.strictObject({ apiKey: z.string().min(1).max(4096), traceId }),
   'agent:secret-clear': z.strictObject({ traceId }),
   'agent:test-connection': z.strictObject({ traceId }),
+  'agent:doubao-cli-probe': z.strictObject({ traceId }),
   'agent:sessions-list': z.strictObject({ projectId: agentId, traceId }),
   'agent:session-get': z.strictObject({ projectId: agentId, sessionId: agentId, traceId }),
   'agent:session-create': z.strictObject({
@@ -262,6 +264,7 @@ const rawSchemas: Record<IpcInvokeChannel, z.ZodType<unknown>> = {
         selectionText: z.string().nullable(),
       })
       .nullable(),
+    engine: z.enum(['builtin', 'doubao-cli-readonly', 'doubao-cli-modify']).optional(),
     traceId,
   }),
   'agent:run-cancel': z.strictObject({ runId: agentId, traceId }),

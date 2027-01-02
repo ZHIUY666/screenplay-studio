@@ -111,7 +111,7 @@ describe('内置插件', () => {
     expect(list.killSwitch).toBe(false);
 
     const builtins = list.plugins.filter((item) => item.source === 'builtin');
-    expect(builtins).toHaveLength(2);
+    expect(builtins).toHaveLength(3);
     for (const plugin of builtins) {
       expect(plugin.enabled).toBe(true);
       expect(plugin.status).toBe('enabled');

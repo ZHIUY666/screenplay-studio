@@ -163,7 +163,20 @@ shared（plugins.ts）：线类型、权限文案、ID 与协议常量
 - 声明式：`examples/plugins/declarative-scene-report/`（规则 `shot-completeness` + 技能提示）。
 - 进程型：`examples/plugins/process-pacing/`（报告 `pacing-report` + 只读工具 `analyze_pacing`）。
 
-## 14. 测试矩阵
+## 14. 内置受控集成：豆包 CLI（`paper.doubao-cli`）
+
+`paper.doubao-cli` 是随应用打包的内置受控集成，用于把本机豆包 CLI 接到当前项目目录的 Agent 链路；它不是一个对外提供进程执行能力的普通插件。
+
+- **权限模型**：清单 `permissions: []`，不贡献报告 / 技能 / 工具；保持首版 `project:read` 权限模型，不新增插件权限类型。不可卸载，可在插件管理中停用。
+- **不开放进程执行权限**：第三方插件（声明式 / 进程型）仍只拿到受控只读快照，不能执行项目外命令、不能调用本机 CLI；只有宿主主进程在本受控集成下 spawn 豆包 CLI。
+- **启停联动**：插件停用或总开关 / killSwitch 关闭后，Agent 选择豆包 CLI 引擎被主进程拒绝，返回 `AGENT_DOUBAO_CLI_UNAVAILABLE`；有效启用状态由 `PluginFacade.isBuiltinPluginEnabled('paper.doubao-cli')` 查询。
+- **单飞互斥**：同一时刻仅一个豆包 CLI 运行在途，第二个请求返回 `AGENT_DOUBAO_CLI_BUSY`；运行可被取消，子进程随信号终止。
+- **工作目录限制**：CLI 以当前项目目录为工作目录；只读模式在提示词中约束不得创建 / 修改 / 删除文件；修改模式仅允许改动项目目录内的必要文件，不访问目录之外的路径。
+- **参数与密钥**：进程一律以参数数组 `spawn`（`shell: false`）启动，不拼接 shell 字符串；命令行不传 API Key / 密钥；Windows `.cmd` / `.bat` 优先归一化到 Node 执行包内 `run.cjs`。
+- **日志与隐私**：只记录 CLI 类别、退出码、耗时、运行模式与状态，不记录 CLI 绝对路径、提示词、输出正文与密钥（事件见 `docs/ops/observability.md` §2.8）。
+- **修改前快照**：修改模式执行前在用户数据目录生成安全快照；快照创建失败即中止本次修改，不再调用 CLI。快照位置与恢复方式见 `docs/spec/agent.md` §11。
+
+## 15. 测试矩阵
 
 | 层级 | 覆盖 |
 | --- | --- |

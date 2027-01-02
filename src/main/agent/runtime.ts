@@ -26,8 +26,10 @@ import type {
   AgentConfigPatch,
   AgentConfigPublic,
   AgentConnectionTestResult,
+  AgentDoubaoProbeResult,
   AgentEvent,
   AgentMessage,
+  AgentRunEngine,
   AgentSession,
   AgentSessionSummary,
   AgentToolCallSummary,
@@ -36,6 +38,11 @@ import type { AppError, ErrorCode } from '@shared/errors';
 import type { FileStamp } from '@shared/types';
 import type { AgentConfigStore } from './config-store';
 import { isAgentConfigured, toPublicConfig, type AgentConfigStored } from './config-store';
+import type {
+  DoubaoRunInput,
+  DoubaoRunMode,
+  DoubaoRunResult,
+} from './doubao-cli';
 import type { AgentEventBus } from './event-bus';
 import { testOpenAiCompatibleConnection, type FetchLike } from './providers/openai-compatible';
 import { AgentRequestError } from './providers/errors';
@@ -65,6 +72,17 @@ export interface AgentRuntimeOptions {
   readonly newId: () => string;
   /** 插件技能 / 只读工具扩展；缺省即无插件贡献。 */
   readonly pluginExtensions?: PluginAgentExtensions;
+  /** 豆包 CLI 受控集成：缺省即不提供该引擎；测试可注入 fake runner。 */
+  readonly doubao?: {
+    /** 插件是否有效启用（总开关关闭 / 插件停用返回 false）。 */
+    readonly enabled: () => Promise<boolean>;
+    /** 探测 CLI 可执行文件与登录状态（不缓存登录状态）。 */
+    readonly probe: (configPath: string) => Promise<AgentDoubaoProbeResult>;
+    /** 非交互执行一次 CLI 任务。 */
+    readonly run: (input: DoubaoRunInput) => Promise<DoubaoRunResult>;
+    /** 修改模式执行前快照；缺省即不备份。 */
+    readonly backup?: (projectId: string, dir: string) => Promise<{ readonly snapshotName: string } | null>;
+  };
   /** 单次模型请求超时，默认 60s。 */
   readonly requestTimeoutMs?: number;
   /** 单次运行总超时，默认 180s。 */
@@ -98,6 +116,7 @@ interface ActiveRun {
   readonly traceId: string;
   readonly startedAt: number;
   readonly abort: AbortController;
+  readonly engine: AgentRunEngine;
   timedOut: boolean;
   pending: PendingApproval | null;
 }
@@ -108,6 +127,7 @@ export interface StartRunInput {
   readonly sessionId: string;
   readonly userMessage: string;
   readonly activeContext: AgentActiveContext | null;
+  readonly engine?: AgentRunEngine;
   readonly traceId: string;
 }
 
@@ -164,6 +184,7 @@ export interface AgentRuntime {
   readonly createSession: (projectId: string, title: string | null, traceId: string) => Promise<AgentSession>;
   readonly deleteSession: (projectId: string, sessionId: string, traceId: string) => Promise<void>;
   readonly startRun: (input: StartRunInput) => Promise<{ readonly runId: string; readonly sessionId: string }>;
+  readonly probeDoubao: (traceId: string) => Promise<AgentDoubaoProbeResult>;
   readonly cancelRun: (runId: string) => Promise<{ readonly cancelled: boolean }>;
   readonly respondApproval: (input: {
     readonly runId: string;
@@ -178,6 +199,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
   const requestTimeoutMs = options.requestTimeoutMs ?? 60_000;
   const runTimeoutMs = options.runTimeoutMs ?? 180_000;
   let activeRun: ActiveRun | null = null;
+  let runClaimLocked = false;
 
   function nextId(prefix: string): string {
     return `${prefix}_${options.newId()}`;
@@ -257,6 +279,27 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
 
   function emit(event: AgentEvent): void {
     options.events.emit(event);
+  }
+
+  async function probeDoubao(traceId: string): Promise<AgentDoubaoProbeResult> {
+    const doubao = options.doubao;
+    if (doubao === undefined) {
+      options.logger.log({ level: 'info', event: 'agent.doubao_probe', traceId });
+      return { state: 'unavailable', message: '豆包 CLI 集成未在宿主中启用。' };
+    }
+    try {
+      const enabled = await doubao.enabled();
+      if (!enabled) {
+        options.logger.log({ level: 'info', event: 'agent.doubao_probe', traceId });
+        return { state: 'unavailable', message: '插件「豆包 CLI」已在插件管理中停用，无法使用。' };
+      }
+      const result = await doubao.probe(options.configStore.get().doubaoCliPath);
+      options.logger.log({ level: 'info', event: 'agent.doubao_probe', traceId, exposure: result.state });
+      return result;
+    } catch {
+      options.logger.log({ level: 'warn', event: 'agent.doubao_probe', traceId });
+      return { state: 'error', message: '豆包 CLI 状态检查失败，请稍后重试。' };
+    }
   }
 
   async function saveSession(session: AgentSession): Promise<AgentSession> {
@@ -451,7 +494,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         message: USER_MESSAGES.FS_NOT_FOUND.title,
         retryable: USER_MESSAGES.FS_NOT_FOUND.retryable,
       });
-      if (activeRun?.runId === run.runId) activeRun = null;
+      if (activeRun?.runId === run.runId) { activeRun = null; runClaimLocked = false; }
       return;
     }
 
@@ -1154,7 +1197,154 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       return;
     } finally {
       clearTimeout(runTimer);
-      if (activeRun?.runId === run.runId) activeRun = null;
+      if (activeRun?.runId === run.runId) { activeRun = null; runClaimLocked = false; }
+    }
+  }
+
+  async function executeDoubaoRun(
+    run: ActiveRun,
+    initialSession: AgentSession,
+    activeContext: AgentActiveContext | null,
+    input: StartRunInput,
+  ): Promise<void> {
+    const doubao = options.doubao;
+    const mode: DoubaoRunMode = run.engine === 'doubao-cli-modify' ? 'modify' : 'readonly';
+    const startedAt = options.now();
+    let session = initialSession;
+    const assistant: AgentMessage = {
+      id: nextId('msg'),
+      role: 'assistant',
+      text: '',
+      createdAtMs: options.now(),
+      status: 'pending',
+    };
+    session = await saveSession({ ...session, messages: [...session.messages, assistant] });
+    emit({ type: 'assistant_message', runId: run.runId, sessionId: run.sessionId, message: assistant });
+
+    let accumulated = '';
+
+    const emitStage = (stage: 'preparing' | 'backing_up' | 'running' | 'finalizing', label: string): void => {
+      emit({ type: 'run_stage', runId: run.runId, sessionId: run.sessionId, stage, label });
+    };
+
+    const emitChanged = (): void => {
+      emit({
+        type: 'document-changed',
+        runId: run.runId,
+        projectId: run.projectId,
+        scriptId: activeContext?.scriptId ?? '',
+        stamp: null,
+      });
+    };
+
+    const replaceMessage = async (message: AgentMessage): Promise<void> => {
+      session = await saveSession({
+        ...session,
+        status: 'idle',
+        messages: session.messages.map((entry) => (entry.id === message.id ? message : entry)),
+      });
+      emit({ type: 'assistant_message', runId: run.runId, sessionId: run.sessionId, message });
+    };
+
+    const failStage = async (code: ErrorCode, message: string, text: string): Promise<void> => {
+      const failed: AgentMessage = { ...assistant, status: 'failed', errorCode: code, text };
+      await replaceMessage(failed);
+      emit({
+        type: 'run_failed',
+        runId: run.runId,
+        sessionId: run.sessionId,
+        errorCode: code,
+        message,
+        retryable: USER_MESSAGES[code].retryable,
+      });
+    };
+
+    try {
+      if (doubao === undefined) {
+        await failStage('AGENT_DOUBAO_CLI_UNAVAILABLE', USER_MESSAGES.AGENT_DOUBAO_CLI_UNAVAILABLE.title, '');
+        return;
+      }
+
+      emitStage('preparing', '正在检查豆包 CLI…');
+
+      if (mode === 'modify') {
+        emitStage('backing_up', '正在创建执行前快照…');
+        try {
+          await doubao.backup?.(input.projectId, input.dir);
+        } catch {
+          await failStage('AGENT_DOUBAO_CLI_FAILED', '执行前快照创建失败，已中止本次修改任务。', accumulated);
+          return;
+        }
+      }
+
+      emitStage('running', '豆包 CLI 正在处理当前项目…');
+      options.logger.log({ level: 'info', event: 'agent.doubao_cli_started', traceId: run.traceId, runId: run.runId, sessionId: run.sessionId, exposure: mode });
+
+      const result = await doubao.run({
+        mode,
+        dir: input.dir,
+        projectId: input.projectId,
+        prompt: input.userMessage,
+        signal: run.abort.signal,
+        cliPath: options.configStore.get().doubaoCliPath,
+        onOutput: (text) => {
+          accumulated += text;
+          const streamed: AgentMessage = { ...assistant, text: accumulated };
+          session = {
+            ...session,
+            messages: session.messages.map((entry) => (entry.id === streamed.id ? streamed : entry)),
+          };
+          emit({ type: 'assistant_delta', runId: run.runId, sessionId: run.sessionId, delta: text });
+        },
+      });
+
+      emitStage('finalizing', '正在整理结果…');
+      options.logger.log({
+        level: result.status === 'completed' || result.status === 'cancelled' ? 'info' : 'warn',
+        event: 'agent.doubao_cli_finished',
+        traceId: run.traceId,
+        runId: run.runId,
+        sessionId: run.sessionId,
+        exposure: result.status,
+        durationMs: options.now() - startedAt,
+        ...(result.errorCode !== undefined ? { errorCode: result.errorCode } : {}),
+      });
+
+      if (result.status === 'completed') {
+        const done: AgentMessage = { ...assistant, status: 'completed', text: result.output || accumulated };
+        await replaceMessage(done);
+        emit({ type: 'run_completed', runId: run.runId, sessionId: run.sessionId, message: done });
+        if (mode === 'modify') emitChanged();
+      } else if (result.status === 'cancelled') {
+        const cancelled: AgentMessage = { ...assistant, status: 'cancelled', text: accumulated };
+        await replaceMessage(cancelled);
+        emit({ type: 'run_cancelled', runId: run.runId, sessionId: run.sessionId, message: cancelled });
+        if (mode === 'modify') emitChanged();
+      } else {
+        const code: ErrorCode = result.errorCode ?? 'AGENT_DOUBAO_CLI_FAILED';
+        await failStage(code, result.errorMessage ?? USER_MESSAGES[code].title, result.output || accumulated);
+        if (mode === 'modify') emitChanged();
+      }
+    } catch (error) {
+      const code: ErrorCode = 'AGENT_DOUBAO_CLI_FAILED';
+      await failStage(code, USER_MESSAGES[code].title, accumulated).catch(() => undefined);
+      if (mode === 'modify') {
+        try {
+          emitChanged();
+        } catch {
+          /* 刷新通知失败不影响错误收敛。 */
+        }
+      }
+      options.logger.log({
+        level: 'error',
+        event: 'agent.doubao_cli_failed',
+        traceId: run.traceId,
+        runId: run.runId,
+        errorCode: code,
+        ...(error instanceof Error ? { err: { name: error.name, message: error.message } } : {}),
+      });
+    } finally {
+      if (activeRun?.runId === run.runId) { activeRun = null; runClaimLocked = false; }
     }
   }
 
@@ -1194,16 +1384,32 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
     async deleteSession(projectId, sessionId, _traceId) {
       await options.sessionStore.remove(projectId, sessionId);
     },
+    probeDoubao,
     async startRun(input) {
       const traceId = input.traceId;
-      if (activeRun !== null) {
-        throw createAppError({ code: 'AGENT_LIMIT_EXCEEDED', traceId });
+      const engine: AgentRunEngine = input.engine ?? 'builtin';
+      if (activeRun !== null || runClaimLocked) {
+        throw createAppError({
+          code: engine === 'builtin' ? 'AGENT_LIMIT_EXCEEDED' : 'AGENT_DOUBAO_CLI_BUSY',
+          traceId,
+        });
       }
+      runClaimLocked = true;
+      try {
       const config: AgentConfigStored = options.configStore.get();
       const hasKey = options.secretStore.hasApiKey();
       if (!config.enabled) throw createAppError({ code: 'AGENT_DISABLED', traceId });
-      if (!config.privacyAccepted || !isAgentConfigured(config, hasKey)) {
-        throw createAppError({ code: 'AGENT_NOT_CONFIGURED', traceId });
+      if (!config.privacyAccepted) throw createAppError({ code: 'AGENT_NOT_CONFIGURED', traceId });
+      if (engine === 'builtin') {
+        if (!isAgentConfigured(config, hasKey)) {
+          throw createAppError({ code: 'AGENT_NOT_CONFIGURED', traceId });
+        }
+      } else {
+        const doubao = options.doubao;
+        const doubaoEnabled = doubao !== undefined && (await doubao.enabled());
+        if (!doubaoEnabled) {
+          throw createAppError({ code: 'AGENT_DOUBAO_CLI_UNAVAILABLE', traceId });
+        }
       }
       const messageText = input.userMessage.trim();
       if (messageText === '' || messageText.length > 8000) {
@@ -1235,6 +1441,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         traceId,
         startedAt: options.now(),
         abort: new AbortController(),
+        engine,
         timedOut: false,
         pending: null,
       };
@@ -1255,10 +1462,20 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
         model: config.model,
         promptVersion: AGENT_PROMPT_VERSION,
       });
-      void executeRun(run, session, input.activeContext).catch(() => {
-        // executeRun 内部已收敛所有错误并清理 activeRun；此处兜底防止未处理 rejection。
-      });
+      if (engine === 'builtin') {
+        void executeRun(run, session, input.activeContext).catch(() => {
+          // executeRun 内部已收敛所有错误并清理 activeRun；此处兜底防止未处理 rejection。
+        });
+      } else {
+        void executeDoubaoRun(run, session, input.activeContext, input).catch(() => {
+          // executeDoubaoRun 内部已收敛所有错误并清理 activeRun；此处兜底。
+        });
+      }
       return { runId, sessionId: run.sessionId };
+      } catch (error) {
+        runClaimLocked = false;
+        throw error;
+      }
     },
     async cancelRun(runId) {
       if (activeRun === null || activeRun.runId !== runId) return { cancelled: false };
@@ -1288,6 +1505,7 @@ export function createAgentRuntime(options: AgentRuntimeOptions): AgentRuntime {
       if (activeRun !== null) {
         activeRun.abort.abort();
         activeRun = null;
+        runClaimLocked = false;
       }
     },
   };

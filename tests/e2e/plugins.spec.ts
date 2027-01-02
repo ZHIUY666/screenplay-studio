@@ -222,7 +222,7 @@ test.afterEach(async () => {
   mockServers.length = 0;
 });
 
-test('插件：内置插件可见并运行分镜概览报告，技能徽标随启停变化', async () => {
+test('插件：内置插件可见并运行分镜概览报告；停用技能插件后面板不渲染技能徽标', async () => {
   const projectDir = await createPluginProject();
   dirs.push(projectDir);
 
@@ -245,13 +245,15 @@ test('插件：内置插件可见并运行分镜概览报告，技能徽标随�
   await page.locator('[data-testid="plugin-report-close-button"]').click();
   await page.waitForSelector('[data-testid="plugin-report-dialog"]', { state: 'detached', timeout: 10_000 });
 
-  // 停用内置「分镜检查」技能插件后，Agent 面板技能徽标消失。
+  // 停用内置「分镜检查」技能插件；插件管理列表中条目保留（仅停用），Agent 面板不再渲染技能徽标。
+  await expect(page.locator('[data-testid="plugin-item"][data-plugin-id="paper.shot-check"]')).toHaveCount(1);
   await page.locator('[data-testid="plugin-toggle-button"][data-plugin-id="paper.shot-check"]').click();
   await closePluginsDialog(page);
   await page.locator('[data-testid="agent-toggle-button"]').click();
   await page.waitForSelector('[data-testid="agent-panel"]', { timeout: 10_000 });
   await acceptPrivacy(page);
   await expect(page.locator('[data-testid="agent-plugin-skill-badge"]')).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.locator('[data-testid="agent-plugin-skills"]')).toHaveCount(0, { timeout: 10_000 });
 });
 
 test('插件：安装声明式示例，运行检查报告后卸载且项目文件未变', async () => {

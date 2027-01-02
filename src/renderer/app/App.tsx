@@ -148,7 +148,12 @@ function AppInner() {
   return state.project === null ? (
     <WelcomePage services={services} onOpened={enterProject} />
   ) : (
-    <AgentProvider projectId={state.project.project.id} dir={state.project.dir} onToast={pushToast}>
+    <AgentProvider
+      key={state.project.project.id}
+      projectId={state.project.project.id}
+      dir={state.project.dir}
+      onToast={pushToast}
+    >
       <WorkspacePage
         key={state.project.dir}
         onExit={exitToWelcome}

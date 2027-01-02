@@ -39,6 +39,8 @@ export interface PluginFacadeOptions {
 
 export interface PluginFacade extends PluginService, PluginAgentExtensions {
   readonly manager: PluginManager;
+  /** 只读查询：某插件当前是否有效启用（总开关关闭时返回 false）。 */
+  isBuiltinPluginEnabled(pluginId: string): Promise<boolean>;
   dispose(): Promise<void>;
 }
 
@@ -129,12 +131,20 @@ export function createPluginFacade(options: PluginFacadeOptions): PluginFacade {
     reportRuntimeSuccess: (pluginId: string) => manager.reportRuntimeSuccess(pluginId),
   };
 
+  async function isBuiltinPluginEnabled(pluginId: string): Promise<boolean> {
+    const list = await manager.list();
+    if (!list.systemEnabled) return false;
+    const plugin = list.plugins.find((entry) => entry.id === pluginId);
+    return plugin !== undefined && plugin.enabled;
+  }
+
   const facade: PluginFacade = {
     ...delegated,
     manager,
     runReport: (input: PluginReportRequest) => reportService.runReport(input),
     getAgentSkills,
     getAgentTools: () => toolAdapter.getAgentTools(),
+    isBuiltinPluginEnabled,
     async dispose(): Promise<void> {
       await manager.dispose();
       await processHost.disposeAll();

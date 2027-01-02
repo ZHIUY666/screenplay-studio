@@ -257,13 +257,6 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
   const registerAgentFlushHandler = agent?.registerFlushHandler;
   const setAgentActiveContext = agent?.setActiveContext;
 
-  // 向助手注册落盘回调：批准写操作前先 flush 当前分镜；失败则不放行。
-  useEffect(() => {
-    if (registerAgentFlushHandler === undefined) return;
-    registerAgentFlushHandler(flushStoryboardGate);
-    return () => registerAgentFlushHandler(null);
-  }, [registerAgentFlushHandler, flushStoryboardGate]);
-
   // 同步当前活动上下文给助手（剧本 / 场次 / 选区）。
   useEffect(() => {
     if (setAgentActiveContext === undefined) return;
@@ -280,14 +273,8 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     });
   }, [setAgentActiveContext, active, selection, workspaceMode]);
 
-  // 助手写入落盘后：计数变化提示重载分镜（StoryboardPage 的 key 使用该计数）。
+  // 助手写入落盘后的重载逻辑见下方 flushAll / document-changed 效果（依赖 openScript / prepareToLeaveCurrent）。
   const agentNonce = agent?.documentChangedNonce ?? 0;
-  useEffect(() => {
-    if (agentNonceRef.current !== agentNonce) {
-      agentNonceRef.current = agentNonce;
-      pushToast('助手已更新分镜，可通过版本管理恢复旧版本', 'info');
-    }
-  }, [agentNonce, pushToast]);
 
   /** 分镜页返回剧本编辑台：先落盘分镜，失败则留在分镜页。 */
   const handleBackToScript = useCallback(async () => {
@@ -485,6 +472,42 @@ export function WorkspacePage({ onExit, onOpenOtherProject }: WorkspacePageProps
     }
     return 'ok';
   }, [dispatch, pushToast]);
+
+  /** 助手启动 / 批准写操作前落盘：先 flush 剧本自动保存，再 flush 分镜；任一失败则不放行。 */
+  const flushAll = useCallback(async (): Promise<boolean> => {
+    const scriptReady = await prepareToLeaveCurrent();
+    if (scriptReady === 'blocked') return false;
+    return flushStoryboardGate();
+  }, [prepareToLeaveCurrent, flushStoryboardGate]);
+
+  // 向助手注册落盘回调：修改模式启动 / 批准写操作前先 flush 当前剧本与分镜。
+  useEffect(() => {
+    if (registerAgentFlushHandler === undefined) return;
+    registerAgentFlushHandler(flushAll);
+    return () => registerAgentFlushHandler(null);
+  }, [registerAgentFlushHandler, flushAll]);
+
+  // 助手（含豆包 CLI 修改模式）改完文件后：剧本模式重新拉取列表并重开当前剧本；
+  // 分镜模式由 StoryboardPage 的 key=agentNonce 触发重挂载读回。
+  useEffect(() => {
+    if (agentNonceRef.current === agentNonce) return;
+    agentNonceRef.current = agentNonce;
+    const activeDoc = activeRef.current;
+    if (workspaceModeRef.current === 'storyboard' || activeDoc === null) {
+      pushToast('助手已更新项目文件，已重新加载', 'info');
+      return;
+    }
+    void (async () => {
+      const ready = await prepareToLeaveCurrent();
+      if (ready === 'blocked') {
+        pushToast('助手已更新项目文件，但当前剧本存在未保存 / 冲突内容，请处理后手动刷新', 'error');
+        return;
+      }
+      await refreshScripts();
+      await openScript(activeDoc.fileName);
+      pushToast('助手已更新项目文件，已重新加载', 'info');
+    })();
+  }, [agentNonce, prepareToLeaveCurrent, refreshScripts, openScript, pushToast]);
 
   const handleSwitchScript = useCallback(
     async (target: string) => {

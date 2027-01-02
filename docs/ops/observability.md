@@ -167,6 +167,10 @@
 | `agent.tool_failed` | warn / error | 工具执行、参数校验或审批失败（`toolName` / `errorCode`）；不含文件正文与绝对路径 |
 | `agent.run_completed` | info | 运行正常收尾（`runId` / `sessionId` / `durationMs` / `steps` / `inputTokens` / `outputTokens`） |
 | `agent.run_cancelled` | info | 运行被用户取消（`runId` / `sessionId` / `durationMs`）；取消不是错误 |
+| `agent.doubao_probe` | info | 豆包 CLI 状态探测（插件停用 / 未接入 / 探测结果）；仅记 `traceId`，不含 CLI 路径与输出正文 |
+| `agent.doubao_cli_started` | info | 一次豆包 CLI 运行开始（`runId` / `sessionId` / `exposure` 为 readonly / modify）；不含提示词、工作目录与输出 |
+| `agent.doubao_cli_finished` | info / warn | 豆包 CLI 运行收尾（`runId` / `sessionId` / `exposure` 为 completed / cancelled / failed / timeout / `durationMs` / `errorCode`）；不含正文、路径与密钥 |
+| `agent.doubao_cli_failed` | error | 豆包 CLI 执行抛出未归类异常（`runId` / `errorCode` / `err` 摘要）；不含正文、路径与密钥 |
 
 > Agent 链路隐私边界：日志字段仅允许 `traceId`、`runId`、`sessionId`、`projectId`、`scriptId`、`provider`、`model`、`toolName`、`risk`、`exposure`、`durationMs`、`steps`、`inputTokens`、`outputTokens`、`errorCode`；禁止记录剧本/分镜正文、工具参数、API Key、Base URL 中的凭据与绝对路径。
 
@@ -199,7 +203,7 @@
 | `IPC_*` | `IPC_INVALID_PAYLOAD`、`IPC_HANDLER_FAILED`、`IPC_UNAVAILABLE` |
 | `IMPORT_*` | `IMPORT_FILE_TOO_LARGE`、`IMPORT_UNSUPPORTED_FORMAT`、`IMPORT_EMPTY_FILE`、`IMPORT_INVALID_DOCX`、`IMPORT_READ_FAILED` |
 | `STORYBOARD_*` | `STORYBOARD_IMPORT_UNSUPPORTED`、`STORYBOARD_IMPORT_TOO_LARGE`、`STORYBOARD_EXPORT_FAILED` |
-| `AGENT_*` | `AGENT_DISABLED`、`AGENT_NOT_CONFIGURED`、`AGENT_AUTH_FAILED`、`AGENT_RATE_LIMITED`、`AGENT_NETWORK_FAILED`、`AGENT_REQUEST_TIMEOUT`、`AGENT_PROVIDER_INVALID_RESPONSE`、`AGENT_TOOL_INPUT_INVALID`、`AGENT_APPROVAL_STALE`、`AGENT_LIMIT_EXCEEDED`、`AGENT_SESSION_FAILED` |
+| `AGENT_*` | `AGENT_DISABLED`、`AGENT_NOT_CONFIGURED`、`AGENT_AUTH_FAILED`、`AGENT_RATE_LIMITED`、`AGENT_NETWORK_FAILED`、`AGENT_REQUEST_TIMEOUT`、`AGENT_PROVIDER_INVALID_RESPONSE`、`AGENT_TOOL_INPUT_INVALID`、`AGENT_APPROVAL_STALE`、`AGENT_LIMIT_EXCEEDED`、`AGENT_SESSION_FAILED`、`AGENT_DOUBAO_CLI_NOT_FOUND`、`AGENT_DOUBAO_CLI_LOGIN_REQUIRED`、`AGENT_DOUBAO_CLI_TIMEOUT`、`AGENT_DOUBAO_CLI_FAILED`、`AGENT_DOUBAO_CLI_BUSY`、`AGENT_DOUBAO_CLI_DENIED`、`AGENT_DOUBAO_CLI_UNAVAILABLE` |
 | `PLUGIN_*` | `PLUGIN_MANIFEST_INVALID`、`PLUGIN_INCOMPATIBLE`、`PLUGIN_PACKAGE_UNSAFE`、`PLUGIN_ALREADY_INSTALLED`、`PLUGIN_PERMISSION_DENIED`、`PLUGIN_TIMEOUT`、`PLUGIN_CRASHED`、`PLUGIN_INVALID_OUTPUT`、`PLUGIN_DISABLED`、`PLUGIN_IO_FAILED` |
 | `SYSTEM_*` | `SYSTEM_INVALID_INPUT`、`SYSTEM_PROJECT_INVALID`、`SYSTEM_UNEXPECTED` |
 
@@ -230,6 +234,13 @@
 - `AGENT_APPROVAL_STALE`：批准写入前分镜文件已被外部修改（stamp 不一致），提议过期，未覆盖磁盘。
 - `AGENT_LIMIT_EXCEEDED`：达到最大工具调用步数，或同一时刻已有一个运行在执行。
 - `AGENT_SESSION_FAILED`：Agent 会话不存在、损坏或读写失败。
+- `AGENT_DOUBAO_CLI_NOT_FOUND`：配置的 CLI 路径或 PATH / 常见目录探测不到可执行文件（ENOENT），给出安装或填写路径的可操作提示。
+- `AGENT_DOUBAO_CLI_LOGIN_REQUIRED`：CLI 返回未登录 / 401 / 登录态失效，提示运行 `doubao login`。
+- `AGENT_DOUBAO_CLI_TIMEOUT`：CLI 运行超过注入的超时上限，子进程被终止。
+- `AGENT_DOUBAO_CLI_FAILED`：CLI 退出码非零且不属于登录 / 授权 / 超时分类，或执行前快照创建失败；输出正文不入日志。
+- `AGENT_DOUBAO_CLI_BUSY`：同一时刻已有一个豆包 CLI 运行在途，新请求被单飞互斥拒绝。
+- `AGENT_DOUBAO_CLI_DENIED`：CLI 输出 / 退出码表明需要授权或权限被拒（permission denied）。
+- `AGENT_DOUBAO_CLI_UNAVAILABLE`：`paper.doubao-cli` 插件被停用 / 总开关关闭，或宿主未注入豆包 CLI 执行器。
 
 `PLUGIN_*` 触发场景：
 

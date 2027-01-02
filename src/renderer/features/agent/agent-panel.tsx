@@ -1,12 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { AgentApprovalRequest } from '@shared/agent';
-import { useAgentOptional, agentIsConfigured } from './use-agent';
-import {
-  PLUGINS_CHANGED_EVENT,
-  refreshSharedPlugins,
-  usePluginList,
-} from '@renderer/features/plugins/plugin-context';
+import { useEffect, useRef, useState } from 'react';
+import type { AgentApprovalRequest, AgentDoubaoProbeResult, AgentRunEngine } from '@shared/agent';
+import { useAgentOptional, agentIsConfigured, isDoubaoCliEngine } from './use-agent';
+import { PLUGINS_CHANGED_EVENT, refreshSharedPlugins } from '@renderer/features/plugins/plugin-context';
 import { useServices } from '@renderer/services/services-context';
+import { Button } from '@renderer/ui/button';
+import { Dialog } from '@renderer/ui/dialog';
 import { AgentMessageList } from './agent-message-list';
 import { AgentDiffCard } from './agent-diff-card';
 import { AgentSessionList } from './agent-session-list';
@@ -14,11 +12,25 @@ import { AgentSettingsDialog } from './agent-settings-dialog';
 import { AgentPrivacyDialog } from './agent-privacy-dialog';
 import './agent.css';
 
-/** 右侧助手面板：头部、会话列表、消息流、底部输入与设置 / 隐私对话框。 */
+const ENGINE_OPTIONS: ReadonlyArray<{ value: AgentRunEngine; label: string }> = [
+  { value: 'builtin', label: '内置助手（模型服务）' },
+  { value: 'doubao-cli-readonly', label: '豆包 CLI · 只读分析/咨询' },
+  { value: 'doubao-cli-modify', label: '豆包 CLI · 允许修改当前项目' },
+];
+
+/** 各探测状态下的补充可操作提示（主消息仍以后端返回的 message 为准）。 */
+const PROBE_HINTS: Readonly<Record<AgentDoubaoProbeResult['state'], string | null>> = {
+  ready: null,
+  not_found: '未检测到豆包 CLI：可执行 npm install -g @bytedance/doubao-cli 安装，或在助手设置中填写本机 doubao.exe / 命令路径（留空自动探测，也支持环境变量 SCREENPLAY_DOUBAO_CLI_PATH）。',
+  login_required: '尚未登录：请在终端运行 doubao login，按提示在豆包中确认后重试。',
+  unavailable: '豆包 CLI 后端不可用，请确认应用插件总开关已开启后重试。',
+  error: '检测失败，请重试或查看助手设置中的 CLI 路径配置。',
+};
+
+/** 右侧助手面板：头部、引擎选择、会话列表、消息流、底部输入与设置 / 隐私 / 修改确认对话框。 */
 export function AgentPanel() {
   const agent = useAgentOptional();
   const services = useServices();
-  const { list: pluginList } = usePluginList();
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const messagesRef = useRef<HTMLDivElement | null>(null);
@@ -30,26 +42,12 @@ export function AgentPanel() {
     return () => window.removeEventListener(PLUGINS_CHANGED_EVENT, onChange);
   }, [services]);
 
-  const pluginSkills = useMemo(() => {
-    if (pluginList === null || pluginList.killSwitch || !pluginList.systemEnabled) return [];
-    return pluginList.plugins
-      .filter((plugin) => plugin.enabled)
-      .flatMap((plugin) =>
-        plugin.contributes.skills.map((skill) => ({
-          pluginId: plugin.id,
-          pluginName: plugin.name,
-          skillId: skill.id,
-          title: skill.title,
-        })),
-      );
-  }, [pluginList]);
-
   const ctx = agent;
   useEffect(() => {
     if (ctx === null || !ctx.panelOpen) return;
     const container = messagesRef.current;
     if (container !== null) container.scrollTop = container.scrollHeight;
-  }, [ctx?.messages, ctx?.running, ctx?.panelOpen]);
+  }, [ctx?.messages, ctx?.running, ctx?.panelOpen, ctx?.runStageLabel]);
 
   if (ctx === null || !ctx.panelOpen) return null;
 
@@ -57,22 +55,39 @@ export function AgentPanel() {
   const configured = agentIsConfigured(config);
   const disabled = config !== null && !config.enabled;
   const privacyPending = config !== null && config.privacyAccepted !== true;
+  const cliMode = isDoubaoCliEngine(ctx.engine);
+  const cliPluginDisabled = cliMode && !ctx.doubaoCliPluginEnabled;
+  const probe = ctx.probe;
+  const probeBlocked = cliMode && probe !== null && probe.state !== 'ready';
 
   const handleApprove = (request: AgentApprovalRequest) => void ctx.respondApproval(request, 'approve');
   const handleReject = (request: AgentApprovalRequest) => void ctx.respondApproval(request, 'reject');
 
-  const canSend = !running && !disabled && configured && loadError === null;
+  const canSend =
+    !running &&
+    !disabled &&
+    loadError === null &&
+    !cliPluginDisabled &&
+    !probeBlocked &&
+    (ctx.engine === 'builtin' ? configured : true);
 
   const handleSend = () => {
     if (draft.trim() === '') return;
     void ctx.sendMessage(draft);
-    setDraft('');
   };
 
   const contextLabel =
     ctx.activeContext?.scriptTitle ??
     ctx.activeContext?.storyboardTitle ??
     (ctx.activeContext !== null ? '活动上下文' : '未选择剧本');
+
+  const probeHint = probe !== null ? PROBE_HINTS[probe.state] : null;
+  const noticeText =
+    ctx.engine === 'doubao-cli-readonly'
+      ? '由本机豆包 CLI 在当前项目目录内只读分析，不会修改项目文件。'
+      : ctx.engine === 'doubao-cli-modify'
+        ? '将由本机豆包 CLI（支持桌面平台时使用豆包电脑版后端）直接修改当前打开项目目录中的文件；执行前会再次确认，并自动创建执行前快照。'
+        : null;
 
   return (
     <aside className="agent-panel" data-testid="agent-panel" aria-label="助手面板">
@@ -123,20 +138,58 @@ export function AgentPanel() {
         </div>
       </header>
 
-      {pluginSkills.length > 0 ? (
-        <div className="agent-plugin-skills" data-testid="agent-plugin-skills">
-          {pluginSkills.map((skill) => (
-            <span
-              key={`${skill.pluginId}:${skill.skillId}`}
-              className="agent-plugin-skill-badge"
-              data-testid="agent-plugin-skill-badge"
-              data-plugin-id={skill.pluginId}
-              data-skill-id={skill.skillId}
-            >
-              {skill.pluginName} · {skill.title}
-            </span>
-          ))}
+      <div className="agent-engine-row">
+        <label className="agent-engine-label" htmlFor="agent-engine-select">
+          使用方式
+        </label>
+        <select
+          id="agent-engine-select"
+          data-testid="agent-engine-select"
+          className="agent-engine-select"
+          value={ctx.engine}
+          onChange={(event) => ctx.setEngine(event.target.value as AgentRunEngine)}
+        >
+          {ENGINE_OPTIONS.map((option) => {
+            const optionCli = isDoubaoCliEngine(option.value);
+            const optionDisabled = optionCli && !ctx.doubaoCliPluginEnabled;
+            return (
+              <option key={option.value} value={option.value} disabled={optionDisabled}>
+                {option.label}
+              </option>
+            );
+          })}
+        </select>
+      </div>
+
+      {noticeText !== null ? (
+        <div className="agent-doubao-notice" data-testid="agent-doubao-notice">
+          {noticeText}
         </div>
+      ) : null}
+
+      {cliMode ? (
+        <div className="agent-doubao-status" data-testid="agent-doubao-status">
+          <span className="agent-doubao-status-text">
+            {ctx.probeLoading ? '正在检测豆包 CLI…' : probe?.message ?? '尚未检测豆包 CLI'}
+          </span>
+          {probeHint !== null && !ctx.probeLoading ? (
+            <span className="agent-doubao-status-hint">{probeHint}</span>
+          ) : null}
+          <Button
+            testId="agent-doubao-probe-button"
+            size="sm"
+            disabled={ctx.probeLoading}
+            onClick={ctx.probeDoubao}
+          >
+            重新检测
+          </Button>
+        </div>
+      ) : null}
+
+      {cliPluginDisabled ? (
+        <p className="agent-footer-hint" data-testid="agent-doubao-disabled-hint">
+          豆包 CLI 插件已在插件管理中停用，请先在插件管理中启用后再使用。
+        </p>
       ) : null}
 
       {sessionsOpen ? (
@@ -176,6 +229,12 @@ export function AgentPanel() {
           />
         )}
 
+        {running && ctx.runStageLabel !== null ? (
+          <div className="agent-run-stage" data-testid="agent-run-stage">
+            {ctx.runStageLabel}
+          </div>
+        ) : null}
+
         {pendingApproval !== null ? (
           <AgentDiffCard
             request={pendingApproval}
@@ -210,7 +269,7 @@ export function AgentPanel() {
           <p className="agent-footer-hint" data-testid="agent-disabled-hint">
             助手已在设置中关闭，可打开设置重新启用。
           </p>
-        ) : !configured ? (
+        ) : ctx.engine === 'builtin' && !configured ? (
           <p className="agent-footer-hint" data-testid="agent-not-configured-hint">
             尚未配置模型服务：请在设置中填写 Base URL、模型并保存 API Key。
           </p>
@@ -275,6 +334,34 @@ export function AgentPanel() {
           onAccept={ctx.acceptPrivacy}
           onClose={ctx.closePrivacy}
         />
+      ) : null}
+
+      {ctx.pendingCliConfirm ? (
+        <Dialog
+          testId="agent-doubao-modify-confirm"
+          title="确认由豆包 CLI 修改当前项目？"
+          size="confirm"
+          onClose={ctx.cancelCliModify}
+          footer={
+            <>
+              <Button testId="agent-doubao-confirm-cancel" onClick={ctx.cancelCliModify}>
+                取消
+              </Button>
+              <Button
+                testId="agent-doubao-confirm-button"
+                kind="primary"
+                onClick={() => void ctx.confirmCliModify()}
+              >
+                确认并执行
+              </Button>
+            </>
+          }
+        >
+          <p className="agent-confirm-text">
+            本轮将由本机豆包 CLI 直接在当前项目目录中创建 / 修改 / 覆盖项目文件。执行前会自动创建安全快照，可在版本管理中恢复；
+            你仍可在运行中随时停止。是否继续？
+          </p>
+        </Dialog>
       ) : null}
     </aside>
   );

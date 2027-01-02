@@ -75,6 +75,33 @@ node dist/mcp/server.cjs --project "<项目目录绝对路径>" --read-only # �
 - 写工具使用 stamp（`mtimeMs` + `size`）乐观锁，过期写入返回 `CONFLICT` 不覆盖文件；替换导入前备份到 `.backup/<scriptId>/storyboards/`；导出固定写到 `<项目目录>/exports/`，默认不覆盖（`overwrite:true` 才覆盖）；stdout 只输出协议帧，诊断只写 stderr。
 - 详细协议、工具参数/返回结构、错误码表与便携版 `ELECTRON_RUN_AS_NODE=1` 启动示例见 [`docs/spec/mcp-server.md`](docs/spec/mcp-server.md)。
 
+## 应用内助手与豆包 CLI
+
+右侧助手面板支持三种使用方式，可在面板顶部「使用方式」下拉框切换，选择按项目本地持久化（`localStorage`，切换项目互不串用）：
+
+- **内置助手（模型服务）**：默认模式，经 OpenAI 兼容协议接入已配置的外部模型，复用工作区工具；只读操作自动执行，写/破坏性操作逐次人工批准。
+- **豆包 CLI · 只读分析/咨询**：由本机豆包 CLI 在当前项目目录内只读分析，不会修改项目文件。
+- **豆包 CLI · 允许修改当前项目**：由本机豆包 CLI 直接修改当前打开项目目录中的文件；执行前会再次确认，确认后自动创建执行前快照，运行结束后界面自动重新加载被改动的文件。
+
+### 豆包 CLI 安装与登录
+
+```bash
+# 安装官方 CLI（如尚未安装）
+npm install -g @bytedance/doubao-cli
+
+# 登录（按提示在豆包中确认）
+doubao login
+```
+
+- **CLI 路径配置**：助手设置中的「豆包 CLI 路径」留空时按 `PATH` 自动探测 `doubao` / 常见路径；也可填写本机 `doubao.exe` / 命令完整路径，或通过环境变量 `SCREENPLAY_DOUBAO_CLI_PATH` 指定。
+- **插件开关**：豆包 CLI 由内置插件 `paper.doubao-cli` 提供；在插件管理中停用该插件后，面板内两个豆包 CLI 选项会禁用且不可发送。
+- **修改模式确认与安全**：修改模式发送前需先在确认对话框中点击「确认并执行」；确认后先落盘当前剧本 / 分镜（避免未保存内容被覆盖），再启动运行；运行中可随时「停止」，执行前快照可在版本管理 / 备份中恢复。
+
+### 限制
+
+- Windows 官方 CLI 2.x 暂不支持 `--platform` / 桌面会话参数；当 CLI 版本支持时，后端会自动使用 `--platform doubao`（桌面会话后端）。面板状态行会显示当前探测到的后端类型（官方 CLI / 桌面会话后端）。
+- 豆包 CLI 模式不读取内置模型服务的 Base URL / API Key；未安装、未登录或不可用时，面板状态区会给出对应中文提示，可点击「重新检测」刷新。
+
 ## 便携版打包与启动（Windows）
 
 ```bash

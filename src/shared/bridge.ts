@@ -5,6 +5,7 @@ import type {
   AgentConfigPatch,
   AgentConfigPublic,
   AgentConnectionTestResult,
+  AgentDoubaoProbeResult,
   AgentEvent,
   AgentRunHandle,
   AgentSession,
@@ -241,6 +242,7 @@ export interface ScreenplayBridge {
     secretSet(input: { apiKey: string; traceId: string }): Promise<IpcResponse<AgentConfigPublic>>;
     secretClear(input: { traceId: string }): Promise<IpcResponse<AgentConfigPublic>>;
     testConnection(input: { traceId: string }): Promise<IpcResponse<AgentConnectionTestResult>>;
+    doubaoCliProbe(input: { traceId: string }): Promise<IpcResponse<AgentDoubaoProbeResult>>;
     sessionsList(input: {
       projectId: string;
       traceId: string;
@@ -266,6 +268,7 @@ export interface ScreenplayBridge {
       sessionId: string;
       userMessage: string;
       activeContext: AgentActiveContext | null;
+      engine?: 'builtin' | 'doubao-cli-readonly' | 'doubao-cli-modify';
       traceId: string;
     }): Promise<IpcResponse<AgentRunHandle>>;
     runCancel(input: { runId: string; traceId: string }): Promise<IpcResponse<{ readonly cancelled: boolean }>>;

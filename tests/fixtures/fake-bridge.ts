@@ -49,6 +49,13 @@ const DEFAULT_AGENT_CONFIG: AgentConfigPublic = {
   approvalMode: 'always_confirm',
   hasApiKey: false,
   privacyAccepted: false,
+  doubaoCliPath: '',
+};
+
+const DEFAULT_DOUBAO_PROBE = {
+  state: 'ready' as const,
+  message: '豆包 CLI 已就绪（官方 CLI）',
+  cliKind: 'classic' as const,
 };
 
 const EMPTY_PLUGIN_CONTRIBUTES = { reports: [], skills: [], tools: [] } as const;
@@ -576,6 +583,12 @@ export function createFakeBridge(overrides: FakeBridgeOverrides = {}): {
         return overrides.agent?.testConnection
           ? overrides.agent.testConnection(input)
           : OK({ ok: true, message: '连接成功', latencyMs: 12 });
+      },
+      doubaoCliProbe: async (input) => {
+        record('agent.doubaoCliProbe', input);
+        return overrides.agent?.doubaoCliProbe
+          ? overrides.agent.doubaoCliProbe(input)
+          : OK(DEFAULT_DOUBAO_PROBE);
       },
       sessionsList: async (input) => {
         record('agent.sessionsList', input);

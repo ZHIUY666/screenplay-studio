@@ -12,6 +12,23 @@ export type AgentProviderId = typeof AGENT_PROVIDER_ID;
 export const AGENT_APPROVAL_MODE = 'always_confirm' as const;
 export type AgentApprovalMode = typeof AGENT_APPROVAL_MODE;
 
+/** 助手运行引擎：内置模型服务或受控的本地豆包 CLI。 */
+export type AgentRunEngine = 'builtin' | 'doubao-cli-readonly' | 'doubao-cli-modify';
+
+/** 豆包 CLI 探测状态（只返回状态与提示，不返回日志/密钥）。 */
+export type AgentDoubaoProbeState =
+  | 'ready'
+  | 'not_found'
+  | 'login_required'
+  | 'unavailable'
+  | 'error';
+
+export interface AgentDoubaoProbeResult {
+  readonly state: AgentDoubaoProbeState;
+  readonly message: string;
+  readonly cliKind?: 'classic' | 'desktop-sessions' | null;
+}
+
 export const AGENT_DEFAULTS = {
   baseUrl: 'https://api.openai.com/v1',
   model: 'gpt-4o-mini',
@@ -37,6 +54,8 @@ export interface AgentConfigPublic {
   readonly approvalMode: AgentApprovalMode;
   readonly hasApiKey: boolean;
   readonly privacyAccepted: boolean;
+  /** 可选的豆包 CLI 可执行文件路径；空字符串表示自动探测。 */
+  readonly doubaoCliPath: string;
 }
 
 /** 配置更新补丁（渲染层可写字段）。 */
@@ -46,6 +65,7 @@ export interface AgentConfigPatch {
   readonly model?: string;
   readonly maxSteps?: number;
   readonly privacyAccepted?: boolean;
+  readonly doubaoCliPath?: string;
 }
 
 /** 渲染层当前活动上下文（发送给主进程注入系统提示与 get_active_context）。 */
@@ -213,6 +233,13 @@ export type AgentEvent =
       readonly delta: string;
     }
   | {
+      readonly type: 'run_stage';
+      readonly runId: string;
+      readonly sessionId: string;
+      readonly stage: 'preparing' | 'backing_up' | 'running' | 'finalizing';
+      readonly label: string;
+    }
+  | {
       readonly type: 'assistant_message';
       readonly runId: string;
       readonly sessionId: string;
@@ -278,6 +305,8 @@ export interface AgentRunStartInput {
   readonly sessionId: string;
   readonly userMessage: string;
   readonly activeContext: AgentActiveContext | null;
+  /** 运行引擎；缺省为内置模型服务（兼容既有调用）。 */
+  readonly engine?: AgentRunEngine;
 }
 
 /** agent:run-start 的返回。 */

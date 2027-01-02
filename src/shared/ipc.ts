@@ -5,7 +5,9 @@ import type {
   AgentConfigPatch,
   AgentConfigPublic,
   AgentConnectionTestResult,
+  AgentDoubaoProbeResult,
   AgentEvent,
+  AgentRunEngine,
   AgentRunHandle,
   AgentSession,
   AgentSessionSummary,
@@ -102,6 +104,7 @@ export const IPC_CHANNELS = {
   agentSecretSet: 'agent:secret-set',
   agentSecretClear: 'agent:secret-clear',
   agentTestConnection: 'agent:test-connection',
+  agentDoubaoProbe: 'agent:doubao-cli-probe',
   agentSessionsList: 'agent:sessions-list',
   agentSessionGet: 'agent:session-get',
   agentSessionCreate: 'agent:session-create',
@@ -270,6 +273,7 @@ export interface IpcRequestMap {
   'agent:secret-set': { readonly apiKey: string; readonly traceId: string };
   'agent:secret-clear': { readonly traceId: string };
   'agent:test-connection': { readonly traceId: string };
+  'agent:doubao-cli-probe': { readonly traceId: string };
   'agent:sessions-list': { readonly projectId: string; readonly traceId: string };
   'agent:session-get': {
     readonly projectId: string;
@@ -292,6 +296,7 @@ export interface IpcRequestMap {
     readonly sessionId: string;
     readonly userMessage: string;
     readonly activeContext: AgentActiveContext | null;
+    readonly engine?: AgentRunEngine;
     readonly traceId: string;
   };
   'agent:run-cancel': { readonly runId: string; readonly traceId: string };
@@ -377,6 +382,7 @@ export interface IpcResponseMap {
   'agent:secret-set': AgentConfigPublic;
   'agent:secret-clear': AgentConfigPublic;
   'agent:test-connection': AgentConnectionTestResult;
+  'agent:doubao-cli-probe': AgentDoubaoProbeResult;
   'agent:sessions-list': readonly AgentSessionSummary[];
   'agent:session-get': AgentSession;
   'agent:session-create': AgentSession;
@@ -576,6 +582,10 @@ export interface IpcContractMap {
   [IPC_CHANNELS.agentTestConnection]: {
     req: IpcRequestMap['agent:test-connection'];
     res: IpcResponseMap['agent:test-connection'];
+  };
+  [IPC_CHANNELS.agentDoubaoProbe]: {
+    req: IpcRequestMap['agent:doubao-cli-probe'];
+    res: IpcResponseMap['agent:doubao-cli-probe'];
   };
   [IPC_CHANNELS.agentSessionsList]: {
     req: IpcRequestMap['agent:sessions-list'];

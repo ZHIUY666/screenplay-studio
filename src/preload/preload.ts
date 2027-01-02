@@ -72,6 +72,7 @@ const bridge: ScreenplayBridge = {
     secretSet: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentSecretSet, input),
     secretClear: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentSecretClear, input),
     testConnection: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentTestConnection, input),
+    doubaoCliProbe: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentDoubaoProbe, input),
     sessionsList: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentSessionsList, input),
     sessionGet: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentSessionGet, input),
     sessionCreate: (input) => ipcRenderer.invoke(IPC_CHANNELS.agentSessionCreate, input),

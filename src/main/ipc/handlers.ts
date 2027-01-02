@@ -229,6 +229,10 @@ export function createIpcDispatcher(deps: IpcDispatcherDeps) {
         const input = req as IpcRequestMap['agent:test-connection'];
         return { ok: true, value: await deps.agent.testConnection(input.traceId) };
       }
+      case 'agent:doubao-cli-probe': {
+        const input = req as IpcRequestMap['agent:doubao-cli-probe'];
+        return { ok: true, value: await deps.agent.probeDoubao(input.traceId) };
+      }
       case 'agent:sessions-list': {
         const input = req as IpcRequestMap['agent:sessions-list'];
         return { ok: true, value: await deps.agent.listSessions(input.projectId) };

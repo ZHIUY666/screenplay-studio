@@ -24,6 +24,7 @@ const READY_CONFIG: AgentConfigPublic = {
   approvalMode: 'always_confirm',
   hasApiKey: true,
   privacyAccepted: true,
+  doubaoCliPath: '',
 };
 
 const UNCONFIGURED_CONFIG: AgentConfigPublic = {

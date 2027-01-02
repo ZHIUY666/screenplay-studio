@@ -68,8 +68,15 @@ core/agent（纯函数，无 IO/网络/时间/随机数）
 | `AGENT_PROVIDER_INVALID_RESPONSE` | 响应不是合法 JSON、缺少 `choices` 或不符合兼容协议 | 否 |
 | `AGENT_TOOL_INPUT_INVALID` | 模型返回的工具参数不通过 Zod 校验，或不是合法 JSON | 否（模型可在下一轮修正后重试一次） |
 | `AGENT_APPROVAL_STALE` | 批准写入前文件 stamp 已变化，提议过期，未覆盖磁盘 | 否 |
-| `AGENT_LIMIT_EXCEEDED` | 达到最大工具调用步数；或同一时刻已有一个运行在执行 | 否 |
+| `AGENT_LIMIT_EXCEEDED` | 达到最大工具调用步数；或同一时刻已有一个内置模型运行在执行 | 否 |
 | `AGENT_SESSION_FAILED` | Agent 会话不存在、损坏或读写失败 | 否 |
+| `AGENT_DOUBAO_CLI_NOT_FOUND` | 配置路径或 PATH / 常见目录探测不到 CLI 可执行文件（ENOENT） | 否 |
+| `AGENT_DOUBAO_CLI_LOGIN_REQUIRED` | CLI 返回未登录 / 401 / 登录态失效 | 是 |
+| `AGENT_DOUBAO_CLI_TIMEOUT` | CLI 运行超过超时上限，子进程被终止 | 否 |
+| `AGENT_DOUBAO_CLI_FAILED` | CLI 退出码非零且不属于登录 / 授权 / 超时分类；或执行前快照创建失败 | 否 |
+| `AGENT_DOUBAO_CLI_BUSY` | 同一时刻已有一个豆包 CLI 运行在途 | 否 |
+| `AGENT_DOUBAO_CLI_DENIED` | CLI 输出 / 退出码表明需要授权或权限被拒 | 否 |
+| `AGENT_DOUBAO_CLI_UNAVAILABLE` | `paper.doubao-cli` 插件被停用 / 总开关关闭，或宿主未注入执行器 | 否 |
 
 错误映射原则：HTTP 状态优先分类；网络层异常归入 `AGENT_NETWORK_FAILED`；超时与外部取消在运行时收敛为 `AGENT_REQUEST_TIMEOUT`（用户主动取消走 `run_cancelled`，不记错误）。面向用户的标题与可行动提示在 `application/errors/user-messages.ts` 穷尽映射。
 
@@ -144,6 +151,7 @@ core/agent（纯函数，无 IO/网络/时间/随机数）
 | `maxSteps` | 最大工具调用步数（1–24） | 8 |
 | `privacyAccepted` | 是否已确认隐私说明 | `false` |
 | `approvalMode` | 审批模式（首版固定逐次确认） | `always_confirm` |
+| `doubaoCliPath` | 本机豆包 CLI 可执行文件路径；空串表示自动探测（PATH 与常见安装目录）。仅接受绝对路径或命令名，不做 shell 展开；非法（含 NUL / 换行 / 超长）拒绝 | `''` |
 
 非法 Base URL、空模型名、越界或非法 `maxSteps` 回退默认值；非法配置不导致运行时崩溃。
 
@@ -182,7 +190,8 @@ core/agent（纯函数，无 IO/网络/时间/随机数）
 | `agent:session-get` | `projectId`、`sessionId`、`traceId` | `AgentSession` |
 | `agent:session-create` | `projectId`、`title: string \| null`、`traceId` | `AgentSession` |
 | `agent:session-delete` | `projectId`、`sessionId`、`traceId` | `null` |
-| `agent:run-start` | `projectId`、`dir`、`sessionId`、`userMessage`、`activeContext: AgentActiveContext \| null`、`traceId` | `AgentRunHandle`（`runId` / `sessionId`） |
+| `agent:run-start` | `projectId`、`dir`、`sessionId`、`userMessage`、`activeContext: AgentActiveContext \| null`、`engine?: AgentRunEngine`、`traceId` | `AgentRunHandle`（`runId` / `sessionId`） |
+| `agent:doubao-cli-probe` | `traceId` | `AgentDoubaoProbeResult`（`state` / `message` / `cliKind`） |
 | `agent:run-cancel` | `runId`、`traceId` | `{ cancelled: boolean }` |
 | `agent:approval-respond` | `runId`、`toolCallId`、`decision: 'approve' \| 'reject'`、`traceId` | `AgentApprovalResult`（`accepted: boolean`） |
 
@@ -207,12 +216,59 @@ Agent 链路结构化日志事件（详见 `docs/ops/observability.md` §2.8）�
 - `agent.tool_failed`
 - `agent.run_completed`
 - `agent.run_cancelled`
+- `agent.doubao_probe`
+- `agent.doubao_cli_started`
+- `agent.doubao_cli_finished`
+- `agent.doubao_cli_failed`
 
-允许字段：`traceId`、`runId`、`sessionId`、`projectId`、`scriptId`、`provider`、`model`、`toolName`、`risk`、`exposure`、`durationMs`、`steps`、`inputTokens`、`outputTokens`、`errorCode`。禁止字段：正文、工具参数、Diff 文本、密钥、凭据、绝对路径。
+允许字段：`traceId`、`runId`、`sessionId`、`projectId`、`scriptId`、`provider`、`model`、`toolName`、`risk`、`exposure`、`durationMs`、`steps`、`inputTokens`、`outputTokens`、`errorCode`。禁止字段：正文、工具参数、Diff 文本、密钥、凭据、绝对路径。豆包 CLI 链路额外禁止记录 CLI 绝对路径、提示词与 CLI 输出正文。
 
-## 11. 测试与验收
+## 11. 豆包 CLI 运行引擎（受控集成）
 
-- 单元：SSE 分块解析与工具调用增量累积；审批策略（风险分级、replace 升级、无自动批准）；上下文预算（首尾保留、裁剪标记、短哈希、结果裁剪）；结构化 Diff（新增/删除/修改/移动/标题/时长/省略/导出）；配置解析、会话解析与中断归一化、密钥存储（加密落盘、明文不落盘、清除、不可用仅内存）。
-- 集成：本地回环 OpenAI 兼容 mock 服务验证流式文本、tool_calls 增量拼接、401 / 403 / 429 / 500、超时、非法响应、外部取消与连接测试；真实运行时覆盖只读问答、写审批前后零写盘、批准落盘 + 备份 + `document-changed`、拒绝、stale、取消、步数上限、会话重启恢复与错误码映射。
+### 11.1 引擎与模式
+
+`agent:run-start` 的 `engine` 字段选择运行引擎，缺省为 `builtin`（既有 OpenAI 兼容模型链路，行为完全不变）：
+
+| `engine` | 模式 | 含义 |
+| --- | --- | --- |
+| `builtin` | — | 内置模型 + 工作区工具链，走 §3–§6 审批 / 快照 / Stamp 流程 |
+| `doubao-cli-readonly` | 只读 | 在当前项目目录调用本机豆包 CLI 做分析咨询，不得创建 / 修改 / 删除文件 |
+| `doubao-cli-modify` | 修改 | 在当前项目目录调用本机豆包 CLI，允许改动项目目录内必要文件；修改前生成安全快照 |
+
+- 豆包 CLI 引擎只要求 `config.enabled` 与 `privacyAccepted`，**不要求** Base URL / 模型 / API Key；前置条件不满足分别返回 `AGENT_DISABLED` / `AGENT_NOT_CONFIGURED`。
+- 是否执行修改、修改范围由宿主受控集成与 UI 确认；CLI 进程本身不开放给第三方插件（见 `docs/spec/plugins.md` §14）。
+- 插件 `paper.doubao-cli` 停用或总开关关闭时，引擎分支返回 `AGENT_DOUBAO_CLI_UNAVAILABLE`；同一时刻已有在途运行返回 `AGENT_DOUBAO_CLI_BUSY`。
+
+### 11.2 CLI 解析与能力探测
+
+CLI 可执行文件解析优先级：配置 `doubaoCliPath` → 环境变量 `SCREENPLAY_DOUBAO_CLI_PATH`（兼容 `DOUBAO_CLI_PATH`）→ 自动探测 PATH 与常见安装目录（Windows 下 npm shim、`%USERPROFILE%\.doubao\bin`、`%LOCALAPPDATA%\Programs\doubao-cli` 等；POSIX 下 `/usr/local/bin`、`/opt/homebrew/bin`、`~/.local/bin`、`~/.doubao/bin`）。配置了路径但不存在 / 不可执行返回 `AGENT_DOUBAO_CLI_NOT_FOUND`；解析不到可执行入口时给出安装或填写路径的可操作提示，宿主不联网、不自动安装。
+
+能力探测按 CLI `--help` 短超时结果缓存（按可执行路径缓存，不缓存登录态）：
+
+- 帮助文本同时含 `--platform` 与 `sessions`（0.x 桌面版后端契约）→ `desktop-sessions`；否则按官方 `@bytedance/doubao-cli` `classic` 契约。
+- `classic`：只读 `['-C', <dir>, '--permission-mode', 'ask_always', '-p', <prompt>]`；修改 `['-C', <dir>, '--permission-mode', 'ask_risky', '-p', <prompt>]`；**绝不使用 `always_allow`**。
+- `desktop-sessions`：`['--platform', 'doubao', 'sessions', 'create', <prompt>, '--runtime', 'local', '--workspace', <dir>, '--permission', 'AskOnRisk', '--wait', '--json']`；两种模式都用 `AskOnRisk`，不用 `FullAccess`。
+- 发送给 CLI 的提示词前先拼模式约束（只读：不得创建 / 修改 / 删除文件，只分析给建议；修改：仅改项目目录内必要文件，不访问目录之外，先读现有内容并保持原格式），再拼用户原文。
+- Windows `.cmd` / `.bat` shim 优先解析 npm 包内 `scripts/run.cjs`，用 Node（Electron 下设 `ELECTRON_RUN_AS_NODE=1`）执行；解析不到入口返回清晰错误，提示填写 `.exe` 或原生二进制路径。
+
+`agent:doubao-cli-probe` 调用主进程探测：存在则短超时跑 `auth status` 判断登录态，返回 `ready` / `login_required` / `not_found` / `unavailable` / `error`；探测不抛异常。
+
+### 11.3 运行、超时、取消与错误映射
+
+- 进程以参数数组 `spawn`（`shell: false`、`windowsHide: true`）启动；env 仅保留白名单变量，命令行不传密钥。stdout / stderr 按 UTF-8 解码并设体积上限，逐块经 `assistant_delta` 转发；`--json` 单块输出尽量提取 `response` / `text` / `result` / `content`，取不到则原样输出。
+- 超时默认 300 秒（可注入），超时终止子进程返回 `AGENT_DOUBAO_CLI_TIMEOUT`；取消经 `AbortSignal` 终止子进程，结果标记 `cancelled`（不记错误）。
+- 错误分类：spawn ENOENT → `AGENT_DOUBAO_CLI_NOT_FOUND`；EACCES / EPERM → `AGENT_DOUBAO_CLI_UNAVAILABLE`；输出 / 退出码含未登录 / 401 → `AGENT_DOUBAO_CLI_LOGIN_REQUIRED`；含权限拒绝 / 需要授权 → `AGENT_DOUBAO_CLI_DENIED`；超时 → `AGENT_DOUBAO_CLI_TIMEOUT`；其余非零退出 → `AGENT_DOUBAO_CLI_FAILED`。
+- 会话链路与内置引擎一致：记录用户消息、会话 running、`run_started`，运行中发 `run_stage`（preparing / backing_up / running / finalizing），结束落 assistant 消息并发 `run_completed` / `run_failed` / `run_cancelled`；`activeRun` 在 finally 释放，失败不留下 pending 消息。
+
+### 11.4 修改前快照与刷新
+
+- 只读模式不备份；修改模式在调用 CLI 前先在 `<userDataDir>/doubao-cli-backups/<projectId>/<timestamp>/` 复制 `project.json`、`scripts/`、`storyboards/` 下的 `.screenplay` / `.storyboard` / `.json` / `.csv`，跳过 `.backup` / `.trash` / `.git` / `node_modules` 与符号链接，限制文件数与总体积。快照创建失败即中止本次修改，不调用 CLI。
+- 成功、失败或取消（只要可能已产生部分改动）后发 `document-changed`（`runId` / `projectId` / `scriptId`，`stamp: null`）让界面刷新；主进程不向项目目录写入新增文件。
+- 快照用于人工兜底恢复：如需回退，把对应时间戳目录内的文件拷回项目目录覆盖即可；宿主本身不提供一键恢复命令。
+
+## 12. 测试与验收
+
+- 单元：SSE 分块解析与工具调用增量累积；审批策略（风险分级、replace 升级、无自动批准）；上下文预算（首尾保留、裁剪标记、短哈希、结果裁剪）；结构化 Diff（新增/删除/修改/移动/标题/时长/省略/导出）；配置解析、会话解析与中断归一化、密钥存储（加密落盘、明文不落盘、清除、不可用仅内存）；豆包 CLI 路径解析优先级、`.cmd` 归一化、`--help` 能力探测、参数数组与提示词包装、错误分类、超时 / 取消 / 流式回调 / 并发互斥。
+- 集成：本地回环 OpenAI 兼容 mock 服务验证流式文本、tool_calls 增量拼接、401 / 403 / 429 / 500、超时、非法响应、外部取消与连接测试；真实运行时覆盖只读问答、写审批前后零写盘、批准落盘 + 备份 + `document-changed`、拒绝、stale、取消、步数上限、会话重启恢复与错误码映射。豆包 CLI 引擎以注入 fake runner 验证：无 API Key 可跑且不触发内置 provider、只读不备份且不发 `document-changed`、修改先备份并在收尾发 `document-changed` 与 `run_stage`、插件停用返回 `UNAVAILABLE`、失败 / 超时 / 取消收敛并释放 `activeRun`、并发 `BUSY`、`doubaoCliPath` 往返与非法值拒绝。
 - E2E：进程内 mock 服务驱动 UI 链路：配置保存 → 接受隐私 → 连接测试 → 只读问答流式回答 → 写提议审批卡片 → 拒绝无盘变化 → 批准后分镜页更新且有历史备份 → 取消与 stale 场景。
 - 不改变 `.screenplay` / `.storyboard` 格式、既有排版黄金值与本地 MCP 公共契约；不新增 npm 依赖。

@@ -118,5 +118,20 @@ export function createBuiltinPlugins(): readonly BuiltinPluginDefinition[] {
     },
   };
 
-  return [buildDefinition(overview), buildDefinition(shotCheck)];
+  const doubaoCli: RawBuiltinManifest = {
+    schemaVersion: 1,
+    apiVersion: 1,
+    id: 'paper.doubao-cli',
+    name: '豆包 CLI',
+    version: '1.0.0',
+    engines: { paperStudio: '>=0.1.0 <1.0.0' },
+    description:
+      '受控集成：调用本机豆包 CLI 在当前项目目录执行只读分析；经确认后可在项目目录内修改必要文件。进程执行权限仅由宿主受控集成持有，不向第三方插件开放。',
+    author: '纸游官方',
+    license: 'MIT',
+    permissions: [],
+    contributes: { reports: [], skills: [], tools: [] },
+  };
+
+  return [buildDefinition(overview), buildDefinition(shotCheck), buildDefinition(doubaoCli)];
 }

@@ -14,13 +14,49 @@ import type {
   AgentConfigPatch,
   AgentConfigPublic,
   AgentConnectionTestResult,
+  AgentDoubaoProbeResult,
   AgentEvent,
   AgentMessage,
+  AgentRunEngine,
   AgentSession,
   AgentSessionSummary,
   AgentToolCallSummary,
 } from '@shared/agent';
 import { useServices } from '@renderer/services/services-context';
+import { usePluginList } from '@renderer/features/plugins/plugin-context';
+
+/** 内置豆包 CLI 插件 id（后端随主进程注册；停用后 CLI 模式不可用）。 */
+export const DOUBAO_CLI_PLUGIN_ID = 'paper.doubao-cli';
+
+const ENGINE_STORAGE_PREFIX = 'screenplay:agent:engine:';
+
+function engineStorageKey(projectId: string): string {
+  return `${ENGINE_STORAGE_PREFIX}${projectId}`;
+}
+
+/** 按项目读取本地持久化的引擎选择；缺省回退内置模型服务。 */
+function readStoredEngine(projectId: string): AgentRunEngine {
+  try {
+    const raw = window.localStorage.getItem(engineStorageKey(projectId));
+    if (raw === 'doubao-cli-readonly' || raw === 'doubao-cli-modify') return raw;
+  } catch {
+    /* localStorage 不可用时回退内置。 */
+  }
+  return 'builtin';
+}
+
+function persistEngine(projectId: string, engine: AgentRunEngine): void {
+  try {
+    window.localStorage.setItem(engineStorageKey(projectId), engine);
+  } catch {
+    /* 持久化失败不阻塞当次会话。 */
+  }
+}
+
+/** 判断是否为豆包 CLI 运行引擎。 */
+export function isDoubaoCliEngine(engine: AgentRunEngine): boolean {
+  return engine === 'doubao-cli-readonly' || engine === 'doubao-cli-modify';
+}
 
 /** 审批终态：与 `approval_resolved` 事件的 decision 对齐。 */
 export type AgentApprovalDecision = 'approved' | 'rejected' | 'stale' | 'cancelled';
@@ -53,6 +89,17 @@ export interface AgentContextValue {
   readonly activeContext: AgentActiveContext | null;
   readonly approvalBusy: boolean;
   readonly lastError: AgentRunError | null;
+  /** 当前选择的运行引擎（内置模型服务 / 豆包 CLI 只读 / 豆包 CLI 修改）。 */
+  readonly engine: AgentRunEngine;
+  /** 豆包 CLI 内置插件是否处于启用状态（总开关 / killSwitch 关闭视为不可用）。 */
+  readonly doubaoCliPluginEnabled: boolean;
+  /** 豆包 CLI 探测结果；null 表示尚未探测。 */
+  readonly probe: AgentDoubaoProbeResult | null;
+  readonly probeLoading: boolean;
+  /** 修改模式待用户确认：确认后才真正启动运行。 */
+  readonly pendingCliConfirm: boolean;
+  /** 当前运行阶段说明（由 run_stage 事件填充），未开始 / 结束后为 null。 */
+  readonly runStageLabel: string | null;
 
   readonly openPanel: () => void;
   readonly closePanel: () => void;
@@ -60,8 +107,12 @@ export interface AgentContextValue {
   readonly openSettings: () => void;
   readonly closeSettings: () => void;
   readonly closePrivacy: () => void;
+  readonly setEngine: (engine: AgentRunEngine) => void;
+  readonly probeDoubao: () => void;
   readonly sendMessage: (text: string) => Promise<void>;
   readonly cancelRun: () => void;
+  readonly confirmCliModify: () => Promise<void>;
+  readonly cancelCliModify: () => void;
   readonly startNewSession: () => Promise<void>;
   readonly switchSession: (sessionId: string) => Promise<void>;
   readonly deleteSession: (sessionId: string) => Promise<void>;
@@ -105,6 +156,13 @@ const AGENT_ERROR_HINTS: Readonly<Record<string, string>> = {
   AGENT_APPROVAL_STALE: '文件已变化，变更已过期。',
   AGENT_LIMIT_EXCEEDED: '已达到最大步数或上下文预算，请拆分任务或新开会话。',
   AGENT_SESSION_FAILED: '会话读写失败，可重试或新开会话（不影响项目文件）。',
+  AGENT_DOUBAO_CLI_NOT_FOUND: '未检测到豆包 CLI：请安装 @bytedance/doubao-cli，或在助手设置中填写 CLI 路径。',
+  AGENT_DOUBAO_CLI_LOGIN_REQUIRED: '豆包 CLI 尚未登录：请在终端运行 doubao login 后重试。',
+  AGENT_DOUBAO_CLI_TIMEOUT: '豆包 CLI 执行超时：任务已终止，请拆分需求后重试。',
+  AGENT_DOUBAO_CLI_FAILED: '豆包 CLI 执行失败：请查看错误信息，确认 CLI 状态与项目目录权限后重试。',
+  AGENT_DOUBAO_CLI_BUSY: '豆包 CLI 正在执行其它任务，请等待当前任务结束或取消后再试。',
+  AGENT_DOUBAO_CLI_DENIED: '豆包 CLI 未获得所需权限：请确认模式选择并在 CLI 中完成授权。',
+  AGENT_DOUBAO_CLI_UNAVAILABLE: '豆包 CLI 插件不可用：请在插件管理中启用内置「豆包 CLI」插件。',
 };
 
 function hintFor(code: string): string {
@@ -140,6 +198,7 @@ const APPROVAL_STATUS_MAP: Readonly<Record<AgentApprovalDecision, AgentToolCallS
 export function AgentProvider({ projectId, dir, children, onToast }: AgentProviderProps) {
   const services = useServices();
   const agentBridge = services.bridge?.agent ?? null;
+  const { list: pluginList } = usePluginList();
 
   const [config, setConfig] = useState<AgentConfigPublic | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -162,6 +221,11 @@ export function AgentProvider({ projectId, dir, children, onToast }: AgentProvid
   const [approvalBusy, setApprovalBusy] = useState(false);
   const [activeContext, setActiveContextState] = useState<AgentActiveContext | null>(null);
   const [lastError, setLastError] = useState<AgentRunError | null>(null);
+  const [engine, setEngineState] = useState<AgentRunEngine>(() => readStoredEngine(projectId));
+  const [probe, setProbe] = useState<AgentDoubaoProbeResult | null>(null);
+  const [probeLoading, setProbeLoading] = useState(false);
+  const [pendingCliConfirm, setPendingCliConfirm] = useState(false);
+  const [runStageLabel, setRunStageLabel] = useState<string | null>(null);
 
   const flushRef = useRef<(() => Promise<boolean>) | null>(null);
   const currentSessionIdRef = useRef<string | null>(null);
@@ -171,6 +235,8 @@ export function AgentProvider({ projectId, dir, children, onToast }: AgentProvid
   const activeContextRef = useRef<AgentActiveContext | null>(null);
   const bridgeRef = useRef(agentBridge);
   const configRef = useRef(config);
+  const engineRef = useRef(engine);
+  const pendingCliConfirmRef = useRef(pendingCliConfirm);
 
   useEffect(() => {
     bridgeRef.current = agentBridge;
@@ -181,6 +247,48 @@ export function AgentProvider({ projectId, dir, children, onToast }: AgentProvid
   useEffect(() => {
     onToastRef.current = onToast;
   }, [onToast]);
+  useEffect(() => {
+    engineRef.current = engine;
+  }, [engine]);
+  useEffect(() => {
+    pendingCliConfirmRef.current = pendingCliConfirm;
+  }, [pendingCliConfirm]);
+
+  const doubaoCliPluginEnabled = useMemo(() => {
+    if (pluginList === null || pluginList.killSwitch || !pluginList.systemEnabled) return false;
+    const plugin = pluginList.plugins.find((item) => item.id === DOUBAO_CLI_PLUGIN_ID);
+    return plugin !== undefined && plugin.enabled;
+  }, [pluginList]);
+
+  const setEngine = useCallback(
+    (next: AgentRunEngine) => {
+      persistEngine(projectId, next);
+      setEngineState(next);
+    },
+    [projectId],
+  );
+
+  const probeDoubao = useCallback(() => {
+    const bridge = bridgeRef.current;
+    if (bridge === null) return;
+    setProbeLoading(true);
+    void (async () => {
+      try {
+        const resp = await bridge.doubaoCliProbe({ traceId: services.ids.nextTraceId() });
+        if (resp.ok) setProbe(resp.value);
+        else setProbe({ state: 'error', message: resp.error.message, cliKind: null });
+      } catch {
+        setProbe({ state: 'error', message: 'CLI 状态检测失败，请稍后重试。', cliKind: null });
+      } finally {
+        setProbeLoading(false);
+      }
+    })();
+  }, [services.ids]);
+
+  // 面板打开、切到 CLI 模式或配置的 CLI 路径变化时重新探测。
+  useEffect(() => {
+    if (panelOpen || isDoubaoCliEngine(engine)) void probeDoubao();
+  }, [panelOpen, engine, probeDoubao, config?.doubaoCliPath]);
 
   const notify = useCallback((message: string, kind: 'info' | 'error') => {
     onToastRef.current?.(message, kind);
@@ -211,9 +319,14 @@ export function AgentProvider({ projectId, dir, children, onToast }: AgentProvid
           setRunning(true);
           setLastError(null);
           setStreaming(null);
+          setRunStageLabel(null);
           setMessages((prev) => upsertMessage(prev, event.userMessage));
           currentSessionIdRef.current = event.sessionId;
           activeRunIdRef.current = event.runId;
+          break;
+        }
+        case 'run_stage': {
+          setRunStageLabel(event.label);
           break;
         }
         case 'assistant_delta': {
@@ -271,6 +384,7 @@ export function AgentProvider({ projectId, dir, children, onToast }: AgentProvid
           setRunning(false);
           setLocked(false);
           setStreaming(null);
+          setRunStageLabel(null);
           setMessages((prev) => upsertMessage(prev, event.message));
           void refreshSessions();
           break;
@@ -280,6 +394,7 @@ export function AgentProvider({ projectId, dir, children, onToast }: AgentProvid
           setRunning(false);
           setLocked(false);
           setStreaming(null);
+          setRunStageLabel(null);
           setLastError({ code: event.errorCode, message: event.message, retryable: event.retryable });
           notify(`${hintFor(event.errorCode)}（${event.message}）`, 'error');
           break;
@@ -289,6 +404,7 @@ export function AgentProvider({ projectId, dir, children, onToast }: AgentProvid
           setRunning(false);
           setLocked(false);
           setStreaming(null);
+          setRunStageLabel(null);
           setMessages((prev) => upsertMessage(prev, event.message));
           void refreshSessions();
           break;
@@ -384,6 +500,48 @@ export function AgentProvider({ projectId, dir, children, onToast }: AgentProvid
     return session;
   }, [projectId, services.ids, notify, refreshSessions]);
 
+  /** 真正发起一轮运行：必要时先落盘当前文档，再按所选引擎调用 runStart。 */
+  const startRun = useCallback(
+    async (text: string, runEngine: AgentRunEngine) => {
+      const bridge = bridgeRef.current;
+      if (bridge === null) return;
+      let session = currentSession;
+      if (session === null) {
+        session = await ensureSession();
+        if (session === null) return;
+      }
+      // 修改模式：启动前先落盘当前剧本 / 分镜，避免 CLI 改磁盘时编辑器未保存内容被覆盖。
+      if (runEngine === 'doubao-cli-modify') {
+        const flush = flushRef.current;
+        if (flush !== null) {
+          const flushed = await flush();
+          if (!flushed) {
+            notify('当前内容尚未保存，已取消执行', 'error');
+            return;
+          }
+        }
+      }
+      setRunning(true);
+      setLastError(null);
+      const resp = await bridge.runStart({
+        projectId,
+        dir,
+        sessionId: session.id,
+        userMessage: text,
+        activeContext: activeContextRef.current,
+        ...(runEngine === 'builtin' ? {} : { engine: runEngine }),
+        traceId: services.ids.nextTraceId(),
+      });
+      if (!resp.ok) {
+        setRunning(false);
+        notify(resp.error.message, 'error');
+        return;
+      }
+      activeRunIdRef.current = resp.value.runId;
+    },
+    [currentSession, dir, ensureSession, notify, projectId, services.ids],
+  );
+
   const sendMessage = useCallback(
     async (raw: string) => {
       const text = raw.trim();
@@ -401,34 +559,39 @@ export function AgentProvider({ projectId, dir, children, onToast }: AgentProvid
         setPrivacyOpen(true);
         return;
       }
-      if (!agentIsConfigured(currentConfig)) {
+      const runEngine = engineRef.current;
+      const cliMode = isDoubaoCliEngine(runEngine);
+      if (cliMode && !doubaoCliPluginEnabled) {
+        notify('豆包 CLI 插件已在插件管理中停用，请先启用后再使用', 'error');
+        return;
+      }
+      // 内置模型服务仍需模型配置；豆包 CLI 走本机命令行，不校验模型服务配置。
+      if (!cliMode && !agentIsConfigured(currentConfig)) {
         notify('请先在设置中配置模型服务与 API Key', 'error');
         return;
       }
-      let session = currentSession;
-      if (session === null) {
-        session = await ensureSession();
-        if (session === null) return;
-      }
-      setRunning(true);
-      setLastError(null);
-      const resp = await bridge.runStart({
-        projectId,
-        dir,
-        sessionId: session.id,
-        userMessage: text,
-        activeContext: activeContextRef.current,
-        traceId: services.ids.nextTraceId(),
-      });
-      if (!resp.ok) {
-        setRunning(false);
-        notify(resp.error.message, 'error');
+      if (runEngine === 'doubao-cli-modify' && !pendingCliConfirmRef.current) {
+        pendingDraftRef.current = text;
+        setPendingCliConfirm(true);
         return;
       }
-      activeRunIdRef.current = resp.value.runId;
+      await startRun(text, runEngine);
     },
-    [currentSession, dir, loadError, notify, projectId, running, services.ids, ensureSession],
+    [doubaoCliPluginEnabled, loadError, notify, running, startRun],
   );
+
+  const confirmCliModify = useCallback(async () => {
+    const text = pendingDraftRef.current ?? '';
+    pendingDraftRef.current = null;
+    setPendingCliConfirm(false);
+    if (text.trim() === '') return;
+    await startRun(text, 'doubao-cli-modify');
+  }, [startRun]);
+
+  const cancelCliModify = useCallback(() => {
+    pendingDraftRef.current = null;
+    setPendingCliConfirm(false);
+  }, []);
 
   const cancelRun = useCallback(async () => {
     const bridge = bridgeRef.current;
@@ -608,14 +771,24 @@ export function AgentProvider({ projectId, dir, children, onToast }: AgentProvid
       activeContext,
       approvalBusy,
       lastError,
+      engine,
+      doubaoCliPluginEnabled,
+      probe,
+      probeLoading,
+      pendingCliConfirm,
+      runStageLabel,
       openPanel,
       closePanel,
       togglePanel,
       openSettings,
       closeSettings,
       closePrivacy,
+      setEngine,
+      probeDoubao,
       sendMessage,
       cancelRun,
+      confirmCliModify,
+      cancelCliModify,
       startNewSession,
       switchSession,
       deleteSession,
@@ -633,7 +806,9 @@ export function AgentProvider({ projectId, dir, children, onToast }: AgentProvid
     [
       config, loadError, panelOpen, settingsOpen, privacyOpen, sessions, currentSession, messages,
       pendingApproval, resolvedApproval, decisions, running, locked, nonce, activeContext, approvalBusy, lastError,
-      openPanel, closePanel, togglePanel, openSettings, closeSettings, closePrivacy, sendMessage, cancelRun,
+      engine, doubaoCliPluginEnabled, probe, probeLoading, pendingCliConfirm, runStageLabel,
+      openPanel, closePanel, togglePanel, openSettings, closeSettings, closePrivacy, setEngine, probeDoubao,
+      sendMessage, cancelRun, confirmCliModify, cancelCliModify,
       startNewSession, switchSession, deleteSession, respondApproval, regenerateStaleSuggestion,
       setActiveContext, registerFlushHandler, updateConfig, saveSecret, clearSecret, testConnection,
       acceptPrivacy, refreshSessions,

@@ -26,6 +26,8 @@ import { createAgentSessionStore } from './agent/session-store';
 import { createAgentEventBus } from './agent/event-bus';
 import { createOpenAiCompatibleProvider } from './agent/providers/openai-compatible';
 import { createAgentRuntime, type AgentRuntime } from './agent/runtime';
+import { createDoubaoCliRunner } from './agent/doubao-cli';
+import { createDoubaoCliBackup } from './agent/backup';
 import { createPluginFacade } from './plugins/plugin-facade';
 import { PLUGIN_KILL_SWITCH_ENV } from '@shared/plugins';
 
@@ -214,6 +216,8 @@ async function bootstrap(): Promise<void> {
   const agentFetch = (input: string, init?: RequestInit): Promise<Response> =>
     net.fetch(input, init as never) as unknown as Promise<Response>;
   const agentProvider = createOpenAiCompatibleProvider({ fetchImpl: agentFetch });
+  const doubaoRunner = createDoubaoCliRunner({ logger: fileLogger });
+  const doubaoBackup = createDoubaoCliBackup({ userDataDir }).backup;
   const agent: AgentRuntime = createAgentRuntime({
     configStore: agentConfigStore,
     secretStore: agentSecretStore,
@@ -226,6 +230,12 @@ async function bootstrap(): Promise<void> {
     events: agentEvents,
     now: () => Date.now(),
     newId: () => randomBytes(8).toString('hex'),
+    doubao: {
+      enabled: () => pluginFacade.isBuiltinPluginEnabled('paper.doubao-cli'),
+      probe: (configPath) => doubaoRunner.probe(configPath),
+      run: (input) => doubaoRunner.run(input),
+      backup: doubaoBackup,
+    },
   });
   agentEvents.subscribe((event) => {
     mainWindow?.webContents.send(IPC_CHANNELS.agentEvent, event);

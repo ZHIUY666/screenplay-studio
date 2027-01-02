@@ -239,6 +239,41 @@ export const USER_MESSAGES: Readonly<Record<ErrorCode, UserMessageSpec>> = {
     hint: '请新建会话后重试；已有会话文件不会被自动删除。',
     retryable: true,
   },
+  AGENT_DOUBAO_CLI_NOT_FOUND: {
+    title: '未检测到豆包 CLI',
+    hint: '请先安装 @bytedance/doubao-cli（npm install -g @bytedance/doubao-cli），或在助手设置中填写本机 doubao CLI 路径后重试。',
+    retryable: false,
+  },
+  AGENT_DOUBAO_CLI_LOGIN_REQUIRED: {
+    title: '豆包 CLI 尚未登录',
+    hint: '请在终端运行 doubao login 完成登录（按提示在豆包中确认）后重试。',
+    retryable: false,
+  },
+  AGENT_DOUBAO_CLI_TIMEOUT: {
+    title: '豆包 CLI 执行超时',
+    hint: '任务运行时间过长已被终止；请拆分需求、缩小范围后重试。若项目文件可能已产生部分改动，请检查后再保存。',
+    retryable: true,
+  },
+  AGENT_DOUBAO_CLI_FAILED: {
+    title: '豆包 CLI 执行失败',
+    hint: '请查看下方输出中的错误信息，确认豆包 CLI 状态与项目目录权限后重试。',
+    retryable: true,
+  },
+  AGENT_DOUBAO_CLI_BUSY: {
+    title: '豆包 CLI 正在执行其它任务',
+    hint: '同一时间只允许一个豆包 CLI 任务；请等待当前任务结束或取消后再试。',
+    retryable: true,
+  },
+  AGENT_DOUBAO_CLI_DENIED: {
+    title: '豆包 CLI 未获得所需权限',
+    hint: '当前权限模式未允许该操作；请确认是否选择了正确的「允许修改当前项目」模式并在豆包 CLI 中完成授权。',
+    retryable: false,
+  },
+  AGENT_DOUBAO_CLI_UNAVAILABLE: {
+    title: '豆包 CLI 插件不可用',
+    hint: '请在插件管理中启用内置插件「豆包 CLI」，并确认应用插件功能总开关已开启。',
+    retryable: false,
+  },
   PLUGIN_MANIFEST_INVALID: {
     title: '插件清单不合法',
     hint: '请检查 plugin.json 的字段、贡献点与文件路径是否符合插件规范。',

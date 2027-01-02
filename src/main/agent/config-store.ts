@@ -20,6 +20,8 @@ export interface AgentConfigStored {
   readonly enabled: boolean;
   readonly approvalMode: typeof AGENT_APPROVAL_MODE;
   readonly privacyAccepted: boolean;
+  /** 可选的本地豆包 CLI 可执行文件路径；空字符串表示自动探测。 */
+  readonly doubaoCliPath: string;
 }
 
 export const DEFAULT_AGENT_CONFIG: AgentConfigStored = {
@@ -31,7 +33,36 @@ export const DEFAULT_AGENT_CONFIG: AgentConfigStored = {
   enabled: true,
   approvalMode: AGENT_APPROVAL_MODE,
   privacyAccepted: false,
+  doubaoCliPath: '',
 };
+
+/** 豆包 CLI 路径合法字符上限；空串表示自动探测。 */
+const DOUBAO_CLI_PATH_MAX = 1024;
+
+/**
+ * 纯函数：归一化豆包 CLI 路径。非法（含 NUL / 换行、超长）回退空串；
+ * 解析路径不做 shell 展开（避免被当作命令串）。
+ */
+export function normalizeDoubaoCliPath(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  if (raw.includes('\0') || raw.includes('\n') || raw.includes('\r')) return '';
+  const trimmed = raw.trim();
+  if (trimmed.length > DOUBAO_CLI_PATH_MAX) return '';
+  return trimmed;
+}
+
+/** 校验更新补丁中的豆包 CLI 路径；非法抛 SYSTEM_INVALID_INPUT（与 update 语义一致）。 */
+export function validateDoubaoCliPath(raw: unknown, traceId: string): string {
+  if (typeof raw !== 'string') return '';
+  if (raw.includes('\0') || raw.includes('\n') || raw.includes('\r')) {
+    throw createAppError({ code: 'SYSTEM_INVALID_INPUT', traceId });
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length > DOUBAO_CLI_PATH_MAX) {
+    throw createAppError({ code: 'SYSTEM_INVALID_INPUT', traceId });
+  }
+  return trimmed;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -73,6 +104,7 @@ export function parseAgentConfig(raw: unknown): AgentConfigStored {
     enabled: raw.enabled !== false,
     approvalMode: AGENT_APPROVAL_MODE,
     privacyAccepted: raw.privacyAccepted === true,
+    doubaoCliPath: normalizeDoubaoCliPath(raw.doubaoCliPath),
   };
 }
 
@@ -127,6 +159,9 @@ export function createAgentConfigStore(filePath: string): AgentConfigStore {
         }
         next = { ...next, baseUrl };
       }
+      if (patch.doubaoCliPath !== undefined) {
+        next = { ...next, doubaoCliPath: validateDoubaoCliPath(patch.doubaoCliPath, traceId) };
+      }
       cached = next;
       const serialized = `${JSON.stringify(next, null, 2)}\n`;
       pending = pending
@@ -153,6 +188,7 @@ export function toPublicConfig(
     approvalMode: stored.approvalMode,
     hasApiKey,
     privacyAccepted: stored.privacyAccepted,
+    doubaoCliPath: stored.doubaoCliPath,
   };
 }
 
